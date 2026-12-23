@@ -1,18 +1,24 @@
 // API discovery: what groups/versions/resources this cluster actually serves (incl. CRDs).
 // https://kubernetes.io/docs/concepts/overview/kubernetes-api/#discovery-api
-import { kget } from './kube.ts';
+import { kget, perCluster } from './kube.ts';
 
 export type ApiResource = {
   group: string; version: string; resource: string; kind: string;
   namespaced: boolean; verbs: string[]; shortNames: string[];
 };
 
-let cache: { at: number; resources: ApiResource[]; groups: { name: string; preferred: string; versions: string[] }[] } | null = null;
+type Discovery = { at: number; failed: string[]; resources: ApiResource[]; groups: { name: string; preferred: string; versions: string[] }[] };
+const cached = perCluster<Discovery>();
 
-export function clearDiscovery() { cache = null; }
+const running = perCluster<Promise<Discovery> | null>();
+export async function discover(force = false): Promise<Discovery> {
+  const cache = cached.get();
+  if (cache && !force && Date.now() - cache.at < (cache.failed.length ? 5_000 : 5 * 60_000)) return cache;
+  const same = running.get(); if (same) return same; // one page asks for many lists at once
+  const p = readAll().finally(() => running.set(null)); running.set(p); return p;
+}
 
-export async function discover(force = false) {
-  if (cache && !force && Date.now() - cache.at < 5 * 60_000) return cache;
+async function readAll(): Promise<Discovery> {
   const core = await kget('/api/v1');
   const apis = await kget('/apis');
   const groups = (apis.groups ?? []).map((g: any) => ({ name: g.name, preferred: g.preferredVersion?.version ?? g.versions[0]?.version, versions: g.versions.map((v: any) => v.version) }));
@@ -26,8 +32,10 @@ export async function discover(force = false) {
   };
   push('', 'v1', core);
   for (const x of lists) if (x.status === 'fulfilled') push(x.value.g.name, x.value.g.preferred, x.value.l);
-  cache = { at: Date.now(), resources, groups: [{ name: '', preferred: 'v1', versions: ['v1'] }, ...groups] };
-  return cache;
+  const failed: string[] = groups.filter((_: any, i: number) => lists[i].status === 'rejected').map((g: any) => g.name); // asked again soon, and never reported as "not installed"
+  const fresh = { at: Date.now(), failed, resources, groups: [{ name: '', preferred: 'v1', versions: ['v1'] }, ...groups] };
+  cached.set(fresh);
+  return fresh;
 }
 
 export function hasGroupVersion(groups: { name: string; versions: string[] }[], group: string, version?: string) {

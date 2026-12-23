@@ -12,7 +12,7 @@ export function SettingsPage() {
         <Card title="클러스터 연결 (kubeconfig)">
           <div className="kv"><dt>kubeconfig</dt><dd className="mono">{s?.config.source ?? '없음'}</dd><dt>context</dt><dd className="mono">{s?.config.current ?? '—'}</dd><dt>API Server</dt><dd className="mono">{s?.config.server ?? '—'}</dd><dt>사용자</dt><dd className="mono">{s?.user?.username ?? '—'}</dd></div>
           <table className="t" style={{ marginTop: 10 }}><thead><tr><th>context</th><th>cluster</th><th>기본 ns</th><th /></tr></thead><tbody>
-            {s?.config.contexts.map((c) => <tr key={c.name}><td className="mono">{c.name}</td><td className="mono small">{c.cluster}</td><td className="small">{c.namespace ?? '—'}</td><td>{c.name === s.config.current ? <span className="badge brand">사용 중</span> : <button className="btn sm" onClick={async () => { await post('/context', { context: c.name }); app.reload(); }}>전환</button>}</td></tr>)}
+            {s?.config.contexts.map((c) => <tr key={c.name}><td className="mono">{c.name}</td><td className="mono small">{c.cluster}</td><td className="small">{c.namespace ?? '—'}</td><td>{c.name === s.config.current ? <span className="badge brand">사용 중</span> : <button className="btn sm" onClick={async () => { const r = await post('/context', { context: c.name }).catch((e) => ({ ok: false, error: e.message })); if (!r.ok) app.toast({ kind: 'err', title: '클러스터를 바꾸지 못했습니다 — 지금 연결을 유지합니다', body: r.error }); app.reload(); }}>전환</button>}</td></tr>)}
           </tbody></table>
           <p className="small muted" style={{ marginTop: 8 }}>KAC는 kubeconfig를 읽기만 합니다. 인증서·토큰·exec 플러그인은 서버에서만 사용되고 브라우저·로그에 노출되지 않습니다. context를 바꾸면 읽기 전용 모드로 돌아갑니다.</p>
           <Cmd cmd="KAC_KUBECONFIG=/path/to/kubeconfig KAC_CONTEXT=<context> npm start" />

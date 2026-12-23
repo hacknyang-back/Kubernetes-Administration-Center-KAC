@@ -3,6 +3,9 @@
 // (Node, Webhook, ABAC) — KAC's SelfSubjectAccessReview/SubjectAccessReview stays the authority.
 // https://kubernetes.io/docs/reference/access-authn-authz/rbac/
 
+import { rbacProblem } from './manifest.ts';
+import { KINDS } from './kinds.ts';
+
 export type Subject = { kind: 'User' | 'Group' | 'ServiceAccount'; name: string; namespace?: string };
 export type Request = { user: string; groups?: string[]; verb: string; group: string; resource: string; subresource?: string; namespace?: string; name?: string };
 export type RbacObjects = { roles: any[]; clusterroles: any[]; rolebindings: any[]; clusterrolebindings: any[] };
@@ -12,6 +15,12 @@ export type Decision = { allowed: boolean; grants: Grant[]; reason: string };
 /** Identity of a ServiceAccount as the API server sees it. */
 export function saIdentity(namespace: string, name: string) {
   return { user: `system:serviceaccount:${namespace}:${name}`, groups: ['system:serviceaccounts', `system:serviceaccounts:${namespace}`, 'system:authenticated'] };
+}
+
+/** Groups for a SubjectAccessReview. The API server judges exactly what is sent; a real login (and `--as`) also carries these. */
+export function reviewGroups(user: string, typed: string[]) {
+  const sa = /^system:serviceaccount:([^:]+):([^:]+)$/.exec(user);
+  return [...new Set([...typed, ...(sa ? saIdentity(sa[1], sa[2]).groups : [user === 'system:anonymous' ? 'system:unauthenticated' : 'system:authenticated'])])];
 }
 
 function subjectMatches(s: any, user: string, groups: string[]) {
@@ -52,25 +61,32 @@ export function authorize(o: RbacObjects, r: Request): Decision {
 }
 
 export const canI = (r: Request) => {
-  const res = `${r.resource}${r.subresource ? '/' + r.subresource : ''}${r.group ? '.' + r.group : ''}`;
-  return `kubectl auth can-i ${r.verb} ${res}${r.name ? '/' + r.name : ''}${r.namespace ? ` -n ${r.namespace}` : ''} --as=${r.user}${(r.groups ?? []).filter((g) => !g.startsWith('system:')).map((g) => ` --as-group=${g}`).join('')}`;
+  // kubectl reads "pods/log" as a Pod named log: a subresource needs its own flag
+  // --as adds (un)authenticated always, but the groups of a ServiceAccount only when no --as-group is given
+  const groups = (r.groups ?? []).filter((g) => !/^system:(un)?authenticated$/.test(g)); const own = /^system:serviceaccount:([^:]+):/.exec(r.user)?.[1];
+  const asGroups = own && groups.every((g) => g === 'system:serviceaccounts' || g === `system:serviceaccounts:${own}`) ? [] : groups;
+  const sh = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`);
+  const res = sh(`${r.resource}${r.group ? '.' + r.group : ''}${r.name ? '/' + r.name : ''}`) + (r.subresource ? ` --subresource=${sh(r.subresource)}` : '');
+  const everywhere = KINDS.find((k) => k.group === r.group && k.resource === r.resource)?.namespaced === false ? '' : ' -A'; // without it kubectl asks about the namespace of the context
+  return `kubectl auth can-i ${sh(r.verb)} ${res}${r.namespace ? ` -n ${r.namespace}` : everywhere}${r.user ? ` --as=${sh(r.user)}` : ''}${asGroups.map((g) => ` --as-group=${sh(g)}`).join('')}`;
 };
 
 /** Subject → binding → role graph for a namespace (plus cluster bindings), for the lab and real clusters. */
-export function rbacGraph(o: RbacObjects, namespace: string | null) {
-  const bindings = [...o.clusterrolebindings.map((b) => ({ b, kind: 'ClusterRoleBinding' as const })), ...o.rolebindings.filter((b) => !namespace || b.metadata.namespace === namespace).map((b) => ({ b, kind: 'RoleBinding' as const }))];
+export function rbacGraph(o: { [K in keyof RbacObjects]: any[] | null }, namespace: string | null) { // null = that list could not be read
+  const bindings = [...(o.clusterrolebindings ?? []).map((b) => ({ b, kind: 'ClusterRoleBinding' as const })), ...(o.rolebindings ?? []).filter((b) => !namespace || b.metadata.namespace === namespace).map((b) => ({ b, kind: 'RoleBinding' as const }))];
   const subjects = new Map<string, Subject>();
   for (const { b } of bindings) for (const s of b.subjects ?? []) subjects.set(`${s.kind}/${s.namespace ?? ''}/${s.name}`, s);
-  const roles = new Map<string, { kind: string; name: string; namespace?: string; rules: any[] }>();
+  const roles = new Map<string, { kind: string; name: string; namespace?: string; rules: any[]; missing: boolean; unread: boolean }>();
   for (const { b } of bindings) {
     const ref = b.roleRef; const ns = ref.kind === 'Role' ? b.metadata.namespace : undefined;
-    const obj = ref.kind === 'ClusterRole' ? o.clusterroles.find((c) => c.metadata.name === ref.name) : o.roles.find((x) => x.metadata.name === ref.name && x.metadata.namespace === ns);
-    roles.set(`${ref.kind}/${ns ?? ''}/${ref.name}`, { kind: ref.kind, name: ref.name, namespace: ns, rules: obj?.rules ?? [] });
+    const obj = ref.kind === 'ClusterRole' ? o.clusterroles?.find((c) => c.metadata.name === ref.name) : o.roles?.find((x) => x.metadata.name === ref.name && x.metadata.namespace === ns);
+    const unread = !(ref.kind === 'ClusterRole' ? o.clusterroles : o.roles);
+    roles.set(`${ref.kind}/${ns ?? ''}/${ref.name}`, { kind: ref.kind, name: ref.name, namespace: ns, rules: obj?.rules ?? [], missing: !obj && !unread, unread });
   }
   return {
     subjects: [...subjects].map(([id, s]) => ({ id, ...s })),
     bindings: bindings.map(({ b, kind }) => ({ id: `${kind}/${b.metadata.namespace ?? ''}/${b.metadata.name}`, kind, name: b.metadata.name, namespace: b.metadata.namespace, subjects: (b.subjects ?? []).map((s: any) => `${s.kind}/${s.namespace ?? ''}/${s.name}`), role: `${b.roleRef.kind}/${b.roleRef.kind === 'Role' ? b.metadata.namespace : ''}/${b.roleRef.name}` })),
-    roles: [...roles].map(([id, r]) => ({ id, ...r, missing: !(r.kind === 'ClusterRole' ? o.clusterroles : o.roles).some((x) => x.metadata.name === r.name) })),
+    roles: [...roles].map(([id, r]) => ({ id, ...r })),
   };
 }
 
@@ -107,7 +123,7 @@ export const RBAC_LIBRARY: { id: string; title: string; why: string; obj: any }[
   { id: 'rb-ci-pod-reader', title: 'RoleBinding ci-bot → pod-reader', why: 'RoleBinding이 "누구에게"를 연결합니다. ServiceAccount 주체는 namespace를 꼭 적어야 합니다.', obj: { apiVersion: R, kind: 'RoleBinding', metadata: m('ci-bot-pod-reader', 'dev'), subjects: [{ kind: 'ServiceAccount', name: 'ci-bot', namespace: 'dev' }], roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'pod-reader' } } },
   { id: 'role-deployer', title: 'Role deployer (dev) — 수정만, 삭제 없음', why: '최소 권한: 배포 파이프라인은 get/list/patch/update만 필요합니다. delete를 빼 두면 실수로 지우지 못합니다.', obj: { apiVersion: R, kind: 'Role', metadata: m('deployer', 'dev'), rules: [{ apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'list', 'patch', 'update'] }] } },
   { id: 'rb-ci-deployer', title: 'RoleBinding ci-bot → deployer', why: '한 주체에 여러 바인딩을 붙이면 권한이 합쳐집니다(합집합). RBAC에는 "빼기"가 없습니다.', obj: { apiVersion: R, kind: 'RoleBinding', metadata: m('ci-bot-deployer', 'dev'), subjects: [{ kind: 'ServiceAccount', name: 'ci-bot', namespace: 'dev' }], roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'deployer' } } },
-  { id: 'rb-team-view', title: 'RoleBinding dev-team → ClusterRole view (dev)', why: 'ClusterRole을 RoleBinding으로 연결하면 그 네임스페이스 안에서만 적용됩니다. 공통 역할을 네임스페이스마다 재사용하는 표준 방법입니다.', obj: { apiVersion: R, kind: 'RoleBinding', metadata: m('dev-team-view', 'dev'), subjects: [{ kind: 'Group', name: 'dev-team', apiGroup: 'rbac.authorization.k8s.io' }], roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: 'view' } } },
+  { id: 'rb-team-view', title: 'RoleBinding dev-team → ClusterRole view (dev)', why: 'ClusterRole을 RoleBinding으로 연결하면 그 네임스페이스 안에서만 적용됩니다. 공통 역할을 네임스페이스마다 재사용하는 표준 방법입니다. 이 실습의 view 역할은 실습용 축약입니다(실제 view는 더 많은 리소스를 읽습니다).', obj: { apiVersion: R, kind: 'RoleBinding', metadata: m('dev-team-view', 'dev'), subjects: [{ kind: 'Group', name: 'dev-team', apiGroup: 'rbac.authorization.k8s.io' }], roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: 'view' } } },
   { id: 'cr-node-reader', title: 'ClusterRole node-reader', why: 'Node는 클러스터 범위 리소스라 Role로는 다룰 수 없습니다. ClusterRole + ClusterRoleBinding이 필요합니다.', obj: { apiVersion: R, kind: 'ClusterRole', metadata: m('node-reader'), rules: [{ apiGroups: [''], resources: ['nodes'], verbs: ['get', 'list', 'watch'] }] } },
   { id: 'crb-team-nodes', title: 'ClusterRoleBinding dev-team → node-reader', why: 'ClusterRoleBinding은 모든 네임스페이스와 클러스터 범위 리소스에 적용됩니다. 넓으므로 꼭 필요한 곳에만 씁니다.', obj: { apiVersion: R, kind: 'ClusterRoleBinding', metadata: m('dev-team-node-reader'), subjects: [{ kind: 'Group', name: 'dev-team', apiGroup: 'rbac.authorization.k8s.io' }], roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: 'node-reader' } } },
   { id: 'crb-ci-admin', title: '⚠ 위험: ci-bot에 cluster-admin', why: '"일단 되게 하자"로 자주 생기는 실수입니다. 모든 네임스페이스의 Secret 읽기·삭제까지 가능해집니다. 실습 후 반드시 지우세요.', obj: { apiVersion: R, kind: 'ClusterRoleBinding', metadata: m('ci-bot-cluster-admin'), subjects: [{ kind: 'ServiceAccount', name: 'ci-bot', namespace: 'dev' }], roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: 'cluster-admin' } } },
@@ -117,8 +133,10 @@ export function rbacAct(prev: RbacLab, a: RbacAction): RbacLab {
   if (a.type === 'reset') return createRbacLab();
   const st: RbacLab = structuredClone(prev); st.t++;
   if (a.type === 'apply') {
-    const o = a.obj; const list = listOf(st, o?.kind);
-    if (!list || !o.metadata?.name) { st.log.push({ t: st.t, text: '거부: Role/ClusterRole/RoleBinding/ClusterRoleBinding만 적용할 수 있습니다' }); return st; }
+    const o = a.obj; const problem = rbacProblem(o);
+    if (problem) { st.log.push({ t: st.t, text: `거부: ${problem}` }); return st; }
+    const list = listOf(st, o.kind)!;
+    if (!o.kind.startsWith('Cluster')) o.metadata.namespace ??= 'dev';
     if (o.roleRef && o.metadata.name && list.some((x) => x.metadata.name === o.metadata.name && x.metadata.namespace === o.metadata.namespace && JSON.stringify(x.roleRef) !== JSON.stringify(o.roleRef))) { st.log.push({ t: st.t, text: `거부: 바인딩의 roleRef는 바꿀 수 없습니다(immutable). 지우고 다시 만드세요.` }); return st; }
     const idx = list.findIndex((x) => x.metadata.name === o.metadata.name && x.metadata.namespace === o.metadata.namespace);
     if (idx >= 0) list[idx] = o; else list.push(o);

@@ -31,7 +31,7 @@ export type SimPod = {
 export type Template = { image: string; tolerations: Toleration[]; nodeSelector: Record<string, string> };
 export type SimRS = { name: string; deployment: string; revision: number; image: string; tpl: Template; replicas: number };
 export type SimDeployment = Template & { name: string; replicas: number; cpu: number; mem: number; labels: Record<string, string>; maxSurge: string; maxUnavailable: string; revision: number; progressAt: number; deadlineReported: boolean };
-export type SimHPA = { min: number; max: number; target: number; recs: { t: number; n: number }[]; lastUtil: number | null; lastDesired: number | null; limited: boolean; limitReason?: 'TooManyReplicas' | 'TooFewReplicas' | null };
+export type SimHPA = { min: number; max: number; target: number; recs: { t: number; n: number }[]; lastUtil: number | null; lastDesired: number | null; limited: boolean; limitReason?: 'TooManyReplicas' | 'TooFewReplicas' | null; /** the last calculation as printed in the panel; absent in older saves */ formula?: string };
 export type SimPDB = { minAvailable: number };
 export type HpaPoint = { t: number; load: number; util: number | null; replicas: number; ready: number };
 export type Endpoint = { pod: string; ip: string; node: string; ready: boolean };
@@ -39,7 +39,7 @@ export type SimService = { name: string; selector: Record<string, string>; port:
 export type SimState = {
   t: number; seq: number; nodes: SimNode[]; deployments: SimDeployment[]; replicasets: SimRS[]; pods: SimPod[]; services: SimService[]; log: SimEvent[];
   /** request load on Service web (req/s) — drives CPU usage for the HPA */
-  load: number; hpa: SimHPA | null; history: HpaPoint[]; pdb: SimPDB | null; draining: string[]; blockedAt: Record<string, number>;
+  load: number; hpa: SimHPA | null; history: HpaPoint[]; pdb: SimPDB | null; draining: string[]; /** Pods each drain started with (older saves: every Pod on the node) */ drainPods?: Record<string, string[]>; blockedAt: Record<string, number>;
 };
 
 export type SimAction =
@@ -77,9 +77,10 @@ export const SIMPLIFICATIONS: { topic: string; sim: string; real: string }[] = [
   { topic: 'Pod 종료', sim: '삭제 다음 틱에 사라짐', real: 'terminationGracePeriodSeconds(기본 30초) 동안 SIGTERM 후 정리, 그 뒤 SIGKILL' },
   { topic: '롤아웃 시간 초과', sim: '18틱', real: 'progressDeadlineSeconds 기본 600초' },
   { topic: '스케줄러 점수', sim: 'LeastAllocated + 같은 앱 분산 가산점만 사용', real: '여러 Score 플러그인(NodeResourcesFit, ImageLocality, InterPodAffinity, PodTopologySpread 등)의 가중합' },
-  { topic: 'HPA', sim: 'Ready Pod 평균 CPU로 매 틱 계산, 축소 안정화 창 10틱', real: '기본 15초 주기, 축소 stabilizationWindowSeconds 300초, 준비 중·메트릭 없는 Pod에 대한 보수적 처리 규칙이 더 있음' },
+  { topic: 'HPA', sim: 'Ready Pod 평균 CPU로 매 틱 계산, 늘릴 때 준비 중인 Pod는 0%로 계산, 축소 안정화 창 10틱', real: '기본 15초 주기, 축소 stabilizationWindowSeconds 300초, 메트릭이 없는 Pod에 대한 보수적 처리 규칙이 더 있음' },
   { topic: 'drain', sim: '축출이 429로 거부되면 2틱 뒤 재시도', real: 'kubectl drain이 5초마다 재시도, --timeout까지' },
-  { topic: 'FailedScheduling 문구', sim: '노드별 이유만 표시', real: '1.27+에서는 뒤에 "preemption: 0/N nodes are available: …"(선점 시도 결과)가 이어 붙음' },
+  { topic: 'FailedScheduling 문구', sim: '노드별 이유만 표시. taint 이름이 나오는 v1.34.1 이하의 문구', real: 'v1.24+에서는 뒤에 "preemption: 0/N nodes are available: …"(선점 시도 결과)가 이어 붙음. v1.34.2+는 taint 이름 없이 "node(s) had untolerated taint(s)", v1.34+의 ReadWriteOncePod는 "node(s) unavailable due to PersistentVolumeClaim with ReadWriteOncePod access mode already in-use by another pod"' },
+  { topic: 'kubectl autoscale', sim: '--cpu-percent=50 (모든 버전에서 이해하기 쉬운 옛 옵션)', real: 'v1.34부터 --cpu-percent는 사용 중단 예정이며 --cpu=50% 사용' },
   { topic: 'HPA 제한', sim: 'min/max에 걸리면 ScalingLimited 표시', real: '조건 ScalingLimited=True, reason TooManyReplicas / TooFewReplicas. 메트릭이 없으면 ScalingActive=False' },
   { topic: '모델링하지 않음', sim: '—', real: 'DaemonSet, 여러 Deployment, Pod affinity, PreferNoSchedule, 우선순위·선점, Cluster Autoscaler' },
 ];
@@ -165,7 +166,7 @@ export function act(prev: SimState, a: SimAction): SimState {
       const n = node(a.node); n.unschedulable = a.on;
       log(st, 'user', 'step', 'Normal', a.on ? 'Cordon' : 'Uncordon', `Node/${n.name}`, `kubectl ${a.on ? 'cordon' : 'uncordon'} ${n.name}`);
       apiWrite(st, `Node/${n.name}`, 'patch spec.unschedulable');
-      log(st, 'controller-manager', 'event', 'Normal', a.on ? 'NodeNotSchedulable' : 'NodeSchedulable', `Node/${n.name}`, `Node ${n.name} status is now: ${a.on ? 'NodeNotSchedulable' : 'NodeSchedulable'}`, n.name);
+      log(st, 'kubelet', 'event', 'Normal', a.on ? 'NodeNotSchedulable' : 'NodeSchedulable', `Node/${n.name}`, `Node ${n.name} status is now: ${a.on ? 'NodeNotSchedulable' : 'NodeSchedulable'}`, n.name);
       break;
     }
     case 'drain': {
@@ -173,6 +174,7 @@ export function act(prev: SimState, a: SimAction): SimState {
       log(st, 'user', 'step', 'Normal', 'Drain', `Node/${n.name}`, `kubectl drain ${n.name} --ignore-daemonsets`);
       apiWrite(st, `Node/${n.name}`, 'patch spec.unschedulable=true (cordon) → 이어서 Pod마다 Eviction 요청');
       if (!st.draining.includes(n.name)) st.draining.push(n.name);
+      st.drainPods = { ...st.drainPods, [n.name]: st.pods.filter((p) => p.node === n.name && live(p)).map((p) => p.name) }; // kubectl lists the Pods once, at the start
       evictFromDrains(st); // kubectl sends the evictions right away; refused ones are retried
       break;
     }
@@ -185,9 +187,10 @@ export function act(prev: SimState, a: SimAction): SimState {
     }
     case 'setTemplate': {
       const d = dep(a.deployment);
+      const drop = a.nodeSelector && Object.fromEntries(Object.keys(d.nodeSelector).filter((k) => !(k in a.nodeSelector!)).map((k) => [k, null])); // the patch merges maps: a label goes away only as null
       if (a.tolerations) d.tolerations = a.tolerations;
       if (a.nodeSelector) d.nodeSelector = a.nodeSelector;
-      log(st, 'user', 'step', 'Normal', 'Patch', `Deployment/${d.name}`, `kubectl patch deployment ${d.name} -p '{"spec":{"template":{"spec":${JSON.stringify({ ...(a.tolerations ? { tolerations: a.tolerations } : {}), ...(a.nodeSelector ? { nodeSelector: a.nodeSelector } : {}) })}}}}'`);
+      log(st, 'user', 'step', 'Normal', 'Patch', `Deployment/${d.name}`, `kubectl patch deployment ${d.name} -p '{"spec":{"template":{"spec":${JSON.stringify({ ...(a.tolerations ? { tolerations: a.tolerations } : {}), ...(a.nodeSelector ? { nodeSelector: { ...drop, ...a.nodeSelector } } : {}) })}}}}'`);
       apiWrite(st, `Deployment/${d.name}`, 'patch spec.template (Pod 템플릿 변경 → 롤아웃)'); d.progressAt = st.t; d.deadlineReported = false; break;
     }
     case 'createHPA': {
@@ -198,9 +201,9 @@ export function act(prev: SimState, a: SimAction): SimState {
     case 'deleteHPA': st.hpa = null; log(st, 'user', 'step', 'Normal', 'Delete', 'HorizontalPodAutoscaler/web', 'kubectl delete hpa web'); break;
     case 'setLoad': st.load = Math.max(0, Math.min(6000, a.load)); log(st, 'user', 'step', 'Normal', 'Load', 'Service/web', `트래픽 ${st.load} req/s로 변경 (실습용 부하 — kubectl 명령 아님)`); break;
     case 'createPDB': {
-      st.pdb = { minAvailable: a.minAvailable };
-      log(st, 'user', 'step', 'Normal', 'Apply', 'PodDisruptionBudget/web', `kubectl create pdb web --selector=app=web --min-available=${a.minAvailable}`);
-      apiWrite(st, 'PodDisruptionBudget/web', 'create'); break;
+      const had = !!st.pdb; st.pdb = { minAvailable: a.minAvailable };
+      log(st, 'user', 'step', 'Normal', 'Apply', 'PodDisruptionBudget/web', had ? `kubectl patch pdb web -p '{"spec":{"minAvailable":${a.minAvailable}}}'` : `kubectl create pdb web --selector=app=web --min-available=${a.minAvailable}`);
+      apiWrite(st, 'PodDisruptionBudget/web', had ? 'patch' : 'create'); break;
     }
     case 'deletePDB': st.pdb = null; log(st, 'user', 'step', 'Normal', 'Delete', 'PodDisruptionBudget/web', 'kubectl delete pdb web'); break;
     case 'nodeDown': {
@@ -233,7 +236,8 @@ export function act(prev: SimState, a: SimAction): SimState {
   return st;
 }
 
-function terminate(st: SimState, p: SimPod, deleteAt = st.t + 1) { p.status = 'Terminating'; p.ready = false; p.deleteAt = deleteAt; }
+/** A Pod without a node has no kubelet to wait for: it is removed at once. */
+function terminate(st: SimState, p: SimPod, deleteAt = st.t + 1) { if (!p.node) { st.pods = st.pods.filter((x) => x !== p); return; } p.status = 'Terminating'; p.ready = false; p.deleteAt = deleteAt; }
 
 export const tplKey = (t: Template) => JSON.stringify([t.image, t.tolerations, Object.entries(t.nodeSelector).sort()]);
 export const tolerates = (tols: Toleration[], t: Taint) => tols.some((o) => (!o.effect || o.effect === t.effect) && (o.operator === 'Exists' ? !o.key || o.key === t.key : o.key === t.key && (o.value ?? '') === (t.value ?? '')));
@@ -253,8 +257,8 @@ function evictFromDrains(st: SimState) {
   const ps = pdbStatus(st);
   let allowed = ps ? ps.currentHealthy - ps.desiredHealthy : Infinity; // may go negative: then even unhealthy pods are protected
   for (const name of [...st.draining]) {
-    const pods = st.pods.filter((x) => x.node === name && live(x));
-    if (!pods.length) { st.draining = st.draining.filter((x) => x !== name); log(st, 'user', 'step', 'Normal', 'Drained', `Node/${name}`, `node/${name} drained`, name); continue; }
+    const pods = st.pods.filter((x) => x.node === name && live(x) && (st.drainPods?.[name]?.includes(x.name) ?? true));
+    if (!pods.length) { delete st.drainPods?.[name]; st.draining = st.draining.filter((x) => x !== name); log(st, 'user', 'step', 'Normal', 'Drained', `Node/${name}`, `node/${name} drained`, name); continue; }
     for (const p of pods) {
       // unhealthyPodEvictionPolicy IfHealthyBudget (default): a not-ready pod may go only while the app still meets the budget
       if (allowed > 0 || (!p.ready && allowed >= 0)) {
@@ -275,15 +279,26 @@ function hpaController(st: SimState) {
   st.history.push({ t: st.t, load: st.load, util, replicas: d.replicas, ready: ready.length });
   if (st.history.length > 90) st.history.shift();
   if (!h) return;
-  h.lastUtil = util;
+  if (d.replicas === 0) { h.lastUtil = null; h.recs = []; h.limited = false; h.limitReason = null; h.formula = 'replicas가 0이면 HPA는 멈춥니다 (조건 ScalingActive=False, reason ScalingDisabled)'; return; }
+  h.lastUtil = util; h.formula = undefined;
   if (util === null) return; // no metrics yet → HPA does nothing (condition ScalingActive=False)
-  const cur = d.replicas; const ratio = util / h.target;
-  let desired = Math.abs(ratio - 1) <= 0.1 ? cur : Math.ceil(cur * ratio);
-  if (desired > cur) desired = Math.min(desired, Math.max(cur * 2, cur + 4)); // default scaleUp policies
+  const cur = d.replicas; let ratio = util / h.target;
+  // scaling up counts Pods that are not ready yet as 0%, so starting Pods do not trigger another scale-up
+  const starting = ratio > 1 ? st.pods.filter((p) => p.deployment === d.name && live(p) && !p.ready).length : 0; const all = ready.length + starting;
+  if (starting) ratio = Math.max(1, (ratio * ready.length) / all);
+  const raw = starting ? Math.ceil((cur * util * ready.length) / (all * h.target)) : Math.ceil((cur * util) / h.target); // integers first: no rounding error
+  let desired = Math.abs(ratio - 1) <= 0.1 ? cur : raw;
+  let formula = `desired = ceil(${starting ? `${cur} × ${util} × ${ready.length} / (${all} × ${h.target})` : `${cur} × ${util} / ${h.target}`}) = ${raw}`;
+  if (starting) formula += ` (준비 중인 ${starting}개는 0%로 계산)`;
+  if (desired !== raw) formula += ` → 목표와 차이가 10% 이내이거나 방향이 바뀌어 그대로 ${cur}`;
+  if (desired > Math.max(cur * 2, cur + 4)) { desired = Math.max(cur * 2, cur + 4); formula += ` → 한 번에 늘리는 한도(2배 또는 +4)로 ${desired}`; } // default scaleUp policies
   h.recs.push({ t: st.t, n: desired }); h.recs = h.recs.filter((r) => st.t - r.t < TIMING.hpaWindow);
-  if (desired < cur) desired = Math.max(...h.recs.map((r) => r.n)); // scale-down stabilization window: highest recent recommendation
+  if (desired < cur) { // scale-down stabilization window: highest recent recommendation
+    const top = Math.max(...h.recs.map((r) => r.n)); if (top !== desired) formula += ` → 안정화 창의 최고 추천 ${top}`; desired = top;
+  }
   const clamped = Math.max(h.min, Math.min(h.max, desired));
   h.limited = clamped !== desired; h.limitReason = clamped < desired ? 'TooManyReplicas' : clamped > desired ? 'TooFewReplicas' : null; h.lastDesired = desired;
+  h.formula = formula + (h.limited ? ` → ${clamped < desired ? 'max' : 'min'}로 ${clamped}` : '');
   if (clamped !== cur) {
     log(st, 'controller-manager', 'event', 'Normal', 'SuccessfulRescale', 'HorizontalPodAutoscaler/web', `New size: ${clamped}; reason: ${clamped > cur ? 'cpu resource utilization (percentage of request) above target' : 'All metrics below target'}`);
     log(st, 'api-server', 'step', 'Normal', 'Scale', 'Deployment/web', `HPA가 scale 서브리소스로 spec.replicas ${cur} → ${clamped} (현재 ${util}% / 목표 ${h.target}%)`);
@@ -303,6 +318,7 @@ function taintEviction(st: SimState) {
 // ── controllers, run in order each tick
 export function tick(prev: SimState): SimState {
   const st = clone(prev); st.t++;
+  st.pods = st.pods.filter((p) => p.node || live(p)); // leftovers in saves from before terminate() removed them
   nodeLifecycle(st);
   taintEviction(st);
   evictFromDrains(st);
@@ -382,7 +398,7 @@ function deploymentController(st: SimState, d: SimDeployment) {
   if (done) d.progressAt = st.t;
   else if (!d.deadlineReported && st.t - d.progressAt >= TIMING.progressDeadline) {
     d.deadlineReported = true;
-    log(st, 'controller-manager', 'event', 'Warning', 'ProgressDeadlineExceeded', `Deployment/${d.name}`, `ReplicaSet "${nrs.name}" has timed out progressing. (progressDeadlineSeconds 600 초과 — 롤아웃은 멈추지만 기존 Pod는 계속 서비스)`);
+    log(st, 'controller-manager', 'step', 'Warning', 'ProgressDeadlineExceeded', `Deployment/${d.name}`, `조건 Progressing=False: ReplicaSet "${nrs.name}" has timed out progressing. (progressDeadlineSeconds 600 초과 — 롤아웃은 멈추지만 기존 Pod는 계속 서비스)`);
   }
 }
 const readyOf2 = (st: SimState, r: SimRS) => st.pods.filter((p) => p.rs === r.name && live(p) && p.ready).length;
@@ -425,7 +441,7 @@ function scheduler(st: SimState) {
     const fit = results.filter((r) => r.ok).sort((a, b) => b.score! - a.score! || a.node.localeCompare(b.node));
     if (!fit.length) {
       const counts = new Map<string, number>(); for (const r of results) counts.set(r.reason, (counts.get(r.reason) ?? 0) + 1);
-      const msg = `0/${st.nodes.length} nodes are available: ${[...counts].sort((a, b) => a[0].localeCompare(b[0])).map(([k, v]) => `${v} ${k}`).join(', ')}.`;
+      const msg = `0/${st.nodes.length} nodes are available: ${[...counts].map(([k, v]) => `${v} ${k}`).sort().join(', ')}.`; // kube-scheduler sorts the finished strings, counts included
       if (msg !== p.lastSchedMsg) log(st, 'scheduler', 'event', 'Warning', 'FailedScheduling', `Pod/${p.name}`, msg);
       p.lastSchedMsg = msg; continue;
     }

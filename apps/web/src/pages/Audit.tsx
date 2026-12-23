@@ -2,6 +2,9 @@ import { RefreshCw } from 'lucide-react';
 import { useFetch } from '../lib/state.tsx';
 import { ErrorBox, Loading, Health, fmtTime, Empty } from '../components/ui.tsx';
 
+// started without an end: KAC stopped in the middle, or the change still runs
+const RESULT: Record<string, [any, string]> = { ok: ['ok', 'ok'], partial: ['warn', '일부 · partial'], started: ['unknown', '끝 기록 없음 · unfinished'] };
+
 export function Audit() {
   const { data, error, loading, refresh } = useFetch<any[]>('/audit');
   return (
@@ -11,7 +14,7 @@ export function Audit() {
       <ErrorBox error={error} />{loading && !data && <Loading />}
       {data && !data.length && <div className="card"><Empty title="아직 기록이 없습니다" /></div>}
       {data && data.length > 0 && <div className="card" style={{ overflow: 'auto' }}><table className="t"><thead><tr><th>시각</th><th>작업</th><th>대상</th><th>결과</th><th>자격 증명 · context</th><th>메시지 / 경고</th></tr></thead><tbody>
-        {data.map((e, i) => <tr key={i}><td className="small nowrap">{fmtTime(e.at)}</td><td className="mono small">{e.action}{e.dryRun && <span className="badge outline" style={{ marginLeft: 4 }}>dry-run</span>}</td><td className="mono small">{e.target}</td><td><Health h={e.result === 'ok' ? 'ok' : 'err'}>{e.result}{e.status ? ` ${e.status}` : ''}</Health></td><td className="small">{e.identity ?? '—'}<div className="muted">{e.context}</div></td><td className="small">{e.message}{e.warnings?.map((w: string) => <div key={w} className="muted">{w}</div>)}</td></tr>)}
+        {data.map((e, i) => <tr key={i}><td className="small nowrap">{e.at ? fmtTime(e.at) : '—'}</td><td className="mono small">{e.action}{e.dryRun && <span className="badge outline" style={{ marginLeft: 4 }}>dry-run</span>}</td><td className="mono small">{e.target}</td><td><Health h={RESULT[e.result]?.[0] ?? 'err'}>{RESULT[e.result]?.[1] ?? e.result}{e.status ? ` ${e.status}` : ''}</Health></td><td className="small">{e.identity ?? '—'}<div className="muted">{e.context}</div></td><td className="small">{e.message}{e.warnings?.map((w: string) => <div key={w} className="muted">{w}</div>)}</td></tr>)}
       </tbody></table></div>}
     </div>
   );

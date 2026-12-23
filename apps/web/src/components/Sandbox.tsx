@@ -21,7 +21,7 @@ const short = (name: string) => name.split('-').slice(-1)[0];
 
 export type SandboxProps = {
   st: SimState; playing: boolean; speed: number; selected: string | null;
-  onAct: (a: SimAction) => void; onTick: () => void; onPlay: (p: boolean) => void; onSpeed: (n: number) => void; onSelect: (pod: string | null) => void; onReset: () => void;
+  onAct: (a: SimAction) => void; onTick: () => void; onPlay: (p: boolean) => void; onSpeed: (n: number) => void; onSelect: (pod: string | null) => void; onClear: () => void; onReset: () => void;
 };
 
 export function Sandbox(p: SandboxProps) {
@@ -113,7 +113,7 @@ export function Sandbox(p: SandboxProps) {
         </div>
 
         <div className="stack" style={{ minWidth: 0 }}>
-          {sel && <PodPanel st={st} pod={sel} onAct={p.onAct} onClose={() => p.onSelect(null)} />}
+          {sel && <PodPanel st={st} pod={sel} onAct={p.onAct} onClose={p.onClear} />}
           {(st.hpa || st.history.some((h) => h.load !== st.history[0].load)) && <HpaPanel st={st} />}
           {st.pdb && <PdbPanel st={st} />}
           <DeploymentPanel st={st} />
@@ -168,12 +168,12 @@ function HpaPanel({ st }: { st: SimState }) {
   const x = (i: number) => (i / Math.max(1, pts.length - 1)) * W;
   // start a new subpath after a gap (no metrics yet) so the path never begins with L
   const line = (f: (q: typeof pts[number]) => number | null, max: number) => pts.map((q, i) => { const v = f(q); return v === null ? '' : `${i && f(pts[i - 1]) !== null ? 'L' : 'M'}${x(i).toFixed(1)},${(H - (v / max) * H).toFixed(1)}`; }).join(' ');
-  const util = h?.lastUtil ?? pts.at(-1)?.util ?? null;
+  const util = d.replicas === 0 ? null : h?.lastUtil ?? pts.at(-1)?.util ?? null;
   return (
     <section className="card" aria-label="HorizontalPodAutoscaler"><div className="card-h"><h3>HPA&nbsp;<span className="mono">web</span></h3><Src s="concept" /></div><div className="card-b">
       {h ? <div className="small">현재 사용률 <b>{util ?? '—'}%</b> / 목표 <b>{h.target}%</b> · replicas <b>{d.replicas}</b> (min {h.min}, max {h.max}){h.limited && <span className="badge h-warn" style={{ marginLeft: 6 }} title="HPA 조건 ScalingLimited=True">ScalingLimited · {h.limitReason}</span>}</div>
         : <div className="small muted">HPA가 없습니다 — 사용률이 올라도 replicas는 그대로입니다.</div>}
-      {h && util !== null && h.lastDesired !== null && <div className="formula mono small">desired = ceil({d.replicas} × {util} / {h.target}) → 추천 {h.lastDesired}{h.limited ? ` → max/min으로 ${d.replicas}` : ''}</div>}
+      {h?.formula && <div className="formula mono small">{h.formula}</div>}
       <svg className="hpa-chart" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`최근 ${pts.length}틱 동안 replicas와 CPU 사용률 그래프`}>
         {h && <line x1={0} x2={W} y1={H - (h.target / maxU) * H} y2={H - (h.target / maxU) * H} className="target" />}
         <path d={line((q) => q.util, maxU)} className="util" />

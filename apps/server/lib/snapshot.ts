@@ -1,6 +1,6 @@
 // Fetch many lists in parallel, resolved through discovery. Lists we cannot read (403, not installed)
 // are omitted and reported, so the graph never claims an object is "missing" when it was just unreadable.
-import { kget, KubeError } from './kube.ts';
+import { kget, KubeError, perCluster } from './kube.ts';
 import { discover, resourcePath } from './discovery.ts';
 import { normalizeEvent, type KEvent } from '../../../packages/core/events.ts';
 
@@ -22,31 +22,33 @@ const GROUP: Record<string, string> = {
 };
 
 export async function snapshot(keys: string[], ns?: string | null): Promise<Snap> {
-  const s: Record<string, any[]> = {}; const unavailable: Record<string, string> = {};
+  const s: Record<string, any[]> = {}; const unavailable: Record<string, string> = {}; const errors: unknown[] = [];
+  const { failed } = await discover();
   await Promise.all(keys.map(async (k) => {
     const r = await findResource(GROUP[k] ?? '', k);
-    if (!r) { unavailable[k] = 'not_served'; return; }
+    if (!r) { unavailable[k] = failed.includes(GROUP[k]) ? 'error' : 'not_served'; return; }
     try {
       const list = await kget(resourcePath(r, r.namespaced ? ns : null));
       // Secrets: only metadata is needed for relations — drop values here, never forward them.
       s[k] = k === 'secrets' ? list.items.map((x: any) => ({ ...x, data: undefined, stringData: undefined })) : list.items;
-    } catch (e: any) { unavailable[k] = e instanceof KubeError ? e.kind : 'error'; }
+    } catch (e: any) { errors.push(e); unavailable[k] = e instanceof KubeError ? e.kind : 'error'; }
   }));
-  const events = await listEvents(ns);
+  if (errors.length && !Object.keys(s).length) throw errors[0]; // nothing could be read: that is an error, not an empty cluster
+  const events = await listEvents(ns, unavailable);
   return { s, unavailable, events };
 }
 
 // Events seen while KAC is connected are kept (memory) so diagnosis survives the 1h --event-ttl.
 // shortcut: in-memory only, lost on restart; persist to DATA if operators need longer history.
-const seen = new Map<string, KEvent & { retained?: boolean }>();
-export async function listEvents(ns?: string | null): Promise<(KEvent & { retained?: boolean })[]> {
+const kept = perCluster<Map<string, KEvent & { retained?: boolean }>>();
+/** A refused list throws, or is noted in `unavailable` when the caller can go on without events. */
+export async function listEvents(ns?: string | null, unavailable?: Record<string, string>): Promise<(KEvent & { retained?: boolean })[]> {
   let items: any[] = [];
   try { items = (await kget(ns ? `/apis/events.k8s.io/v1/namespaces/${ns}/events` : '/apis/events.k8s.io/v1/events')).items; }
-  catch { try { items = (await kget(ns ? `/api/v1/namespaces/${ns}/events` : '/api/v1/events')).items; } catch { items = []; } }
+  catch { try { items = (await kget(ns ? `/api/v1/namespaces/${ns}/events` : '/api/v1/events')).items; } catch (e: any) { if (!unavailable) throw e; unavailable.events = e instanceof KubeError ? e.kind : 'error'; } }
+  const seen = kept.get() ?? new Map<string, KEvent & { retained?: boolean }>(); kept.set(seen);
   const live = new Set<string>();
   for (const e of items) { const n = normalizeEvent(e); live.add(n.uid); seen.set(n.uid, n); }
   if (seen.size > 5000) for (const k of [...seen.keys()].slice(0, seen.size - 5000)) seen.delete(k);
   return [...seen.values()].filter((e) => !ns || e.namespace === ns).map((e) => (live.has(e.uid) ? e : { ...e, retained: true }));
 }
-
-export function resetEventCache() { seen.clear(); }

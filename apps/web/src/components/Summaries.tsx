@@ -2,9 +2,9 @@
 import { PodTools } from './PodTools.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { Eye, Play, Square, RotateCcw, Undo2, Ban, CheckCircle2, LogOut, FileText } from 'lucide-react';
-import { api, post } from '../lib/api.ts';
+import { api, clusterParam, post } from '../lib/api.ts';
 import { useApp, useFetch } from '../lib/state.tsx';
-import { Health, Src, Learn, ErrorBox, Kubectl, Modal, ActionButton, fmtTime, age, Loading } from './ui.tsx';
+import { Health, Src, Learn, ErrorBox, Kubectl, Modal, ActionButton, fmtTime, age, Loading, BusyButton } from './ui.tsx';
 import { podView } from '../../../../packages/core/podstatus.ts';
 import { selectorString } from '../../../../packages/core/selector.ts';
 import { nodeRoles } from '../../../../packages/core/cluster.ts';
@@ -54,7 +54,7 @@ function LogViewer({ o }: { o: any }) {
   const start = async () => {
     ac.current?.abort(); const a = new AbortController(); ac.current = a; setText(''); setErr(null); setOn(true);
     try {
-      const r = await fetch(`/api/logs?namespace=${o.metadata.namespace}&name=${o.metadata.name}&container=${c}&previous=${prev ? 1 : 0}&follow=${follow ? 1 : 0}&tailLines=500`, { signal: a.signal });
+      const r = await fetch(`/api/logs?namespace=${o.metadata.namespace}&name=${o.metadata.name}&container=${c}&previous=${prev ? 1 : 0}&follow=${follow ? 1 : 0}&tailLines=500${clusterParam()}`, { signal: a.signal });
       if (!r.ok) { const j = await r.json().catch(() => ({})); setErr({ code: j.error, message: j.message, k8sStatus: j.k8sStatus }); setOn(false); return; }
       const rd = r.body!.getReader(); const dec = new TextDecoder();
       for (;;) { const { done, value } = await rd.read(); if (done) break; setText((t) => (t + dec.decode(value)).slice(-200_000)); requestAnimationFrame(() => box.current && (box.current.scrollTop = box.current.scrollHeight)); }
@@ -116,7 +116,7 @@ function DrainModal({ node, run, onClose }: { node: string; run: R; onClose: () 
   const A = { evict: ['h-info', '축출'], skip: ['h-idle', '건너뜀'], blocked: ['h-err', '진행 불가'] } as const;
   return (
     <Modal title={`노드 ${node} drain — 영향 미리보기`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>닫기</button>
-      <button className="btn danger solid" disabled={!plan || plan.blocked > 0 || session?.mode !== 'admin'} title={session?.mode !== 'admin' ? '읽기 전용 모드' : ''} onClick={async () => { const r = await run.exec('/drain', { name: node, opts }, `drain ${node}`); if (r.ok) setDone(r.data); }}>cordon 후 drain 실행</button></>}>
+      <BusyButton className="btn danger solid" disabled={!plan || plan.blocked > 0 || session?.mode !== 'admin'} title={session?.mode !== 'admin' ? '읽기 전용 모드' : ''} onClick={async () => { const r = await run.exec('/drain', { name: node, opts }, `drain ${node}`); if (r.data) setDone(r.data); }}>cordon 후 drain 실행</BusyButton></>}>
       <p className="small">drain은 노드를 <b>cordon</b>한 뒤 <b>Eviction API(policy/v1)</b>로 Pod를 축출합니다. PodDisruptionBudget이 허용하지 않으면 축출이 거부(429)되며, KAC는 이를 그대로 보여 줍니다.</p>
       <div className="row" style={{ margin: '8px 0' }}>
         <label className="check"><input type="checkbox" checked={opts.ignoreDaemonSets} onChange={(e) => setOpts({ ...opts, ignoreDaemonSets: e.target.checked })} />DaemonSet Pod 무시 (--ignore-daemonsets)</label>
@@ -132,7 +132,7 @@ function DrainModal({ node, run, onClose }: { node: string; run: R; onClose: () 
             {plan.items.map((i: any) => { const r = done?.results?.find((x: any) => x.name === i.name && x.namespace === i.namespace); return (
               <tr key={i.namespace + i.name}><td className="mono small">{i.namespace}/{i.name}</td><td><span className={`badge ${A[i.action as keyof typeof A][0]}`}>{A[i.action as keyof typeof A][1]}</span></td>
                 <td className="small">{i.reason}{i.pdbs.map((p: any) => <div key={p.name} className="muted">PDB {p.name}: 허용 중단 {p.disruptionsAllowed}</div>)}</td>
-                {done && <td className="small">{r ? (r.result === 'evicted' ? <Health h="ok">축출됨</Health> : r.result === 'pdb_blocked' ? <Health h="warn">PDB 거부(429)</Health> : <Health h="err">{r.message}</Health>) : '—'}</td>}</tr>); })}
+                {done && <td className="small">{r ? (r.result === 'evicted' ? <Health h="ok">축출 요청됨 · eviction requested</Health> : r.result === 'pdb_blocked' ? <Health h="warn">PDB 거부(429)</Health> : <Health h="err">{r.message}</Health>) : '—'}</td>}</tr>); })}
           </tbody></table>
           <div style={{ marginTop: 8 }}><Kubectl k={plan.kubectl} /></div>
         </>
@@ -211,6 +211,7 @@ function Placement({ ns, name }: { ns: string; name: string }) {
 export function SecretSummary({ o }: P) {
   const { toast } = useApp();
   const [shown, setShown] = useState<Record<string, string>>({});
+  useEffect(() => setShown({}), [o.metadata.resourceVersion]); // a revealed value belongs to the version it was read from
   return (
     <div className="stack">
       <div className="alert info"><Eye /><div>base64는 암호화가 아닙니다. KAC는 Secret 값을 기본 마스킹하고, “보기”는 명시적 동작으로만 표시하며 감사 기록에는 <b>값 없이</b> 남깁니다.</div></div>
@@ -245,7 +246,7 @@ export function PvcSummary({ o }: P) {
     <div className="stack">
       <div className="kv">
         <dt>상태</dt><dd><Health h={o.status?.phase === 'Bound' ? 'ok' : 'warn'}>{o.status?.phase}</Health></dd>
-        <dt>StorageClass</dt><dd className="mono">{o.spec?.storageClassName ?? '(지정 안 함 → 기본 StorageClass)'} {sc.error && <span className="badge h-err">존재하지 않음</span>}</dd>
+        <dt>StorageClass</dt><dd className="mono">{o.spec?.storageClassName ?? '(지정 안 함 → 기본 StorageClass)'} {sc.error && (sc.error.status === 404 ? <span className="badge h-err">존재하지 않음</span> : <Health h="unknown">미확인</Health>)}</dd>
         {sc.data && <><dt>바인딩 모드</dt><dd>{sc.data.object.volumeBindingMode ?? 'Immediate'} · 프로비저너 <span className="mono">{sc.data.object.provisioner}</span> · 확장 {sc.data.object.allowVolumeExpansion ? '가능' : '불가'}</dd></>}
         <dt>요청</dt><dd>{o.spec?.resources?.requests?.storage} · {(o.spec?.accessModes ?? []).join(', ')}</dd>
         <dt>PV</dt><dd className="mono">{o.spec?.volumeName ? <a href={`#/o/core/v1/persistentvolumes/_/${o.spec.volumeName}`}>{o.spec.volumeName}</a> : '—'}</dd>

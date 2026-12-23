@@ -21,10 +21,20 @@ export type Track = '컨트롤 루프' | '스케줄링' | '네트워크' | '스�
 export type Lesson = { id: string; title: string; summary: string; level: '입문' | '기초' | '운영'; minutes: number; engine?: EngineId; track: Track; preset: Preset; concepts: string[]; refs: string[]; steps: LessonStep[]; real?: { label: string; href: string }[]; caveats?: string[] };
 
 const userDid = (st: SimState, reason: string) => st.log.some((e) => e.actor === 'user' && e.reason === reason);
-const allReady = (st: SimState) => readyCount(st) === st.deployments[0].replicas && depPods(st).length === st.deployments[0].replicas;
+/** the rollback that answers the broken image, not an earlier one */
+const rolledBack = (st: SimState) => st.log.findLastIndex((e) => e.reason === 'Rollback') > st.log.findLastIndex((e) => e.reason === 'SetImage' && e.message.includes('typo'));
+/** a node went down and its Pods were then evicted — not an eviction by some other taint */
+const evictedAfterDown = (st: SimState, name?: string) => st.log.some((off, i) => off.reason === 'PowerOff' && (!name || off.object === `Node/${name}`) && st.log.slice(i).some((e) => e.reason === 'TaintManagerEviction' && `Node/${e.node}` === off.object));
+const drained1 = (st: SimState) => st.log.some((e) => e.reason === 'Drain' && e.object === 'Node/worker-1');
+const podDeletedAt = (st: SimState) => st.log.findIndex((e) => e.actor === 'user' && e.reason === 'Delete' && e.object.startsWith('Pod/'));
+const allReady = (st: SimState) => st.deployments[0].replicas > 0 && readyCount(st) === st.deployments[0].replicas && depPods(st).length === st.deployments[0].replicas;
 const epReady = (st: SimState) => st.services[0].endpoints.filter((e) => e.ready).length;
+/** position of the student's last action on Pod app in the storage lab, -1 if none (a second write after the restart keeps the first) */
+const appLog = (st: StorageState, reason: 'Write' | 'Delete') => { const hit = (e: SimState['log'][number]) => e.actor === 'user' && e.reason === reason && e.object === 'Pod/app'; return reason === 'Write' ? st.log.findIndex(hit) : st.log.findLastIndex(hit); };
 const firstPod = (st: SimState) => depPods(st).find((p) => p.ready)?.name ?? null;
 const busiestWorker = (st: SimState) => st.nodes.filter((n) => n.role === 'worker' && n.ready).map((n) => ({ n: n.name, c: depPods(st).filter((p) => p.node === n.name).length })).sort((a, b) => b.c - a.c)[0]?.n;
+
+const HPA = { type: 'createHPA', min: 2, max: 8, target: 50 };
 
 const converge: LessonStep = {
   title: '원하는 상태에 도달하기', task: '▶ 재생을 누르고 모든 Pod가 Ready(초록)가 될 때까지 지켜보세요.', coach: 'play',
@@ -39,10 +49,10 @@ export const LESSONS: Lesson[] = [
     steps: [
       converge,
       { title: 'Pod 하나 삭제하기', coach: 'pod', task: 'Running 중인 Pod 하나를 클릭하고 "Pod 삭제"를 누르세요.', kubectl: 'kubectl delete pod <pod 이름>',
-        body: '사람이 Pod를 지우면 실제 상태(Pod 2개)가 원하는 상태(3개)와 달라집니다.', done: (st) => userDid(st, 'Delete'), solve: (st) => ({ type: 'deletePod', pod: firstPod(st)! }) },
+        body: '사람이 Pod를 지우면 실제 상태(Pod 2개)가 원하는 상태(3개)와 달라집니다.', done: (st) => podDeletedAt(st) >= 0, solve: (st) => { const pod = firstPod(st); return pod ? { type: 'deletePod', pod } : null; } },
       { title: 'ReplicaSet이 다시 채우는 것 관찰', coach: 'play', task: '재생해서 새 Pod가 만들어지고 다시 3개가 Ready가 되는 것을 확인하세요.',
         body: 'ReplicaSet 컨트롤러는 "내 selector에 맞는 Pod 수 = replicas"를 계속 비교(reconcile)합니다. 차이가 생기면 SuccessfulCreate 이벤트와 함께 새 Pod를 만듭니다. 새 Pod는 이름도, IP도 다릅니다 — 그래서 Pod IP 대신 Service를 써야 합니다.',
-        done: (st) => userDid(st, 'Delete') && allReady(st) && st.log.filter((e) => e.reason === 'SuccessfulCreate').length >= 4, solve: () => null },
+        done: (st) => { const i = podDeletedAt(st); return i >= 0 && allReady(st) && st.log.slice(i).some((e) => e.reason === 'SuccessfulCreate'); }, solve: () => null },
     ],
   },
   {
@@ -52,10 +62,10 @@ export const LESSONS: Lesson[] = [
       converge,
       { title: '용량보다 많이 늘리기', coach: 'replicas', task: 'replicas를 15로 늘리세요. (워커 3대 × CPU 1000m, Pod 하나 requests 250m)', kubectl: 'kubectl scale deployment web --replicas=15',
         body: '스케줄러는 실제 사용량이 아니라 requests 합계로 자리를 계산합니다. 워커 한 대에 250m Pod는 최대 4개입니다.',
-        done: (st) => st.deployments[0].replicas >= 13 && st.log.some((e) => e.reason === 'FailedScheduling'), solve: () => ({ type: 'scale', deployment: 'web', replicas: 15 }) },
+        done: (st) => st.deployments[0].replicas >= 13 && st.log.some((e) => e.reason === 'FailedScheduling'), solve: (st) => (st.deployments[0].replicas >= 13 ? null : { type: 'scale', deployment: 'web', replicas: 15 }) },
       { title: 'Pending Pod의 Filter 결과 보기', coach: 'pending', task: '노드에 배치되지 못한 Pending Pod(점선)를 클릭해 노드별 탈락 이유를 확인하세요.',
-        body: '"0/4 nodes are available: 3 Insufficient cpu, 1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }" — 4대 중 워커 3대는 CPU 부족, Control Plane은 taint 때문에 제외되었다는 뜻입니다. kubectl describe pod의 Events에 같은 문장이 나옵니다.',
-        done: (st, ui) => !!ui.selectedPod && depPods(st).some((p) => p.name === ui.selectedPod && !p.node), solve: (st) => ({ select: depPods(st).find((p) => !p.node)!.name }) },
+        body: '"0/4 nodes are available: 1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, 3 Insufficient cpu" — 4대 중 워커 3대는 CPU 부족, Control Plane은 taint 때문에 제외되었다는 뜻입니다. kubectl describe pod의 Events에 같은 형식의 문장이 나옵니다(v1.34.2부터는 taint 이름 없이 "taint(s)"로 줄여 씁니다).',
+        done: (st, ui) => !!ui.selectedPod && depPods(st).some((p) => p.name === ui.selectedPod && !p.node), solve: (st) => { const p = depPods(st).find((x) => !x.node); return p ? { select: p.name } : null; } },
       { title: '노드를 추가해 해결하기', coach: 'add-node', task: '"노드 추가"로 워커를 하나 늘리고 Pending Pod가 배치되는지 보세요.', kubectl: 'kubeadm join …',
         body: '새 노드의 kubelet이 Node 객체를 등록하면 스케줄러는 다음 시도에서 그 노드를 후보로 넣습니다. (실제 클러스터에서는 Cluster Autoscaler가 이 일을 자동화하기도 합니다.)',
         done: (st) => st.nodes.length > 4 && allReady(st), solve: (st) => (st.nodes.length > 4 ? null : { type: 'addNode' }) },
@@ -70,11 +80,11 @@ export const LESSONS: Lesson[] = [
         body: '템플릿이 바뀌면 새 ReplicaSet(리비전 2)이 생깁니다. 기본값 maxSurge 25%(=1), maxUnavailable 25%(=1)이라 Pod는 최대 5개까지 늘고, Ready는 3개 아래로 내려가지 않습니다. 오른쪽 Service 엔드포인트는 계속 채워져 있습니다.',
         done: (st) => depPods(st).every((p) => p.image === 'nginx:1.28') && allReady(st), solve: (st) => (st.deployments[0].image === 'nginx:1.28' ? null : { type: 'setImage', deployment: 'web', image: 'nginx:1.28' }) },
       { title: '잘못된 이미지 배포', coach: 'image', task: '이미지를 오타가 있는 nginx:1.28-typo로 바꾸세요.', kubectl: 'kubectl set image deployment/web web=nginx:1.28-typo',
-        body: '새 Pod는 ErrImagePull → ImagePullBackOff에 머뭅니다. 새 Pod가 Ready가 아니므로 컨트롤러는 기존 Pod를 더 줄이지 않습니다 — 롤아웃은 멈추지만 서비스는 유지됩니다. 오래 지나면 ProgressDeadlineExceeded가 기록됩니다.',
+        body: '새 Pod는 ErrImagePull → ImagePullBackOff에 머뭅니다. 새 Pod가 Ready가 아니므로 컨트롤러는 기존 Pod를 더 줄이지 않습니다 — 롤아웃은 멈추지만 서비스는 유지됩니다. 오래 지나면 Deployment의 Progressing 조건이 False(ProgressDeadlineExceeded)가 됩니다.',
         done: (st) => depPods(st).some((p) => p.status === 'ImagePullBackOff') && epReady(st) >= 3, solve: (st) => (st.deployments[0].image.includes('typo') ? null : { type: 'setImage', deployment: 'web', image: 'nginx:1.28-typo' }) },
       { title: '롤백하기', coach: 'rollback', task: '"롤백"을 눌러 이전 리비전으로 되돌리세요.', kubectl: 'kubectl rollout undo deployment/web',
         body: '롤백은 새 ReplicaSet을 만들지 않고 이전 템플릿의 ReplicaSet을 다시 키웁니다(리비전 번호만 새로 받음). 실패한 Pod는 정리됩니다.',
-        done: (st) => userDid(st, 'Rollback') && allReady(st) && depPods(st).every((p) => !p.image.includes('typo')), solve: (st) => (userDid(st, 'Rollback') ? null : { type: 'rollback', deployment: 'web' }) },
+        done: (st) => rolledBack(st) && allReady(st) && depPods(st).every((p) => !p.image.includes('typo')), solve: (st) => (rolledBack(st) && !st.deployments[0].image.includes('typo') ? null : { type: 'rollback', deployment: 'web' }) },
     ],
   },
   {
@@ -84,10 +94,11 @@ export const LESSONS: Lesson[] = [
       converge,
       { title: '워커 노드 장애 내기', coach: 'node-menu', task: 'Pod가 있는 워커 노드 메뉴에서 "장애 발생"을 누르세요.',
         body: 'kubelet이 Lease 갱신을 멈추면 Controller Manager(노드 수명 주기 컨트롤러)가 Node를 NotReady로 바꾸고 unreachable taint를 붙입니다. 그 노드 Pod는 Ready=False가 되어 Service 엔드포인트에서 바로 빠집니다.',
-        done: (st) => st.nodes.some((n) => !n.ready), solve: (st) => ({ type: 'nodeDown', node: busiestWorker(st)! }) },
+        done: (st) => st.nodes.some((n) => !n.ready), solve: (st) => { const node = busiestWorker(st); return node ? { type: 'nodeDown', node } : null; } },
       { title: '축출과 재생성 기다리기', coach: 'play', task: '재생하고 Pod가 다른 노드에서 다시 3개 Ready가 될 때까지 보세요.',
-        body: 'Pod에는 기본으로 unreachable taint를 300초 견디는 toleration이 붙습니다(샌드박스에서는 6틱으로 압축). 시간이 지나면 TaintManagerEviction으로 삭제 표시되고, ReplicaSet이 새 Pod를 만듭니다. 꺼진 노드의 Pod는 kubelet이 응답할 때까지 Terminating으로 남습니다.',
-        done: (st) => allReady(st) && depPods(st).every((p) => st.nodes.find((n) => n.name === p.node)?.ready), solve: () => null },
+        body: 'Pod에는 (DaemonSet이거나 직접 정하지 않았다면) unreachable taint를 300초 견디는 toleration이 붙습니다(샌드박스에서는 6틱으로 압축). 시간이 지나면 TaintManagerEviction으로 삭제 표시되고, ReplicaSet이 새 Pod를 만듭니다. 꺼진 노드의 Pod는 kubelet이 응답할 때까지 Terminating으로 남습니다.',
+        done: (st) => allReady(st) && evictedAfterDown(st) && depPods(st).every((p) => st.nodes.find((n) => n.name === p.node)?.ready),
+        solve: (st) => { const node = busiestWorker(st); return node && !evictedAfterDown(st) && !depPods(st).some((p) => !st.nodes.find((n) => n.name === p.node)?.ready && p.node) ? { type: 'nodeDown', node } : null; } },
       { title: '노드 복구', coach: 'node-menu', task: '꺼진 노드를 "복구"하세요. 남아 있던 Terminating Pod가 정리됩니다.',
         body: '돌아온 kubelet은 API Server의 상태(이미 삭제 예정)를 보고 남은 컨테이너를 정리합니다. 기존 Pod가 원래 노드로 돌아가지는 않습니다 — 스케줄링은 새 Pod에만 일어납니다.',
         done: (st) => st.nodes.every((n) => n.ready) && !st.pods.some((p) => !isLive(p)), solve: (st) => { const n = st.nodes.find((x) => !x.ready); return n ? { type: 'nodeUp', node: n.name } : null; } },
@@ -103,7 +114,7 @@ export const LESSONS: Lesson[] = [
         done: (st) => st.services[0].endpoints.length === 0 && st.services[0].selector.app !== 'web', solve: (st) => (st.services[0].selector.app === 'wbe' ? null : { type: 'setSelector', service: 'web', selector: { app: 'wbe' } }) },
       { title: 'selector 고치기', coach: 'selector', task: 'selector를 app=web으로 되돌리고 엔드포인트가 다시 채워지는 것을 보세요.',
         body: 'EndpointSlice 컨트롤러가 selector에 맞는 Pod를 다시 찾고, 모든 노드의 kube-proxy가 규칙을 갱신합니다.',
-        done: (st) => st.services[0].selector.app === 'web' && epReady(st) === 3, solve: (st) => (st.services[0].selector.app === 'web' ? null : { type: 'setSelector', service: 'web', selector: { app: 'web' } }) },
+        done: (st) => st.services[0].selector.app === 'web' && epReady(st) > 0 && epReady(st) === st.services[0].endpoints.length, solve: (st) => (st.services[0].selector.app === 'web' ? null : { type: 'setSelector', service: 'web', selector: { app: 'web' } }) },
     ],
   },
   {
@@ -115,17 +126,17 @@ export const LESSONS: Lesson[] = [
         body: 'cordon은 spec.unschedulable=true만 설정합니다. 이미 있는 Pod는 그대로 있고, 새 Pod만 이 노드를 피합니다.',
         done: (st) => !!st.nodes.find((n) => n.name === 'worker-1')?.unschedulable, solve: () => ({ type: 'cordon', node: 'worker-1', on: true }) },
       { title: 'drain으로 Pod 옮기기', coach: 'node-menu', task: 'worker-1을 drain하세요.', kubectl: 'kubectl drain worker-1 --ignore-daemonsets',
-        body: 'drain은 cordon 후 Eviction API로 Pod를 하나씩 내보냅니다. PodDisruptionBudget이 있으면 허용 범위 안에서만 축출됩니다. ReplicaSet이 다른 노드에 대체 Pod를 만듭니다.',
-        done: (st) => userDid(st, 'Drain') && allReady(st) && !depPods(st).some((p) => p.node === 'worker-1'), solve: (st) => (userDid(st, 'Drain') ? null : { type: 'drain', node: 'worker-1' }) },
+        body: 'drain은 cordon 후 Pod마다 Eviction 요청을 동시에 보냅니다. PodDisruptionBudget이 있으면 허용 범위 안에서만 축출됩니다. ReplicaSet이 다른 노드에 대체 Pod를 만듭니다.',
+        done: (st) => drained1(st) && allReady(st) && !depPods(st).some((p) => p.node === 'worker-1'), solve: (st) => (drained1(st) ? null : { type: 'drain', node: 'worker-1' }) },
       { title: '유지보수 끝 — uncordon', coach: 'node-menu', task: 'worker-1을 uncordon하세요.', kubectl: 'kubectl uncordon worker-1',
         body: 'uncordon해도 기존 Pod가 자동으로 돌아오지는 않습니다. 이후에 새로 만들어지는 Pod부터 다시 배치됩니다.',
-        done: (st) => userDid(st, 'Drain') && !st.nodes.find((n) => n.name === 'worker-1')?.unschedulable, solve: () => ({ type: 'cordon', node: 'worker-1', on: false }) },
+        done: (st) => drained1(st) && !st.nodes.find((n) => n.name === 'worker-1')?.unschedulable, solve: () => ({ type: 'cordon', node: 'worker-1', on: false }) },
     ],
   },
   // ── 3차: scheduling constraints, PDB, HPA (cluster engine)
   {
     id: 'taints-affinity', track: '스케줄링', title: 'Taint·Toleration과 nodeSelector', level: '기초', minutes: 10, preset: {},
-    summary: '노드가 Pod를 밀어내는 taint, 그것을 견디는 toleration, Pod가 노드를 고르는 selector를 직접 조합합니다.', concepts: ['Taint', 'Toleration', 'nodeSelector', 'NoExecute'], refs: ['k8s-taints', 'k8s-assign-pod', 'k8s-scheduler'],
+    summary: '노드가 Pod를 밀어내는 taint, 그것을 견디는 toleration, Pod가 노드를 고르는 selector를 직접 조합합니다.', concepts: ['Taint', 'Toleration', 'nodeSelector', 'NoExecute'], refs: ['k8s-taints', 'k8s-assign-pod', 'k8s-scheduler', 'k8s-patch'],
     real: [{ label: '노드 상세 (taint·라벨)', href: '#/r/core/v1/nodes' }, { label: '진단 센터 (Pending 원인)', href: '#/diagnose' }],
     caveats: ['실제 노드 라벨은 클러스터마다 다릅니다(예: disktype은 관리자가 붙이는 사용자 라벨). zone 라벨 topology.kubernetes.io/zone은 클라우드·설치 도구가 붙이는 표준 라벨입니다.'],
     steps: [
@@ -178,28 +189,28 @@ export const LESSONS: Lesson[] = [
         solve: (st: SimState) => (st.pdb?.minAvailable !== 3 ? { type: 'createPDB', minAvailable: 3 } : st.draining.includes('worker-3') ? null : { type: 'drain', node: 'worker-3' }) },
       { title: '노드 장애는 PDB가 막지 못한다', coach: 'node-menu', task: 'worker-3에 "장애 발생"을 누르고 재생하세요.',
         body: '전원 장애 같은 비자발적 중단은 Eviction API를 거치지 않습니다. 일정 시간 후 TaintManagerEviction이 PDB와 상관없이 Pod를 축출합니다. (다른 노드가 모두 cordon 상태라 새 Pod는 Pending — 실제였다면 uncordon이 필요합니다.)',
-        done: (st: SimState) => st.log.some((e) => e.reason === 'TaintManagerEviction'), solve: (st: SimState) => (st.nodes.find((n) => n.name === 'worker-3')!.ready ? { type: 'nodeDown', node: 'worker-3' } : null) },
+        done: (st: SimState) => evictedAfterDown(st, 'worker-3'), solve: (st: SimState) => (st.nodes.find((n) => n.name === 'worker-3')!.ready ? { type: 'nodeDown', node: 'worker-3' } : null) },
     ],
   },
   {
     id: 'hpa', track: '운영', title: 'HPA: 부하에 따라 늘고 줄기', level: '기초', minutes: 8, preset: { replicas: 2, load: 150 },
-    summary: '트래픽을 올리고 내리며 HPA 계산식, 최대치 제한, 축소 안정화 창을 그래프로 봅니다.', concepts: ['HPA', 'metrics-server', 'requests 기준 사용률', 'stabilization window'], refs: ['k8s-hpa', 'k8s-metrics', 'k8s-resources'],
+    summary: '트래픽을 올리고 내리며 HPA 계산식, 최대치 제한, 축소 안정화 창을 그래프로 봅니다.', concepts: ['HPA', 'metrics-server', 'requests 기준 사용률', 'stabilization window'], refs: ['k8s-hpa', 'k8s-metrics', 'k8s-resources', 'k8s-autoscale-cmd'],
     real: [{ label: 'HPA 목록', href: '#/r/autoscaling/v2/horizontalpodautoscalers' }, { label: '리소스 사용량 (Metrics API)', href: '#/usage' }],
-    caveats: ['사용률은 requests 대비 비율입니다. requests가 없는 컨테이너가 있으면 CPU 기준 HPA는 동작하지 않습니다.', 'Metrics API(metrics-server 등)가 없으면 HPA는 아무것도 하지 않습니다 — KAC 개요의 Metrics 점검으로 확인하세요.'],
+    caveats: ['사용률은 requests 대비 비율입니다. requests가 없는 컨테이너가 있으면 사용률(%) 목표 HPA는 계산하지 못합니다(averageValue처럼 절댓값 목표는 requests 없이도 됩니다. v1.34+에서는 Pod 수준 requests로도 됩니다).', 'Metrics API(metrics-server 등)가 없으면 HPA는 아무것도 하지 않습니다 — KAC 개요의 Metrics 점검으로 확인하세요.'],
     steps: [
       converge,
       { title: 'HPA 만들기', coach: 'hpa', task: 'HPA(min 2, max 8, CPU 목표 50%)를 만드세요.', kubectl: 'kubectl autoscale deployment web --cpu-percent=50 --min=2 --max=8',
-        body: 'HPA 컨트롤러는 Controller Manager 안에서 주기적으로 Metrics API를 읽어 Deployment의 scale 서브리소스(spec.replicas)를 바꿉니다. 지금 사용률은 목표보다 낮지만 min이 2라 줄지 않습니다.',
-        done: (st: SimState) => !!st.hpa, solve: () => ({ type: 'createHPA', min: 2, max: 8, target: 50 }) },
+        body: 'HPA 컨트롤러는 Controller Manager 안에서 주기적으로 Metrics API를 읽어 Deployment의 scale 서브리소스(spec.replicas)를 바꿉니다. (v1.34부터 --cpu-percent 대신 --cpu=50%를 권합니다.) 지금 사용률은 목표보다 낮지만 min이 2라 줄지 않습니다.',
+        done: (st: SimState) => !!st.hpa, solve: () => HPA },
       { title: '트래픽 올리기', coach: 'load', task: '트래픽을 1200 req/s로 올리세요.',
         body: '원하는 수 = ceil(현재 replicas × 현재 사용률 / 목표). 패널의 계산식에 실제 숫자가 들어가는 것을 보세요. 늘어난 Pod가 Ready가 되면 평균 사용률이 목표 근처로 내려옵니다.',
-        done: (st: SimState) => st.deployments[0].replicas >= 4 && allReady(st) && st.log.some((e) => e.reason === 'SuccessfulRescale'), solve: (st: SimState) => (st.load >= 1200 ? null : { type: 'setLoad', load: 1200 }) },
+        done: (st: SimState) => st.deployments[0].replicas >= 4 && allReady(st) && st.log.some((e) => e.reason === 'SuccessfulRescale'), solve: (st: SimState) => (!st.hpa ? HPA : st.load >= 1200 ? null : { type: 'setLoad', load: 1200 }) },
       { title: '최대치에 막히기', coach: 'load', task: '트래픽을 4000 req/s로 올리세요.',
         body: '계산은 16개가 필요하다고 하지만 max=8에서 멈춥니다(ScalingLimited: TooManyReplicas). 사용률이 목표를 계속 넘는다면 max를 올리거나 노드 용량을 늘려야 합니다.',
-        done: (st: SimState) => st.deployments[0].replicas === 8 && !!st.hpa?.limited, solve: (st: SimState) => (st.load >= 4000 ? null : { type: 'setLoad', load: 4000 }) },
+        done: (st: SimState) => st.deployments[0].replicas === 8 && st.hpa?.limitReason === 'TooManyReplicas', solve: (st: SimState) => (!st.hpa ? HPA : st.load >= 4000 ? null : { type: 'setLoad', load: 4000 }) },
       { title: '트래픽 줄이기와 안정화 창', coach: 'load', task: '트래픽을 100 req/s로 내리고 바로 줄지 않는 것을 확인하세요.',
         body: '축소는 최근 안정화 창(실제 기본 300초, 여기서는 10틱) 동안의 가장 높은 추천값을 따릅니다. 트래픽이 잠깐 줄었다 다시 오를 때 Pod를 껐다 켰다(flapping) 하지 않기 위해서입니다.',
-        done: (st: SimState) => st.deployments[0].replicas === 2 && st.log.some((e) => e.reason === 'SuccessfulRescale' && e.message.includes('below target')), solve: (st: SimState) => (st.load <= 100 ? null : { type: 'setLoad', load: 100 }) },
+        done: (st: SimState) => st.deployments[0].replicas === 2 && st.log.some((e) => e.reason === 'SuccessfulRescale' && e.message.includes('below target')), solve: (st: SimState) => (!st.hpa ? HPA : st.load <= 100 ? null : { type: 'setLoad', load: 100 }) },
     ],
   },
   // ── 3차: NetworkPolicy lab (real evaluator)
@@ -214,14 +225,14 @@ export const LESSONS: Lesson[] = [
         done: (_st: NetpolLab, ui: UiCtx) => !!ui.selected, solve: () => ({ select: 'fe-db' }) },
       { title: '들어오는 트래픽 기본 차단', coach: 'lib:deny-ingress', task: '"기본 차단: 들어오는 트래픽"을 적용하세요.',
         body: 'shop의 모든 Pod가 Ingress 격리됩니다. DNS(kube-system)와 prometheus → backend도 확인해 보세요. 정책은 그 정책이 있는 네임스페이스의 Pod만 선택합니다.',
-        done: (st: NetpolLab) => hasPolicy(st, 'default-deny-ingress') && !flowAllowed(st, 'fe-be'), solve: () => ({ type: 'apply', policy: lib('deny-ingress') }) },
+        done: (st: NetpolLab) => hasPolicy(st, 'default-deny-ingress'), solve: () => ({ type: 'apply', policy: lib('deny-ingress') }) },
       { title: '필요한 길만 열기', coach: 'lib:fe-to-be', task: 'frontend → backend, backend → db를 허용하세요. frontend → db는 계속 막혀야 합니다.',
         body: '정책은 합쳐집니다(OR). 어떤 정책이든 하나라도 허용하면 통과합니다. "거부" 규칙은 없고, 격리 + 허용 목록으로 표현합니다.',
         done: (st: NetpolLab) => flowAllowed(st, 'fe-be') && flowAllowed(st, 'be-db') && !flowAllowed(st, 'fe-db'),
         solve: (st: NetpolLab) => ({ type: 'apply', policy: lib(hasPolicy(st, 'allow-frontend-to-backend') ? 'be-to-db' : 'fe-to-be') }) },
       { title: '나가는 트래픽도 차단 — DNS가 깨진다', coach: 'lib:deny-egress', task: '"기본 차단: 나가는 트래픽"을 적용하고 DNS 연결을 보세요.',
         body: 'Egress가 격리되면 허용한 곳으로만 나갈 수 있습니다. 서비스 이름을 IP로 바꾸는 DNS 질의(UDP 53)도 막혀, 앱은 "연결 실패"가 아니라 "이름을 찾을 수 없음" 오류를 냅니다. 가장 흔한 NetworkPolicy 장애입니다.',
-        done: (st: NetpolLab) => hasPolicy(st, 'default-deny-egress') && !flowAllowed(st, 'fe-dns'), solve: () => ({ type: 'apply', policy: lib('deny-egress') }) },
+        done: (st: NetpolLab) => hasPolicy(st, 'default-deny-egress'), solve: () => ({ type: 'apply', policy: lib('deny-egress') }) },
       { title: 'DNS와 내부 통신 다시 열기', coach: 'lib:allow-dns', task: 'DNS 허용과 "네임스페이스 내부로 나가기 허용"을 적용해 원래 통신을 되살리세요.',
         body: '통신이 되려면 보내는 쪽 Egress와 받는 쪽 Ingress가 모두 허용해야 합니다. 연결을 눌러 두 판정이 어떻게 합쳐지는지 확인하세요.',
         done: (st: NetpolLab) => ['fe-dns', 'be-dns', 'fe-be', 'be-db'].every((f) => flowAllowed(st, f)) && !flowAllowed(st, 'fe-db'),
@@ -238,7 +249,7 @@ export const LESSONS: Lesson[] = [
   // ── 3차: RBAC lab
   {
     id: 'rbac', engine: 'rbac', track: '보안', title: 'RBAC: 누가 무엇을 할 수 있나', level: '기초', minutes: 10, preset: {},
-    summary: 'ServiceAccount와 사용자 그룹에 Role/ClusterRole을 연결하며 최소 권한, 네임스페이스 범위, 위험한 바인딩을 익힙니다.', concepts: ['Role', 'RoleBinding', 'ClusterRole', 'ServiceAccount'], refs: ['k8s-rbac', 'k8s-sa', 'k8s-access-review'],
+    summary: 'ServiceAccount와 사용자 그룹에 Role/ClusterRole을 연결하며 최소 권한, 네임스페이스 범위, 위험한 바인딩을 익힙니다.', concepts: ['Role', 'RoleBinding', 'ClusterRole', 'ServiceAccount'], refs: ['k8s-rbac', 'k8s-sa', 'k8s-access-review', 'k8s-can-i'],
     real: [{ label: '권한 조회 · RBAC 관계도', href: '#/access' }, { label: 'RBAC 바인딩 목록', href: '#/r/rbac.authorization.k8s.io/v1/rolebindings' }],
     caveats: ['판정은 RBAC 규칙만으로 계산한 파생값입니다. 실제 API Server는 Node·Webhook 인가기도 함께 쓸 수 있으므로, 실클러스터에서는 KAC 권한 조회의 AccessReview(실제 API 응답)가 최종 기준입니다.'],
     steps: [
@@ -257,10 +268,10 @@ export const LESSONS: Lesson[] = [
         done: (st: RbacLab) => probeResult(st, 'ci-update-deploy').allowed && !probeResult(st, 'ci-delete-deploy').allowed,
         solve: (st: RbacLab) => ({ type: 'apply', obj: rlib(st.roles.some((r) => r.metadata.name === 'deployer') ? 'rb-ci-deployer' : 'role-deployer') }) },
       { title: 'ClusterRole을 네임스페이스에서 재사용', coach: 'lib:rb-team-view', task: 'dev-team 그룹에 ClusterRole view를 RoleBinding으로 연결하세요.',
-        body: 'ClusterRole + RoleBinding = 그 네임스페이스에서만 유효. alice는 dev의 Deployment를 볼 수 있지만, Node(클러스터 범위)는 여전히 볼 수 없습니다.',
-        done: (st: RbacLab) => probeResult(st, 'alice-list-deploy').allowed && !probeResult(st, 'alice-nodes').allowed, solve: () => ({ type: 'apply', obj: rlib('rb-team-view') }) },
+        body: 'ClusterRole + RoleBinding = 그 네임스페이스에서만 유효. (이 실습의 view는 실습용 축약이며 실제 view는 더 많은 리소스를 읽습니다.) alice는 dev의 Deployment를 볼 수 있지만, Node(클러스터 범위)는 여전히 볼 수 없습니다.',
+        done: (st: RbacLab) => st.rolebindings.some((b) => b.roleRef.kind === 'ClusterRole' && b.roleRef.name === 'view') && probeResult(st, 'alice-list-deploy').allowed, solve: () => ({ type: 'apply', obj: rlib('rb-team-view') }) },
       { title: '클러스터 범위 권한', coach: 'lib:cr-node-reader', task: 'ClusterRole node-reader와 ClusterRoleBinding을 적용해 alice가 Node 목록을 보게 하세요.',
-        body: 'Node, PersistentVolume, Namespace 같은 클러스터 범위 리소스는 ClusterRoleBinding으로만 줄 수 있습니다.',
+        body: 'Node, PersistentVolume 같은 클러스터 범위 리소스는 ClusterRoleBinding으로만 줄 수 있습니다. (예외: Namespace 객체는 그 네임스페이스의 RoleBinding으로 자기 자신을 get할 수 있습니다.)',
         done: (st: RbacLab) => probeResult(st, 'alice-nodes').allowed,
         solve: (st: RbacLab) => ({ type: 'apply', obj: rlib(st.clusterroles.some((r) => r.metadata.name === 'node-reader') ? 'crb-team-nodes' : 'cr-node-reader') }) },
       { title: '위험한 바인딩 체험하고 되돌리기', coach: 'lib:crb-ci-admin', task: 'ci-bot에 cluster-admin을 붙여 Secret까지 열리는 것을 보고, 바로 삭제하세요.',
@@ -281,10 +292,10 @@ export const LESSONS: Lesson[] = [
         done: (st: StorageState) => st.pvs.some((v) => v.name === 'pv-manual-5gi'), solve: () => ({ type: 'createPV', name: 'pv-manual-5gi', capacity: 5, accessModes: ['ReadWriteOnce'], storageClassName: '', reclaimPolicy: 'Retain' }) },
       { title: 'PVC가 PV를 찾아 바인딩', coach: 'lib:claim-manual', task: '"PVC 3Gi (클래스 \\"\\")"를 만드세요.',
         body: 'PV 컨트롤러는 클래스·접근 모드가 맞고 용량이 요청 이상인 PV 중 가장 작은 것을 1:1로 묶습니다. 3Gi를 요청했지만 5Gi PV 전체가 이 PVC 몫이 됩니다.',
-        done: (st: StorageState) => pvcOf(st, 'claim-manual')?.volume === 'pv-manual-5gi', solve: () => ({ type: 'createPVC', name: 'claim-manual', request: 3, storageClassName: '' }) },
+        done: (st: StorageState) => pvcOf(st, 'claim-manual')?.volume === 'pv-manual-5gi', solve: (st: StorageState) => (pvcOf(st, 'claim-manual') ? null : { type: 'createPVC', name: 'claim-manual', request: 3, storageClassName: '' }) },
       { title: '동적 프로비저닝', coach: 'lib:data-fast', task: '"PVC 2Gi (클래스 생략)"을 만드세요.',
         body: 'storageClassName을 생략하면 기본 StorageClass(fast)가 채워집니다. 맞는 PV가 없으니 CSI 프로비저너가 이 PVC 전용 PV를 만들어 바로 바인딩합니다(Immediate).',
-        done: (st: StorageState) => !!pvOf(st, 'data-fast')?.dynamic, solve: () => ({ type: 'createPVC', name: 'data-fast', request: 2 }) },
+        done: (st: StorageState) => !!pvOf(st, 'data-fast')?.dynamic, solve: (st: StorageState) => (pvcOf(st, 'data-fast') ? null : { type: 'createPVC', name: 'data-fast', request: 2 }) },
       { title: '첫 사용자를 기다리는 PVC', coach: 'lib:data-local', task: '"PVC 1Gi (local-wffc)"를 만들고 Pending으로 남는 것을 확인하세요.',
         body: 'WaitForFirstConsumer는 Pod가 어느 노드로 갈지 정해질 때까지 볼륨 생성을 미룹니다. 노드에 묶인 디스크나 zone이 있는 스토리지에서 "볼륨은 zone-a, Pod는 zone-b" 같은 불일치를 막습니다. 이 Pending은 정상입니다.',
         done: (st: StorageState) => pvcOf(st, 'data-local')?.phase === 'Pending' && st.log.some((e) => e.reason === 'WaitForFirstConsumer'), solve: (st: StorageState) => (pvcOf(st, 'data-local') ? null : { type: 'createPVC', name: 'data-local', request: 1, storageClassName: 'local-wffc' }) },
@@ -294,11 +305,13 @@ export const LESSONS: Lesson[] = [
         solve: (st: StorageState) => (st.pods.some((p) => p.name === 'app') ? null : { type: 'createPod', name: 'app', pvc: 'data-local' }) },
       { title: 'Pod가 바뀌어도 데이터는 남는다', coach: 'write', task: 'app에 데이터를 쓰고 → Pod를 삭제하고 → 같은 PVC로 다시 만드세요.',
         body: '컨테이너 파일시스템은 Pod와 함께 사라지지만, PV에 쓴 데이터는 PVC가 살아 있는 한 남습니다. 새 Pod가 시작할 때 "기존 데이터 N줄"을 확인하세요.',
-        done: (st: StorageState) => { const del = st.log.find((e) => e.actor === 'user' && e.reason === 'Delete' && e.object === 'Pod/app'); const p = st.pods.find((x) => x.name === 'app' && x.status === 'Running'); return !!del && !!p && p.created > del.t && (pvOf(st, 'data-local')?.data.length ?? 0) > 0; },
+        // written → deleted → running again, in that order: only then has the student seen the data survive
+        done: (st: StorageState) => { const w = appLog(st, 'Write'); return w >= 0 && appLog(st, 'Delete') > w && st.pods.some((p) => p.name === 'app' && p.status === 'Running') && (pvOf(st, 'data-local')?.data.length ?? 0) > 0; },
         solve: (st: StorageState) => {
-          const del = st.log.some((e) => e.actor === 'user' && e.reason === 'Delete' && e.object === 'Pod/app'); const app = st.pods.find((x) => x.name === 'app');
-          if (!del) return (pvOf(st, 'data-local')?.data.length ?? 0) === 0 ? (app?.status === 'Running' ? { type: 'write', pod: 'app', text: '주문 #1001 저장' } : null) : { type: 'deletePod', name: 'app' };
-          return app ? null : { type: 'createPod', name: 'app', pvc: 'data-local' };
+          const app = st.pods.find((x) => x.name === 'app' && x.status !== 'Terminating'); const w = appLog(st, 'Write');
+          if (!app) return pvcOf(st, 'data-local') ? { type: 'createPod', name: 'app', pvc: 'data-local' } : null;
+          if (app.status !== 'Running') return null;
+          return w < 0 ? { type: 'write', pod: 'app', text: '주문 #1001 저장' } : appLog(st, 'Delete') < w ? { type: 'deletePod', name: 'app' } : null;
         } },
       { title: '회수 정책: Delete', coach: 'pvc-delete', task: 'PVC data-fast를 삭제하세요. 동적으로 만든 PV도 함께 사라집니다.', kubectl: 'kubectl delete pvc data-fast',
         body: 'reclaimPolicy: Delete(동적 프로비저닝 기본값)면 PVC를 지우는 순간 PV와 실제 디스크도 지워집니다. 중요한 데이터는 Retain 클래스(archive)를 쓰거나 백업이 필요합니다. 반면 정적 PV(Retain)는 Released로 남습니다.',
@@ -315,10 +328,15 @@ const lib = (id: string) => structuredClone(POLICY_LIBRARY.find((p) => p.id === 
 const rlib = (id: string) => structuredClone(RBAC_LIBRARY.find((p) => p.id === id)!.obj);
 
 /** Where a real finding or resource kind can be practised safely in the sandbox. */
-const RULE_LESSON: Record<string, string> = { 'netpol-deny': 'netpol', 'pvc-pending': 'storage', 'pvc-sc-missing': 'storage', 'pvc-no-default': 'storage', 'pvc-wffc': 'storage', 'pod-unschedulable': 'scheduling', 'image-pull': 'rolling-update', 'rollout-stuck': 'rolling-update', crashloop: 'self-healing', 'service-selector': 'service', 'service-notready': 'service', 'node-notready': 'node-failure', 'node-cordoned': 'drain', 'replicas-unmet': 'scheduling' };
+const RULE_LESSON: Record<string, string> = { 'netpol-deny': 'netpol', 'pvc-pending': 'storage', 'pvc-sc-missing': 'storage', 'pvc-no-default': 'storage', 'pvc-static': 'storage', 'pvc-wffc': 'storage', 'pod-unschedulable': 'scheduling', 'image-pull': 'rolling-update', 'rollout-stuck': 'rolling-update', crashloop: 'self-healing', 'service-selector': 'service', 'service-notready': 'service', 'node-notready': 'node-failure', 'node-cordoned': 'drain', 'replicas-unmet': 'scheduling' };
 const KIND_LESSON: Record<string, string[]> = { Deployment: ['rolling-update', 'self-healing'], ReplicaSet: ['self-healing'], Pod: ['self-healing', 'scheduling'], Service: ['service'], EndpointSlice: ['service'], Node: ['node-failure', 'taints-affinity', 'drain', 'scheduling'], PodDisruptionBudget: ['pdb', 'drain'], HorizontalPodAutoscaler: ['hpa'], NetworkPolicy: ['netpol'], PersistentVolumeClaim: ['storage'], PersistentVolume: ['storage'], StorageClass: ['storage'], Role: ['rbac'], ClusterRole: ['rbac'], RoleBinding: ['rbac'], ClusterRoleBinding: ['rbac'], ServiceAccount: ['rbac'] };
 /** `text` (finding summary/evidence) refines the pick, e.g. a taint/selector FailedScheduling → the taints lesson. */
-export const lessonForRule = (rule: string, text = '') => LESSONS.find((l) => l.id === (rule === 'pod-unschedulable' && /taint|affinity|selector/.test(text) ? 'taints-affinity' : RULE_LESSON[rule])) ?? null;
+export const lessonForRule = (rule: string, text = '') => LESSONS.find((l) => l.id === (rule === 'pod-unschedulable' && notJustResources(text) ? 'taints-affinity' : RULE_LESSON[rule])) ?? null;
+/** The control plane is always tainted, so its reason says nothing. v1.34+ hides taint names: then the larger group decides. */
+function notJustResources(text: string) {
+  const t = text.replace(/\d+ node\(s\) had (untolerated )?taint \{node-role\.kubernetes\.io\/[^}]*\}/g, ''); const sum = (re: RegExp) => [...t.matchAll(re)].reduce((n, m) => n + +m[1], 0);
+  return /taint \{|affinity|selector/.test(t) || sum(/(\d+) node\(s\) had untolerated taint\(s\)/g) > sum(/(\d+) Insufficient/g);
+}
 export const lessonsForKind = (kind: string) => (KIND_LESSON[kind] ?? []).map((id) => LESSONS.find((l) => l.id === id)!).filter(Boolean);
 
 // ── 이해 확인: 레슨을 끝낸 뒤 "왜"를 묻는 문제. 정답 근거는 레슨 본문과 refs의 공식 문서.
@@ -337,7 +355,7 @@ export const QUIZ: Record<string, Quiz[]> = {
     { q: 'kubectl rollout undo가 실제로 하는 일은?', options: ['이전 Pod를 되살린다', '이전 리비전의 Pod 템플릿을 Deployment에 다시 쓴다', 'etcd를 이전 시점으로 복원한다', '새 ReplicaSet을 지운다'], answer: 1, why: 'undo는 이전 ReplicaSet의 템플릿으로 spec.template을 바꾸는 것이고, 그 결과 다시 롤링 업데이트가 일어납니다.' },
   ],
   'node-failure': [
-    { q: '노드가 NotReady가 된 직후 그 노드의 Pod는?', options: ['즉시 다른 노드로 옮겨진다', 'toleration 시간(기본 300초)이 지난 뒤 축출된다', '영원히 그대로 있다', 'kubelet이 다른 노드로 보낸다'], answer: 1, why: '모든 Pod에는 not-ready/unreachable NoExecute toleration(tolerationSeconds 300)이 기본으로 붙어, 그 시간이 지나야 축출됩니다.' },
+    { q: '노드가 NotReady가 된 직후 그 노드의 Pod는?', options: ['즉시 다른 노드로 옮겨진다', 'toleration 시간(기본 300초)이 지난 뒤 축출된다', '영원히 그대로 있다', 'kubelet이 다른 노드로 보낸다'], answer: 1, why: '보통의 Pod에는 not-ready/unreachable NoExecute toleration(tolerationSeconds 300)이 기본으로 붙어, 그 시간이 지나야 축출됩니다. DaemonSet Pod는 시간 제한이 없어 축출되지 않고, 직접 정한 값이 있으면 그 값을 씁니다.' },
     { q: 'NotReady 판단의 근거는?', options: ['Pod 로그', 'kubelet의 Lease 갱신이 끊김', 'Service 응답', 'metrics-server'], answer: 1, why: 'kubelet은 kube-node-lease의 Lease를 주기적으로 갱신합니다. node-monitor-grace-period 동안 갱신이 없으면 노드 컨트롤러가 상태를 Unknown/NotReady로 바꿉니다.' },
   ],
   service: [
@@ -369,7 +387,7 @@ export const QUIZ: Record<string, Quiz[]> = {
     { q: 'pods에 get 권한이 있으면 kubectl logs도 될까?', options: ['된다', '안 된다 — pods/log 서브리소스 권한이 따로 필요', 'list가 있으면 된다', 'ClusterRole이면 된다'], answer: 1, why: 'log·exec·portforward는 별도 서브리소스입니다. resources에 pods/log를 적어야 합니다.' },
   ],
   storage: [
-    { q: 'storageClassName을 생략한 PVC는?', options: ['정적 PV만 찾는다', '기본 StorageClass가 채워진다(있다면)', '항상 Pending', '오류'], answer: 1, why: 'DefaultStorageClass admission이 기본 클래스를 채웁니다. 반대로 ""(빈 문자열)을 명시하면 동적 프로비저닝을 쓰지 않습니다.' },
+    { q: 'storageClassName을 생략한 PVC는?', options: ['정적 PV만 찾는다', '기본 StorageClass가 채워진다(있다면)', '항상 Pending', '오류'], answer: 1, why: 'DefaultStorageClass admission이 기본 클래스를 채웁니다(v1.28+에서는 기본 클래스가 나중에 생겨도 채워집니다). 반대로 ""(빈 문자열)을 명시하면 동적 프로비저닝을 쓰지 않습니다.' },
     { q: 'WaitForFirstConsumer PVC가 Pod 없이 Pending인 것은?', options: ['장애다', '정상 — Pod가 노드를 정할 때까지 볼륨 생성을 미룬다', 'StorageClass가 없다', '용량 부족'], answer: 1, why: '노드·zone에 묶인 스토리지에서 Pod와 볼륨의 위치가 어긋나지 않게 하려는 설계입니다.' },
   ],
 };

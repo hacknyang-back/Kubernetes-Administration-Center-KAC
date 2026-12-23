@@ -9,7 +9,7 @@
 1. **exec는 한 번 실행하는 명령만** 지원한다(`POST /api/exec`, TTY 없음). 대화형 셸은 브라우저 터미널, 크기 조절, 세션 수명 관리가 필요하고 보안 표면도 크다. 학생과 운영자의 실제 용도(resolv.conf, env, 짧은 확인 명령)는 한 번 실행으로 충분하다.
 2. 전송은 `@kubernetes/client-node`의 `Exec`/`PortForward`(WebSocket 채널 프로토콜 v5/v4)를 쓴다. 인증은 kubeconfig를 따르고, 직접 구현하지 않는다.
 3. **연결성 검사**(`POST /api/netcheck`)는 출발 Pod 안에서 이미 있는 도구로 TCP 연결을 시도한다(nc → bash `/dev/tcp` → wget → curl). 임시 진단 Pod를 만들지 않으므로 사용자 워크로드나 네임스페이스를 바꾸지 않는다. 결과는 `open / closed / no-tool / exec-failed`이고, 토폴로지에서는 스펙 기준 예측과 나란히 보여 준다.
-4. **port-forward**는 KAC 서버가 `127.0.0.1`의 임시 포트에서 열고, TCP 연결마다 WebSocket 스트림을 하나씩 연다(kubectl과 같은 방식). 동시에 최대 10개이며, context를 바꾸면 모두 닫힌다.
+4. **port-forward**는 KAC 서버가 `127.0.0.1`의 임시 포트에서 열고, TCP 연결마다 WebSocket 스트림을 하나씩 연다(kubectl과 같은 방식). 동시에 최대 10개이며, context를 바꾸면 모두 닫힌다. 화면의 링크는 `localhost`로 만들며, 주소를 직접 입력하지 않고 이 링크로 연다(ADR 0002, 2026-12-22 보완).
 5. **안전장치**
    - 모두 관리 모드에서만 동작하고, 감사 기록에 `pod.exec`, `pod.netcheck`, `pod.portforward`를 남긴다.
    - **명령은 기록하지만 출력은 기록하지 않는다.** 출력에 환경 변수 속 비밀 값이 들어 있을 수 있기 때문이다.
@@ -20,6 +20,7 @@
 6. 가짜 API 서버(`tests/fixtures/fake-kube.ts`)에 WebSocket exec/portforward(v4.channel.k8s.io)를 넣어 통합 테스트와 E2E로 검증한다.
 
 ## 결과와 제약
+- 시작한 요청이 API 서버의 답을 기다리는 시간에는 제한이 있고, 중지하면 열린 연결을 모두 끊는다. (2026-12-22 보완)
 - 가짜 서버는 v4만 협상한다. **실제 API Server와의 v5 채널 협상, 프록시나 로드밸런서를 거치는 WebSocket 업그레이드는 실클러스터 미검증**이다.
 - distroless처럼 도구가 없는 이미지에서는 연결성 검사가 `no-tool`이다. 대안은 `kubectl debug` 임시 컨테이너이며 아직 미구현이다(ephemeralcontainers 서브리소스, 쓰기 작업).
 - UDP(DNS 53/UDP)는 연결 개념이 없어 이 방식으로 판정하지 않는다.

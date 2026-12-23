@@ -31,7 +31,7 @@ describe('Cube Sandbox simulator', () => {
     const pending = depPods(st).filter((p) => !p.node);
     expect(pending).toHaveLength(3); // 3 workers × 1000m / 250m = 12
     const msg = st.log.filter((e) => e.reason === 'FailedScheduling').at(-1)!.message;
-    expect(msg).toBe('0/4 nodes are available: 3 Insufficient cpu, 1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }.');
+    expect(msg).toBe('0/4 nodes are available: 1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, 3 Insufficient cpu.');
     st = settle(act(st, { type: 'addNode' }));
     expect(readyCount(st)).toBe(15);
   });
@@ -190,6 +190,11 @@ describe('lesson links', () => {
   it('picks the taints lesson for taint/selector scheduling failures', () => {
     expect(lessonForRule('pod-unschedulable', '0/4 nodes are available: 1 Insufficient cpu')!.id).toBe('scheduling');
     expect(lessonForRule('pod-unschedulable', "3 node(s) didn't match Pod's node affinity/selector")!.id).toBe('taints-affinity');
+    // the control plane is always tainted: when "Insufficient" explains every other node, the lesson is about resources
+    expect(lessonForRule('pod-unschedulable', '0/4 nodes are available: 1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, 3 Insufficient cpu.')!.id).toBe('scheduling');
+    expect(lessonForRule('pod-unschedulable', '0/4 nodes are available: 1 Insufficient cpu, 3 node(s) had untolerated taint(s).')!.id).toBe('taints-affinity');
+    expect(lessonForRule('pod-unschedulable', '0/4 nodes are available: 1 node(s) had untolerated taint(s), 3 Insufficient cpu.')!.id).toBe('scheduling');
+    expect(lessonForRule('pod-unschedulable', '0/4 nodes are available: 1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, 1 node(s) had untolerated taint {dedicated: gpu}, 2 Insufficient cpu.')!.id).toBe('taints-affinity');
     expect(lessonForRule('netpol-deny')!.id).toBe('netpol');
     expect(lessonsForKind('HorizontalPodAutoscaler')[0].id).toBe('hpa');
   });

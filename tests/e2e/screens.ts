@@ -146,7 +146,12 @@ await check('connectivity check from pod to Service', async () => { await page.l
 await check('port-forward opens 127.0.0.1 port that answers', async () => {
   await page.locator('.podtools').getByRole('tab', { name: '포트 포워딩' }).click(); await page.locator('.podtools').getByRole('button', { name: '포워딩 시작' }).click();
   const link = page.locator('.pf-row a'); await link.waitFor({ timeout: 6000 }); const href = (await link.getAttribute('href'))!;
-  const body = await (await fetch(href)).text(); await page.locator('.pf-row').getByRole('button', { name: '중지' }).click();
+  const body = await (await fetch(href)).text();
+  // cookies ignore ports: even after KAC was opened under both loopback names, the Pod's page must not receive its token
+  const tab = await ctx.newPage(); await tab.goto(`${base.replace('127.0.0.1', 'localhost')}/auth?token=${token}`);
+  const sent = (await (await tab.goto(href))!.request().allHeaders()).cookie ?? ''; await tab.close();
+  await page.locator('.pf-row').getByRole('button', { name: '중지' }).click();
+  if (sent.includes('kac_token')) throw new Error('the forwarded Pod received the KAC token cookie');
   return body.includes('hello from web-6d4cf56db6-k7x2p');
 });
 await page.screenshot({ path: join(out, 'light-pod-tools.png'), fullPage: true });
@@ -166,7 +171,7 @@ await check('lesson resumes where the student left it + undo', async () => {
   await page.getByText('PDB 만들기').first().waitFor();
   await page.waitForTimeout(700); await page.reload(); await page.getByText('지난번에 하던 곳에서 이어 합니다').waitFor({ timeout: 4000 });
   const hasPdb = await page.locator('section[aria-label="PodDisruptionBudget"]').count();
-  await page.getByRole('button', { name: '처음부터 다시' }).click();
+  page.once('dialog', (d) => void d.accept()); await page.getByRole('button', { name: '처음부터 다시' }).click();
   await page.locator('.sbx-bar2 select[aria-label="PodDisruptionBudget minAvailable"]').selectOption('3');
   await page.locator('.page-head').getByRole('button', { name: '되돌리기' }).click();
   const after = await page.locator('section[aria-label="PodDisruptionBudget"]').count();
@@ -183,14 +188,23 @@ await check('learning record lists lessons and progress', async () => { await pa
 await page.screenshot({ path: join(out, 'light-learn-record.png'), fullPage: true });
 
 // phone width: navigation drawer works and pages fit
+// <main> is the scroll container, so the document itself never gets wider
+const mainOverflow = () => page.evaluate(() => { const m = document.querySelector('main')!; return m.scrollWidth - m.clientWidth; });
 await page.setViewportSize({ width: 390, height: 844 });
 await check('phone: menu drawer navigates', async () => { await page.goto(`${base}/#/overview`); await page.reload(); await page.getByRole('button', { name: '메뉴 열기' }).click(); await page.locator('#kac-nav').getByRole('link', { name: '진단 센터' }).click(); await page.waitForURL(/#\/diagnose/); await page.locator('#kac-nav.open').waitFor({ state: 'detached', timeout: 3000 }); return true; });
-for (const [name, hash] of [['phone-overview', '#/overview'], ['phone-lesson', '#/learn/hpa'], ['phone-topology', '#/topology'], ['phone-netpol', '#/learn/netpol']]) {
+for (const [name, hash] of [['phone-overview', '#/overview'], ['phone-lesson', '#/learn/hpa'], ['phone-topology', '#/topology'], ['phone-netpol', '#/learn/netpol'],
+  ['phone-deployment', '#/o/apps/v1/deployments/kac-demo/web'], ['phone-pod', '#/o/core/v1/pods/kac-demo/api-7c9d8b6f5-h2j4k'], ['phone-statefulset-pod', '#/o/core/v1/pods/kac-demo/db-0'], ['phone-flow', '#/learn/flow/pod']]) {
+  // the flow page is widest with every namespace shown (longer names in its Pod picker)
+  await page.evaluate((ns) => localStorage.setItem('kac.ns', ns), name === 'phone-flow' ? '' : 'kac-demo');
   await page.goto(`${base}/${hash}`); await page.reload(); await page.waitForTimeout(900);
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const overflow = await mainOverflow();
   if (overflow > 2) { fail++; console.log(`✗ ${name}: page scrolls sideways by ${overflow}px`); } else console.log(`✓ ${name}: no horizontal page overflow`);
   await page.screenshot({ path: join(out, `light-${name}.png`) });
 }
+await check('phone: the overflow check notices a box that is too wide', async () => {
+  await page.evaluate(() => { const d = document.createElement('div'); d.style.cssText = 'width:3000px;height:1px'; document.querySelector('main')!.append(d); });
+  return (await mainOverflow()) > 2;
+});
 await page.setViewportSize({ width: 1440, height: 900 });
 
 if (consoleErrors.length) { fail++; console.log('✗ console errors:\n  ' + [...new Set(consoleErrors)].join('\n  ')); }

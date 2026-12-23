@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { authorize, saIdentity, createRbacLab, rbacAct, RBAC_LIBRARY, rbacGraph } from '../../packages/core/rbac.ts';
-import { createNetpolLab, netpolAct, POLICY_LIBRARY, flowAllowed } from '../../packages/core/netpol-lab.ts';
+import { parse } from 'yaml';
+import { authorize, saIdentity, createRbacLab, rbacAct, RBAC_LIBRARY, rbacGraph, PROBES } from '../../packages/core/rbac.ts';
+import { createNetpolLab, netpolAct, POLICY_LIBRARY, flowAllowed, evaluateFlows } from '../../packages/core/netpol-lab.ts';
 import { createStorage, storageAct, runStorage, pvcOf, pvOf } from '../../packages/core/storage-sim.ts';
 
 const lib = (id: string) => structuredClone(RBAC_LIBRARY.find((x) => x.id === id)!.obj);
@@ -79,5 +80,46 @@ describe('storage access modes', () => {
       expect(st.log.some((e) => e.reason === 'FailedAttachVolume' || (e.reason === 'FailedScheduling' && e.message.includes('ReadWriteOncePod'))), mode).toBe(expectErr);
       expect(pvOf(st, 'd')!.name).toMatch(/^pvc-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
     }
+  });
+});
+
+describe('free-form YAML in the labs: ordinary mistakes are refused with a reason, never evaluated', () => {
+  const RB = 'kind: RoleBinding\nmetadata: { name: x, namespace: dev }\n', RO = 'kind: Role\nmetadata: { name: x, namespace: dev }\n';
+  const REF = 'roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: x }\n', SUBJ = 'subjects:\n- { kind: ServiceAccount, name: ci-bot, namespace: dev }\n';
+  const bad: Record<string, [string, string]> = { // yaml, the field the reason must name
+    'RoleBinding without roleRef': [RB + SUBJ, 'roleRef'],
+    'subjects written as a map': [RB + 'subjects: { kind: ServiceAccount, name: ci-bot, namespace: dev }\n' + REF, 'subjects'],
+    'empty item in subjects': [RB + 'subjects:\n-\n' + REF, 'subjects[0]'],
+    'ServiceAccount subject without namespace': [RB + 'subjects:\n- { kind: ServiceAccount, name: ci-bot }\n' + REF, 'subjects[0].namespace'],
+    'rules written as a map': [RO + 'rules:\n  apiGroups: [""]\n  resources: [pods]\n  verbs: [get]\n', 'rules'],
+    'verbs and resources as text': [RO + 'rules:\n- apiGroups: [""]\n  resources: pods, services\n  verbs: get, list\n', 'rules[0].resources'],
+    'apiGroups forgotten': [RO + 'rules:\n- resources: [pods]\n  verbs: [get]\n', 'rules[0].apiGroups'],
+    'unknown kind': ['kind: rolebinding\nmetadata: { name: y }\n', 'RoleBinding'],
+  };
+  for (const [name, [yaml, field]] of Object.entries(bad)) it(`RBAC: ${name}`, () => {
+    const st = rbacAct(createRbacLab(), { type: 'apply', obj: parse(yaml) });
+    expect(st.log.at(-1)!.text).toMatch(/^거부/); expect(st.log.at(-1)!.text).toContain(field); expect(st.roles.length + st.rolebindings.length).toBe(0);
+    rbacGraph(st, null); for (const p of PROBES) authorize(st, p.req);
+  });
+  const NP = 'kind: NetworkPolicy\nmetadata: { name: x, namespace: shop }\n';
+  const badNp: Record<string, [string, string]> = {
+    'spec missing': [NP, 'spec'], 'podSelector missing': [NP + 'spec: { policyTypes: [Ingress] }\n', 'spec.podSelector'],
+    'ingress as a map': [NP + 'spec:\n  podSelector: {}\n  ingress:\n    from:\n    - podSelector: {}\n', 'spec.ingress'],
+    'from as a map': [NP + 'spec:\n  podSelector: {}\n  ingress:\n  - from:\n      podSelector: {}\n', 'spec.ingress[0].from'],
+    'ports as plain numbers': [NP + 'spec:\n  podSelector: {}\n  ingress:\n  - ports: [8080]\n', 'spec.ingress[0].ports[0]'],
+    'port number in quotes': [NP + 'spec:\n  podSelector: {}\n  ingress:\n  - ports: [{ port: "8080" }]\n', 'spec.ingress[0].ports[0].port'],
+    'policyTypes as text': [NP + 'spec: { podSelector: {}, policyTypes: Ingress }\n', 'spec.policyTypes'], 'policyTypes in lower case': [NP + 'spec: { podSelector: {}, policyTypes: [ingress] }\n', 'spec.policyTypes[0]'],
+    'empty item in from': [NP + 'spec:\n  podSelector: {}\n  ingress:\n  - from:\n    -\n', 'spec.ingress[0].from[0]'], 'ipBlock without cidr': [NP + 'spec:\n  podSelector: {}\n  ingress:\n  - from:\n    - ipBlock: {}\n', 'spec.ingress[0].from[0].ipBlock.cidr'],
+    'matchExpressions as a map': [NP + 'spec: { podSelector: { matchExpressions: { key: a } } }\n', 'spec.podSelector.matchExpressions'],
+    'metadata missing': ['kind: NetworkPolicy\nspec: { podSelector: {} }\n', 'metadata.name'], 'numeric name': ['kind: NetworkPolicy\nmetadata: { name: 123 }\nspec: { podSelector: {} }\n', 'metadata.name'],
+  };
+  for (const [name, [yaml, field]] of Object.entries(badNp)) it(`NetworkPolicy: ${name}`, () => {
+    const st = netpolAct(createNetpolLab(), { type: 'apply', policy: parse(yaml) });
+    expect(st.log.at(-1)!.text).toMatch(/^거부/); expect(st.log.at(-1)!.text).toContain(field); expect(st.policies).toEqual([]); evaluateFlows(st);
+  });
+  it('every manifest of the libraries is accepted, and a namespaced object without a namespace goes to the lab namespace', () => {
+    for (const l of RBAC_LIBRARY) expect(rbacAct(createRbacLab(), { type: 'apply', obj: structuredClone(l.obj) }).log.at(-1)!.text).toMatch(/^kubectl apply/);
+    for (const l of POLICY_LIBRARY) expect(netpolAct(createNetpolLab(), { type: 'apply', policy: structuredClone(l.policy) }).policies).toHaveLength(1);
+    expect(rbacAct(createRbacLab(), { type: 'apply', obj: parse('kind: Role\nmetadata: { name: x }\nrules: []\n') }).roles[0].metadata.namespace).toBe('dev');
   });
 });

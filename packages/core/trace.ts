@@ -2,13 +2,13 @@
 // Hops are tagged observed/derived/concept. This is NOT a packet capture — it explains what the
 // spec says should happen (DNS → VIP → kube-proxy DNAT → CNI → NetworkPolicy → targetPort).
 // https://kubernetes.io/docs/reference/networking/virtual-ips/
-import { evaluateTraffic, type Verdict } from './netpol.ts';
+import { evaluateTraffic, type Verdict, canJudge } from './netpol.ts';
 import { matchMap } from './selector.ts';
 
-export type Hop = { id: string; title: string; detail: string; source: 'observed' | 'derived' | 'concept'; anchor: string; ok: boolean };
+export type Hop = { id: string; title: string; detail: string; source: 'observed' | 'derived' | 'concept'; anchor: string; ok: boolean | null }; // ok null = could not be checked
 export type TraceEndpoint = { pod: string; namespace: string; ip: string; node: string | null; ready: boolean; sameNode: boolean; targetPort: number | null; verdict: Verdict | null };
-export type Trace = { result: 'ok' | 'not-found' | 'external-name' | 'no-endpoints' | 'policy-denied' | 'dns-blocked'; hops: Hop[]; endpoints: TraceEndpoint[]; chosen: string | null; port: { port: number; protocol: string; name?: string } | null };
-export type TraceCtx = { domain: string | null; proxyMode: string | null; proxyPresent: boolean; cni: string | null; nsLabels: Record<string, Record<string, string>> };
+export type Trace = { result: 'ok' | 'not-found' | 'external-name' | 'no-endpoints' | 'policy-denied' | 'dns-blocked' | 'unknown'; hops: Hop[]; endpoints: TraceEndpoint[]; chosen: string | null; port: { port: number; protocol: string; name?: string } | null };
+export type TraceCtx = { domain: string | null; proxyMode: string | null; proxyPresent: boolean | null; cni: string | null; nsLabels: Record<string, Record<string, string>> | null }; // null = could not be read
 
 const podKey = (p: any) => `pod:${p.metadata.namespace}/${p.metadata.name}`;
 const ipOf = (p: any) => p?.status?.podIP ?? null;
@@ -27,6 +27,11 @@ export function tracePath(s: Record<string, any[]>, src: { namespace: string; na
   const svc = (s.services ?? []).find((x) => x.metadata.namespace === svcRef.namespace && x.metadata.name === svcRef.name);
   const hops: Hop[] = [];
   const out = (result: Trace['result'], endpoints: TraceEndpoint[] = [], chosen: string | null = null, port: Trace['port'] = null): Trace => ({ result, hops, endpoints, chosen, port });
+  const unread = ['pods', 'services', 'endpointslices'].filter((k) => !s[k]);
+  if (unread.length) { hops.push({ id: 'unread', title: '확인할 수 없음', detail: `${unread.join(', ')} 목록을 읽지 못해(조회 권한 없음 등) 경로를 계산하지 않았습니다 (path unknown).`, source: 'observed', anchor: '', ok: null }); return out('unknown'); }
+  const polKnown = canJudge(s.networkpolicies, ctx.nsLabels); const nsLabels = ctx.nsLabels ?? {};
+  const judge = (...a: [any, any, number | undefined, string]) => (polKnown ? evaluateTraffic(pols, nsLabels, ...a) : null);
+  const POL_UNREAD = 'NetworkPolicy(또는 네임스페이스 라벨)를 읽지 못해 차단 여부는 미확인입니다 (blocking unknown).';
   if (!sp || !svc) { hops.push({ id: 'missing', title: '대상을 찾을 수 없음', detail: !sp ? `Pod ${src.namespace}/${src.name} 없음` : `Service ${svcRef.namespace}/${svcRef.name} 없음`, source: 'observed', anchor: '', ok: false }); return out('not-found'); }
 
   const nodeIp = (n: string | null) => (nodes.find((x) => x.metadata.name === n)?.status?.addresses ?? []).find((a: any) => a.type === 'InternalIP')?.address ?? '?';
@@ -45,16 +50,18 @@ export function tracePath(s: Record<string, any[]>, src: { namespace: string; na
   const dnsPod = dnsPods[0];
   let dnsOk = true;
   if (dnsPod) {
-    const v = evaluateTraffic(pols, ctx.nsLabels, sp, dnsPod, 53, 'UDP');
-    dnsOk = v.allowed;
-    hops.push({ id: 'dns', title: 'DNS 질의', detail: `"${sameNs ? svc.metadata.name : `${svc.metadata.name}.${svc.metadata.namespace}`}" → ${fqdn} 를 kube-dns(${dnsSvc!.spec.clusterIP}) → CoreDNS Pod ${dnsPod.metadata.name}에 묻습니다.${dnsOk ? '' : ` 출발 Pod의 Egress NetworkPolicy가 UDP 53을 허용하지 않아 DNS가 막힙니다. Egress 정책을 쓸 때는 kube-dns로 가는 UDP/TCP 53을 따로 허용해야 합니다.`}`, source: 'derived', anchor: podKey(dnsPod), ok: dnsOk });
+    const v = judge(sp, dnsPod, 53, 'UDP');
+    dnsOk = v?.allowed ?? true;
+    hops.push({ id: 'dns', title: 'DNS 질의', detail: `"${sameNs ? svc.metadata.name : `${svc.metadata.name}.${svc.metadata.namespace}`}" → ${fqdn} 를 kube-dns(${dnsSvc!.spec.clusterIP}) → CoreDNS Pod ${dnsPod.metadata.name}에 묻습니다.${dnsOk ? '' : ` 출발 Pod의 Egress NetworkPolicy가 UDP 53을 허용하지 않아 DNS가 막힙니다. Egress 정책을 쓸 때는 kube-dns로 가는 UDP/TCP 53을 따로 허용해야 합니다.`}${v ? '' : ` ${POL_UNREAD}`}`, source: 'derived', anchor: podKey(dnsPod), ok: v ? dnsOk : null });
   } else {
-    hops.push({ id: 'dns', title: 'DNS 질의', detail: `${fqdn} — kube-dns Service 또는 CoreDNS Pod를 찾지 못해 경로를 확인할 수 없습니다.`, source: 'derived', anchor: podKey(sp), ok: false });
+    hops.push({ id: 'dns', title: 'DNS 질의', detail: `${fqdn} — kube-dns Service 또는 CoreDNS Pod를 찾지 못해 경로를 확인할 수 없습니다.`, source: 'derived', anchor: podKey(sp), ok: null });
   }
+  // CoreDNS was not seen and an Egress policy selects the source: the name lookup may be blocked, so "reachable" would be a guess
+  const dnsUnsure = !dnsPod && !!judge(sp, sp, undefined, 'TCP')?.egress.isolated;
   if (!dnsOk) return out('dns-blocked', [], null, portInfo);
 
   const type = svc.spec?.type ?? 'ClusterIP';
-  if (type === 'ExternalName') { hops.push({ id: 'answer', title: 'DNS 응답: CNAME', detail: `${fqdn} → ${svc.spec.externalName}. 클러스터 밖 이름이므로 kube-proxy를 거치지 않습니다.`, source: 'observed', anchor: podKey(sp), ok: true }); return out('external-name', [], null, portInfo); }
+  if (type === 'ExternalName') { hops.push({ id: 'answer', title: 'DNS 응답: CNAME', detail: `${fqdn} → ${svc.spec.externalName}. 클러스터 밖 이름이므로 kube-proxy를 거치지 않습니다.`, source: 'observed', anchor: podKey(sp), ok: true }); return out(dnsUnsure ? 'unknown' : 'external-name', [], null, portInfo); }
   const headless = svc.spec?.clusterIP === 'None';
   hops.push({ id: 'answer', title: headless ? 'DNS 응답: Pod IP 목록 (Headless)' : 'DNS 응답: ClusterIP', detail: headless ? 'Headless Service는 가상 IP가 없어 Ready Pod IP를 직접 돌려줍니다. 클라이언트가 그중 하나에 바로 연결합니다.' : `${svc.spec.clusterIP} — 어떤 NIC에도 없는 가상 IP입니다.`, source: 'observed', anchor: podKey(sp), ok: true });
 
@@ -64,12 +71,12 @@ export function tracePath(s: Record<string, any[]>, src: { namespace: string; na
     const dp = ep.targetRef?.kind === 'Pod' ? pods.find((p) => p.metadata.namespace === svc.metadata.namespace && p.metadata.name === ep.targetRef.name) : null;
     const tp = dp ? resolveTargetPort(port?.targetPort, dp, port?.port) : (e.ports ?? []).find((pp: any) => !port?.name || pp.name === port.name)?.port ?? null;
     return { pod: ep.targetRef?.name ?? ep.addresses[0], namespace: svc.metadata.namespace, ip: ep.addresses[0], node: ep.nodeName ?? dp?.spec?.nodeName ?? null, ready: ep.conditions?.ready !== false,
-      sameNode: (ep.nodeName ?? dp?.spec?.nodeName) === srcNode, targetPort: tp, verdict: dp ? evaluateTraffic(pols, ctx.nsLabels, sp, dp, tp ?? undefined, portInfo?.protocol ?? 'TCP') : null };
+      sameNode: (ep.nodeName ?? dp?.spec?.nodeName) === srcNode, targetPort: tp, verdict: dp ? judge(sp, dp, tp ?? undefined, portInfo?.protocol ?? 'TCP') : null };
   }));
   const ready = endpoints.filter((e) => e.ready);
   const svcAnchor = `svc:${svc.metadata.namespace}/${svc.metadata.name}`;
   if (!headless) {
-    const mode = ctx.proxyPresent ? `kube-proxy (${ctx.proxyMode ?? '모드 미확인'})` : `kube-proxy 없음 — ${ctx.cni ?? 'CNI'}가 대신 처리하는 것으로 추정`;
+    const mode = ctx.proxyPresent === null ? 'kube-proxy 또는 CNI(DaemonSet을 읽지 못해 미확인)' : ctx.proxyPresent ? `kube-proxy (${ctx.proxyMode ?? '모드 미확인'})` : `kube-proxy 없음 — ${ctx.cni ?? 'CNI'}가 대신 처리하는 것으로 추정`;
     hops.push({ id: 'dnat', title: 'Service 규칙: DNAT', detail: ready.length ? `${srcNode ?? '출발 노드'}의 ${mode} 규칙이 ${svc.spec.clusterIP}:${port?.port ?? '?'} → Ready 엔드포인트 ${ready.length}개 중 하나(PodIP:targetPort)로 목적지를 바꿉니다. 응답은 conntrack이 되돌립니다.` : `Ready 엔드포인트가 0개라 규칙이 연결을 거부합니다(보통 "connection refused" 또는 timeout). selector, Pod readiness를 확인하세요.`, source: 'derived', anchor: svcAnchor, ok: ready.length > 0 });
   }
   if (!ready.length) { if (headless) hops.push({ id: 'dnat', title: 'Ready Pod 없음', detail: 'DNS가 돌려줄 Ready Pod IP가 없습니다.', source: 'derived', anchor: svcAnchor, ok: false }); return out('no-endpoints', endpoints, null, portInfo); }
@@ -81,11 +88,11 @@ export function tracePath(s: Record<string, any[]>, src: { namespace: string; na
     : { id: 'net', title: '노드 간 전달 (CNI)', detail: `${srcNode} (${nodeIp(srcNode)}) → ${pick.node} (${nodeIp(pick.node)}). ${ctx.cni ?? 'CNI'} 방식(라우팅·캡슐화·eBPF)에 따라 노드 사이를 건너며, 목적지는 NAT 없이 Pod IP ${pick.ip} 그대로입니다.`, source: 'concept', anchor: `node:${pick.node}`, ok: true });
   const v = pick.verdict;
   const denied = v && !v.allowed;
-  hops.push({ id: 'policy', title: 'NetworkPolicy 검사', detail: !v ? '대상 Pod 정보를 찾지 못해 평가하지 못했습니다.' : `${v.egress.isolated ? `출발 Egress: ${v.egress.allowedBy.length ? `허용(${v.egress.allowedBy.join(', ')})` : '허용 규칙 없음 → 차단'}` : '출발 Pod Egress 격리 없음'} · ${v.ingress.isolated ? `대상 Ingress: ${v.ingress.allowedBy.length ? `허용(${v.ingress.allowedBy.join(', ')})` : '허용 규칙 없음 → 차단'}` : '대상 Pod Ingress 격리 없음'}. 실제 적용은 CNI(${ctx.cni ?? '미확인'})가 지원할 때만입니다.`, source: 'derived', anchor: `pod:${pick.namespace}/${pick.pod}`, ok: !denied });
+  hops.push({ id: 'policy', title: 'NetworkPolicy 검사', detail: !polKnown ? POL_UNREAD : !v ? '대상 Pod 정보를 찾지 못해 평가하지 못했습니다.' : `${v.egress.isolated ? `출발 Egress: ${v.egress.allowedBy.length ? `허용(${v.egress.allowedBy.join(', ')})` : '허용 규칙 없음 → 차단'}` : '출발 Pod Egress 격리 없음'} · ${v.ingress.isolated ? `대상 Ingress: ${v.ingress.allowedBy.length ? `허용(${v.ingress.allowedBy.join(', ')})` : '허용 규칙 없음 → 차단'}` : '대상 Pod Ingress 격리 없음'}. 실제 적용은 CNI(${ctx.cni ?? '미확인'})가 지원할 때만입니다.`, source: 'derived', anchor: `pod:${pick.namespace}/${pick.pod}`, ok: v ? !denied : null });
   if (denied) return out('policy-denied', endpoints, pick.pod, portInfo);
   const declared = (dp?.spec?.containers ?? []).some((c: any) => (c.ports ?? []).some((p: any) => p.containerPort === pick.targetPort));
   hops.push({ id: 'arrive', title: '대상 Pod 도착', detail: `${pick.pod} ${pick.ip}:${pick.targetPort ?? '?'}${port && typeof port.targetPort === 'string' ? ` (targetPort 이름 "${port.targetPort}" → ${pick.targetPort})` : ''}. ${declared ? '컨테이너가 이 포트를 선언했습니다.' : 'containerPort 선언에는 없습니다(선언 없이도 listen할 수 있으므로 앱 설정 확인 필요).'}`, source: pick.targetPort ? 'observed' : 'derived', anchor: `pod:${pick.namespace}/${pick.pod}`, ok: pick.targetPort !== null });
-  return out('ok', endpoints, pick.pod, portInfo);
+  return out(polKnown && !dnsUnsure ? 'ok' : 'unknown', endpoints, pick.pod, portInfo);
 }
 
 /** Which role a Pod plays in the cluster picture (derived from labels/names/namespace). */

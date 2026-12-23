@@ -58,7 +58,7 @@ npm run sample  # 샘플 모드 실행
 <summary>💡 자주 막히는 곳</summary>
 
 - **8003 포트를 이미 사용 중이에요** → `KAC_PORT=8014 npm run sample`처럼 다른 포트로 실행하세요.
-- **"접속 토큰이 필요합니다"가 떠요** → 주소창에 `127.0.0.1:8003`만 입력하면 안 됩니다. 터미널에 나온 토큰 포함 주소 전체를 여세요.
+- **"접속 토큰이 필요합니다"가 떠요** → 주소창에 `127.0.0.1:8003`만 입력하면 안 됩니다. 터미널에 나온 토큰 포함 주소 전체를 여세요. `localhost`로 열어도 `127.0.0.1`로 옮겨집니다.
 - **종료하려면?** → 터미널에서 `Ctrl+C`를 누르세요.
 
 </details>
@@ -165,20 +165,23 @@ npm run sample  # 샘플 모드 실행
 KAC_KUBECONFIG="$HOME/.kube/kac-config" npm start
 ```
 
+`KAC_KUBECONFIG`가 없으면 `KUBECONFIG`, 그다음 `~/.kube/config`를 읽습니다. `KUBECONFIG`처럼 파일 여러 개를 `:`로 이어 쓸 수 있고, kubeconfig는 읽기만 합니다.
+
 ---
 
 ## ✅ 검증 범위
 
 | 구분 | 상태 |
 | --- | --- |
-| 단위·API 테스트 | ✅ **90개** 통과 (4차 개발 기록 기준) |
-| 샘플 모드 브라우저 검사 | ✅ **67개**, **3회 연속** 통과 |
+| 단위·API 테스트 | ✅ **295개** 통과 (7차 개발 기록 기준) |
+| 샘플 모드 화면 검사 | ✅ **72개** 통과 (7차 개발 기록 기준) |
+| 모의 API 서버 동선 검사 | ✅ **53개** 통과 (7차 개발 기록 기준) |
 | 실제 API Server의 인증·인가 | ⏳ 실클러스터 검증 예정 |
 | CNI의 NetworkPolicy 집행 | ⏳ 실클러스터 검증 예정 |
 | CSI의 볼륨 처리 | ⏳ 실클러스터 검증 예정 |
 | Pod exec · port-forward | ⏳ 실클러스터 검증 예정 |
 
-자세한 내용은 [기능별 검증 기록](docs/VERIFICATION.md)과 [설계 결정 기록(ADR)](docs/adr/)을 참고하세요.
+자세한 내용은 [기능별 검증 기록](docs/VERIFICATION.md)과 [설계 결정 기록(ADR)](docs/adr/)을 참고하세요. 바뀐 점은 [CHANGELOG](CHANGELOG.md), 지금 상태와 남은 일은 [PROJECT_STATUS](PROJECT_STATUS.md)에 있습니다.
 
 ---
 

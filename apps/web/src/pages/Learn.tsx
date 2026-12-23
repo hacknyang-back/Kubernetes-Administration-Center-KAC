@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { GraduationCap, ExternalLink, Info, RotateCcw, Undo2, Download, History, Play, Pause, ChevronLeft, ChevronRight, CheckCircle2, Circle, Wand2, Boxes, Network, Workflow, ArrowLeft, Clock } from 'lucide-react';
 import { SIMPLIFICATIONS } from '../../../../packages/core/sim.ts';
 import { LESSONS, QUIZ, type Lesson, type Track, type Quiz } from '../../../../packages/core/lessons.ts';
+import { blockers } from '../../../../packages/core/blockers.ts';
 import { ENGINES } from '../../../../packages/core/engines.ts';
 import { readDone, markDone, logEv, loadState, saveState, clearState, summary, exportAll, resetAll, readLog } from '../lib/progress.ts';
 import { NetpolLabView, RbacLabView, StorageLabView } from '../components/Labs.tsx';
@@ -87,6 +88,13 @@ function Simplifications() {
 }
 
 
+const HINT_AFTER = 4; // the longest step needs three actions of its own
+function Stuck({ lines, canUndo }: { lines: string[]; canUndo: boolean }) {
+  return <div className="alert info" role="status" style={{ marginTop: 8 }}><div className="small"><b>아직 이 단계가 끝나지 않았습니다. (Step not finished yet)</b> 지금 상태:
+    {lines.length > 0 && <ul style={{ margin: '4px 0', paddingLeft: 18 }}>{lines.map((l) => <li key={l}>{l}</li>)}</ul>}
+    재생을 조금 더 해도 그대로면 {canUndo ? <>위의 <b>한 번 되돌리기</b>로 마지막 조작부터 되돌려 보세요.</> : <>위쪽의 <b>처음부터</b>로 다시 시작하세요.</>}</div></div>;
+}
+
 function LessonPlayer({ lesson }: { lesson: Lesson | null }) {
   const engine = lesson?.engine ?? 'cluster'; const eng = ENGINES[engine];
   const key = lesson?.id ?? 'sandbox';
@@ -100,22 +108,26 @@ function LessonPlayer({ lesson }: { lesson: Lesson | null }) {
   const [notice, setNotice] = useState(!!resumed);
   const past = useRef<{ st: any; stepIdx: number }[]>([]); const [canUndo, setCanUndo] = useState(false);
   const steps = lesson?.steps ?? [];
+  const [asked, setAsked] = useState(0); useEffect(() => setAsked(0), [stepIdx]); // presses of "보여 주기" that did not finish this step
   const finished = !!lesson && stepIdx >= steps.length;
-  const ui = { selectedPod: selected, selected };
+  const [picked, setPicked] = useState(-1); // the step a click was made in: an earlier click does not complete a "look at this" step
+  // clicking what was already selected in an earlier step is a look at it, not a deselect
+  const select = (id: string | null) => { setSelected(id ?? (picked !== stepIdx ? selected : null)); setPicked(stepIdx); };
+  const uiAt = (i: number) => { const s = picked === i ? selected : null; return { selectedPod: s, selected: s }; };
 
-  useEffect(() => { logEv(key, resumed ? 'resume' : 'start'); }, []);
+  useEffect(() => { logEv(key, resumed ? 'resume' : 'start'); document.title = `${lesson?.title ?? '자유 실습 샌드박스'} · KAC`; }, []);
   useEffect(() => { if (!playing || !eng.tick) return; const h = setInterval(() => setSt((s: any) => eng.tick!(s)), speed); return () => clearInterval(h); }, [playing, speed]);
-  // keep the lesson where the student left it (debounced; ticks are frequent)
-  useEffect(() => { const h = setTimeout(() => saveState(key, { st, stepIdx, selected }), 400); return () => clearTimeout(h); }, [st, stepIdx, selected]);
+  // keep the lesson where the student left it: at once, so leaving the page or closing the tab loses nothing
+  useEffect(() => saveState(key, { st, stepIdx, selected }), [st, stepIdx, selected]);
   // advance through steps once the current one is satisfied (each step only after the previous)
   useEffect(() => {
     if (!lesson) return;
-    let i = stepIdx; while (i < steps.length && steps[i].done(st, ui)) i++;
+    let i = stepIdx; while (i < steps.length && steps[i].done(st, uiAt(i))) i++;
     if (i !== stepIdx) {
       for (let k = stepIdx; k < i; k++) logEv(key, 'step', `${k + 1}. ${steps[k].title}`);
       setStepIdx(i); if (i >= steps.length) { markDone(lesson.id); logEv(key, 'complete'); setPlaying(false); }
     }
-  }, [st, selected]);
+  }, [st, selected, picked]);
   // don't keep a selection on a sandbox pod that no longer exists
   useEffect(() => { if (engine === 'cluster' && selected && !st.pods.some((p: any) => p.name === selected)) setSelected(null); }, [st]);
 
@@ -125,13 +137,15 @@ function LessonPlayer({ lesson }: { lesson: Lesson | null }) {
   };
   const undo = () => {
     const prev = past.current.pop(); setCanUndo(past.current.length > 0);
-    if (prev) { setPlaying(false); setSt(prev.st); setStepIdx(prev.stepIdx); }
+    if (prev) { setPlaying(false); setSt(prev.st); setStepIdx(prev.stepIdx); setAsked(0); }
   };
   const show = () => {
-    const s = steps[stepIdx]?.solve?.(st);
-    if (s && 'select' in s) setSelected(s.select); else if (s) doAct(s); else if (eng.tick) setPlaying(true);
+    const s = steps[stepIdx]?.solve?.(st); setAsked(asked + 1);
+    // once the hint has given up, stop repeating its action: that would push the student's own steps out of the undo history
+    if (s && 'select' in s) select(s.select); else if (s && asked < HINT_AFTER + 2) doAct(s); else if (eng.tick) setPlaying(true);
   };
   const reset = () => { past.current = []; setCanUndo(false); clearState(key); logEv(key, 'reset'); setSt(init()); setStepIdx(0); setSelected(null); setPlaying(false); setNotice(false); };
+  const askReset = () => { if (confirm('이 실습을 처음 상태로 되돌릴까요? 진행 중인 상태가 지워집니다.')) reset(); };
   const coach = !finished ? steps[stepIdx]?.coach : undefined;
   const tickOnce = () => eng.tick && setSt((s: any) => eng.tick!(s));
 
@@ -140,8 +154,8 @@ function LessonPlayer({ lesson }: { lesson: Lesson | null }) {
       <div className="page-head"><div className="title"><a href="#/learn" className="small"><ArrowLeft size={13} /> 배움터</a><h1>{lesson?.title ?? '자유 실습 샌드박스'}</h1>
         <p>{engine === 'cluster' || engine === 'storage' ? <>개념 시뮬레이터 <Src s="concept" /> — 실제 클러스터와 무관하며, Event reason과 메시지는 실제 컴포넌트가 남기는 형식을 따릅니다. 시간은 압축되어 있습니다.</>
           : <>실험실 <Src s="derived" /> — 실제 {engine === 'netpol' ? 'NetworkPolicy' : 'RBAC'} 객체를 KAC의 평가 코드로 판정합니다. 클러스터에는 아무것도 적용되지 않습니다.</>}</p></div>
-        <div className="actions"><button className="btn" onClick={undo} disabled={!canUndo} title="마지막 조작 직전 상태로 (최대 30번)"><Undo2 />되돌리기</button><button className="btn" onClick={() => { if (confirm('이 실습을 처음 상태로 되돌릴까요? 진행 중인 상태가 지워집니다.')) reset(); }}><RotateCcw />처음부터</button></div></div>
-      {notice && resumed && <div className="alert info resume" role="status"><div className="small">지난번에 하던 곳에서 이어 합니다 ({fmtTime(resumed.savedAt)} 저장 · {lesson && resumed.stepIdx >= steps.length ? '완료한 상태' : lesson ? `${resumed.stepIdx + 1}단계` : `t=${resumed.st?.t ?? 0}`}). <button className="btn sm" onClick={reset}>처음부터 다시</button> <button className="btn sm" onClick={() => setNotice(false)}>닫기</button></div></div>}
+        <div className="actions"><button className="btn" onClick={undo} disabled={!canUndo} title="마지막 조작 직전 상태로 (최대 30번)"><Undo2 />되돌리기</button><button className="btn" onClick={askReset}><RotateCcw />처음부터</button></div></div>
+      {notice && resumed && <div className="alert info resume" role="status"><div className="small">지난번에 하던 곳에서 이어 합니다 ({fmtTime(resumed.savedAt)} 저장 · {lesson && resumed.stepIdx >= steps.length ? '완료한 상태' : lesson ? `${resumed.stepIdx + 1}단계` : `t=${resumed.st?.t ?? 0}`}). <button className="btn sm" onClick={askReset}>처음부터 다시</button> <button className="btn sm" onClick={() => setNotice(false)}>닫기</button></div></div>}
       {coach && <style>{`.lesson-layout [data-coach="${coach}"] { animation: kac-coach 1.6s ease-in-out infinite; border-radius: 10px; }`}</style>}
       <div className={lesson ? 'lesson-layout' : ''}>
         {lesson && (
@@ -156,6 +170,7 @@ function LessonPlayer({ lesson }: { lesson: Lesson | null }) {
                     <div className="task"><b>할 일</b> {s.task}</div>
                     {s.kubectl && <Cmd cmd={s.kubectl} />}
                     <div className="row"><button className="btn sm" onClick={show}><Wand2 />보여 주기</button>{canUndo && <button className="btn sm" onClick={undo}><Undo2 />한 번 되돌리기</button>}</div>
+                    {asked >= HINT_AFTER && <Stuck lines={blockers(engine, st, lesson.preset)} canUndo={canUndo} />}
                   </div>}
                 </li>
               ))}
@@ -167,25 +182,29 @@ function LessonPlayer({ lesson }: { lesson: Lesson | null }) {
             <div style={{ marginTop: 10 }}><Refs ids={lesson.refs} /></div>
           </aside>
         )}
-        {engine === 'cluster' && <Sandbox st={st} playing={playing} speed={speed} selected={selected} onAct={doAct} onTick={tickOnce} onPlay={setPlaying} onSpeed={setSpeed} onSelect={setSelected} onReset={reset} />}
-        {engine === 'netpol' && <NetpolLabView st={st} onAct={doAct} selected={selected} onSelect={setSelected} />}
-        {engine === 'rbac' && <RbacLabView st={st} onAct={doAct} selected={selected} onSelect={setSelected} />}
-        {engine === 'storage' && <StorageLabView st={st} onAct={doAct} selected={selected} onSelect={setSelected} playing={playing} onPlay={setPlaying} onTick={tickOnce} onReset={reset} />}
+        {engine === 'cluster' && <Sandbox st={st} playing={playing} speed={speed} selected={selected} onAct={doAct} onTick={tickOnce} onPlay={setPlaying} onSpeed={setSpeed} onSelect={select} onClear={() => setSelected(null)} onReset={askReset} />}
+        {engine === 'netpol' && <NetpolLabView st={st} onAct={doAct} selected={selected} onSelect={select} />}
+        {engine === 'rbac' && <RbacLabView st={st} onAct={doAct} selected={selected} onSelect={select} />}
+        {engine === 'storage' && <StorageLabView st={st} onAct={doAct} selected={selected} onSelect={select} playing={playing} onPlay={setPlaying} onTick={tickOnce} onReset={askReset} />}
       </div>
     </div>
   );
 }
 
+/** Option order for one attempt: the right answer must not sit in the same place each time. */
+const shuffled = (n: number) => { const a = [...Array(n).keys()]; for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
 function QuizBox({ id, items }: { id: string; items: Quiz[] }) {
   const [ans, setAns] = useState<(number | null)[]>(() => items.map(() => null));
+  const deal = () => items.map((q) => shuffled(q.options.length)); const [order, setOrder] = useState(deal);
   const answered = ans.every((a) => a !== null); const score = ans.filter((a, i) => a === items[i].answer).length;
   useEffect(() => { if (answered) logEv(id, 'quiz', `${score}/${items.length}`); }, [answered]);
   return (
     <section className="quiz" aria-label="이해 확인">
-      <div className="row"><b>이해 확인</b>{answered && <span className="badge outline">{score}/{items.length}</span>}{answered && <button className="btn sm" onClick={() => setAns(items.map(() => null))}>다시 풀기</button>}</div>
+      <div className="row"><b>이해 확인</b>{answered && <span className="badge outline">{score}/{items.length}</span>}{answered && <button className="btn sm" onClick={() => { setAns(items.map(() => null)); setOrder(deal()); }}>다시 풀기</button>}</div>
       {items.map((q, i) => (
         <fieldset key={i} className="quiz-q"><legend className="small"><b>Q{i + 1}.</b> {q.q}</legend>
-          {q.options.map((o, k) => { const picked = ans[i] === k, show = ans[i] !== null; const cls = show && k === q.answer ? 'right' : picked ? 'wrong' : '';
+          {order[i].map((k) => { const o = q.options[k], picked = ans[i] === k, show = ans[i] !== null; const cls = show && k === q.answer ? 'right' : picked ? 'wrong' : '';
             return <button key={k} className={`quiz-o ${cls}`} disabled={ans[i] !== null} aria-pressed={picked} onClick={() => setAns(ans.map((a, j) => (j === i ? k : a)))}>{o}</button>; })}
           {ans[i] !== null && <div className={`small quiz-why ${ans[i] === q.answer ? 'ok' : 'no'}`}>{ans[i] === q.answer ? '정답 — ' : '아쉬워요 — '}{q.why}</div>}
         </fieldset>
@@ -196,6 +215,8 @@ function QuizBox({ id, items }: { id: string; items: Quiz[] }) {
 
 // ── sequence-diagram player with optional real evidence from a chosen Pod
 function FlowPlayer({ flow }: { flow: Flow }) {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches; // SVG motion ignores the CSS rule
+  useEffect(() => { document.title = `${flow.title} · KAC`; }, [flow]);
   const app = useApp();
   const [i, setI] = useState(0); const [playing, setPlaying] = useState(false);
   const [pod, setPod] = useState(''); const [ev, setEv] = useState<any>(null);
@@ -236,7 +257,7 @@ function FlowPlayer({ flow }: { flow: Flow }) {
                   {self ? <path d={`M${x1},${y - 8} h36 v16 h-34`} markerEnd="url(#arr)" fill="none" className={m.async ? 'async' : ''} />
                     : <line x1={x1} x2={x2 + (x2 > x1 ? -4 : 4)} y1={y} y2={y} markerEnd="url(#arr)" className={m.async ? 'async' : ''} />}
                   <text x={self ? x1 + 42 : (x1 + x2) / 2} y={y - 6} textAnchor={self ? 'start' : 'middle'} className="msg-t">{k + 1}. {m.label}</text>
-                  {k === i && !self && <circle r={5} className="packet"><animateMotion dur="1.2s" repeatCount="indefinite" path={`M${x1},${y} L${x2},${y}`} /></circle>}
+                  {k === i && !self && (still ? <circle r={5} cx={x2} cy={y} className="packet" /> : <circle r={5} className="packet"><animateMotion dur="1.2s" repeatCount="indefinite" path={`M${x1},${y} L${x2},${y}`} /></circle>)}
                 </g>;
               })}
             </svg>

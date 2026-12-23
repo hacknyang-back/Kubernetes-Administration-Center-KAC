@@ -37,7 +37,7 @@ export function buildNetwork(s: Record<string, any[]>, opt: { clusterDomain?: st
       owner: p.metadata.ownerReferences?.[0] ? `${p.metadata.ownerReferences[0].kind}/${p.metadata.ownerReferences[0].name}` : null, restarts: v.restarts,
       ips: obs((p.status?.podIPs ?? (p.status?.podIP ? [{ ip: p.status.podIP }] : [])).map((x: any) => x.ip) as string[], 'pod.status.podIPs'),
       hostNetwork: !!p.spec?.hostNetwork, // shares the node's network namespace & IP
-      policies: der(pol.policies.map((x) => x.metadata.name), 'NetworkPolicy podSelector 매칭'),
+      policies: s.networkpolicies ? der(pol.policies.map((x) => x.metadata.name), 'NetworkPolicy podSelector 매칭') : { value: [] as string[], source: 'unknown' as const, from: 'NetworkPolicy 목록을 읽지 못함 (not readable)' },
       ingressIsolated: pol.ingressIsolated, egressIsolated: pol.egressIsolated,
     };
   });
@@ -64,7 +64,7 @@ export function buildNetwork(s: Record<string, any[]>, opt: { clusterDomain?: st
       dns: der(domain ? `${name}.${ns}.svc.${domain}` : `${name}.${ns}.svc.<cluster-domain 미확인>`, domain ? 'CoreDNS 설정에서 감지한 cluster domain으로 조합' : 'cluster domain 미확인'),
       podDns: headless && domain ? der(endpoints.filter((e) => e.pod).map((e) => `${e.pod}.${name}.${ns}.svc.${domain}`), 'Headless Service: hostname/subdomain이 설정된 Pod만 레코드를 가짐 (StatefulSet Pod 등)') : null,
       endpoints, slices: mine.map((e) => e.metadata.name),
-      readyCount: der(endpoints.filter((e) => e.ready).length, 'EndpointSlice conditions.ready 집계'),
+      readyCount: (s.endpointslices ? der(endpoints.filter((e) => e.ready).length, 'EndpointSlice conditions.ready 집계') : { value: null, source: 'unknown', from: 'EndpointSlice 목록을 읽지 못함 (not readable)' }) as Sourced<number | null>,
     };
   });
 
@@ -79,7 +79,7 @@ export function accessPath(svc: ReturnType<typeof buildNetwork>['services'][numb
   if (svc.specType === 'LoadBalancer' || svc.specType === 'NodePort') steps.push({ label: 'NodeIP:NodePort', detail: svc.ports.filter((p) => p.nodePort).map((p) => `<모든 노드 IP>:${p.nodePort}`).join(', ') || '—' });
   if (svc.type !== 'Headless') steps.push({ label: 'Service VIP (가상 IP)', detail: `${svc.clusterIPs.value.join(', ')} — kube-proxy/CNI 규칙으로만 존재` });
   else steps.push({ label: 'DNS (Headless)', detail: `${svc.dns.value} → Pod IP 직접 반환` });
-  steps.push({ label: 'EndpointSlice', detail: `${svc.readyCount.value}/${svc.endpoints.length} ready` });
-  steps.push({ label: 'Pod IP:targetPort', detail: svc.endpoints.map((e) => e.addresses.join(',')).join(' · ') || '엔드포인트 없음' });
+  steps.push({ label: 'EndpointSlice', detail: svc.readyCount.value === null ? '미확인 (목록을 읽지 못함)' : `${svc.readyCount.value}/${svc.endpoints.length} ready` });
+  steps.push({ label: 'Pod IP:targetPort', detail: svc.endpoints.map((e) => e.addresses.join(',')).join(' · ') || (svc.readyCount.value === null ? '미확인' : '엔드포인트 없음') });
   return steps;
 }

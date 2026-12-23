@@ -72,7 +72,7 @@ export function storageAct(prev: StorageState, a: StorageAction): StorageState {
       if (st.pods.some((p) => p.name === a.name && p.status !== 'Terminating')) return st;
       st.pods = st.pods.filter((p) => p.name !== a.name);
       st.pods.push({ name: a.name, pvc: a.pvc, node: null, status: 'Pending', since: st.t, created: st.t, notes: a.node ? [`want:${a.node}`] : [] });
-      log(st, 'user', 'step', 'Normal', 'Apply', `Pod/${a.name}`, `kubectl apply -f ${a.name}.yaml (volumes: persistentVolumeClaim.claimName=${a.pvc}${a.node ? `, nodeName 힌트 ${a.node}` : ''})`); break;
+      log(st, 'user', 'step', 'Normal', 'Apply', `Pod/${a.name}`, `kubectl apply -f ${a.name}.yaml (volumes: persistentVolumeClaim.claimName=${a.pvc}${a.node ? `, nodeSelector kubernetes.io/hostname=${a.node}` : ''})`); break;
     }
     case 'deletePod': {
       const p = st.pods.find((x) => x.name === a.name && x.status !== 'Terminating'); if (!p) return st;
@@ -147,6 +147,9 @@ function scheduler(st: StorageState) {
       fail('unbound', 'pod has unbound immediate PersistentVolumeClaims'); continue;
     }
     const pv = st.pvs.find((v) => v.name === c.volume);
+    if (want && pv?.node && pv.node !== want) { fail('affinity', `1 node(s) didn't match Pod's node affinity/selector, 1 node(s) didn't match PersistentVolume's node affinity`); continue; }
+    // ReadWriteOncePod is a scheduler filter: the second Pod is refused before it gets a node
+    if (pv?.accessModes.includes('ReadWriteOncePod') && st.pods.some((x) => x !== p && x.node && x.pvc === p.pvc)) { fail('multi', `${st.nodes.length} node has pod using PersistentVolumeClaim with the same name and ReadWriteOncePod access mode`); continue; }
     const node = pv?.node ?? least();
     p.node = node; p.status = 'ContainerCreating'; p.since = st.t;
     log(st, 'scheduler', 'event', 'Normal', 'Scheduled', obj, `Successfully assigned default/${p.name} to ${node}${pv?.node ? ` (PV nodeAffinity가 ${pv.node}로 제한)` : ''}`, node);
@@ -159,17 +162,15 @@ function kubelet(st: StorageState) {
     if (p.status === 'Terminating') { if (st.t - p.since >= 1) { st.pods = st.pods.filter((x) => x !== p); log(st, 'kubelet', 'step', 'Normal', 'Unmount', obj, '컨테이너 종료 → 볼륨 unmount/detach. PV의 데이터는 그대로 남음', p.node ?? undefined); } continue; }
     if (p.status !== 'ContainerCreating' || st.t - p.since < 1) continue;
     const c = st.pvcs.find((x) => x.name === p.pvc)!; const pv = st.pvs.find((v) => v.name === c.volume)!;
-    // RWO = one NODE at a time (pods on the same node may share it); RWOP = one POD in the whole cluster.
-    // shortcut: RWOP is really rejected by the scheduler before binding; here it is detected at start with the scheduler's message.
+    // RWO = one NODE at a time: Pods on the same node may share it (RWOP is refused earlier, by the scheduler)
     const rwop = pv.accessModes.includes('ReadWriteOncePod');
-    const other = st.pods.find((x) => x !== p && x.status !== 'Pending' && x.pvc === p.pvc && x.node && (rwop || x.node !== p.node));
-    if (other && pv.accessModes.every((m) => m === 'ReadWriteOnce' || m === 'ReadWriteOncePod')) {
-      if (once(p.notes, 'multi')) rwop
-        ? log(st, 'scheduler', 'event', 'Warning', 'FailedScheduling', obj, `0/${st.nodes.length} nodes are available: ${st.nodes.length} node has pod using PersistentVolumeClaim with the same name and ReadWriteOncePod access mode.`, p.node!)
-        : log(st, 'csi', 'event', 'Warning', 'FailedAttachVolume', obj, `Multi-Attach error for volume "${pv.name}" Volume is already used by pod(s) ${other.name}`, p.node!);
+    const other = st.pods.find((x) => x !== p && (x.status === 'Running' || x.status === 'Terminating') && x.pvc === p.pvc && (rwop || x.node !== p.node));
+    if (rwop && other) continue; // only in saves from before the scheduler refused it
+    if (other && pv.accessModes.every((m) => m === 'ReadWriteOnce')) {
+      if (once(p.notes, 'multi')) log(st, 'controller-manager', 'event', 'Warning', 'FailedAttachVolume', obj, `Multi-Attach error for volume "${pv.name}" Volume is already used by pod(s) ${other.name}`, p.node!);
       continue;
     }
-    log(st, 'csi', 'event', 'Normal', 'SuccessfulAttachVolume', obj, `AttachVolume.Attach succeeded for volume "${pv.name}"`, p.node!);
+    log(st, 'controller-manager', 'event', 'Normal', 'SuccessfulAttachVolume', obj, `AttachVolume.Attach succeeded for volume "${pv.name}"`, p.node!);
     log(st, 'kubelet', 'event', 'Normal', 'Started', obj, `볼륨을 /data에 마운트하고 컨테이너 시작 (기존 데이터 ${pv.data.length}줄)`, p.node!);
     p.status = 'Running'; p.since = st.t;
   }
@@ -187,7 +188,7 @@ function protectionAndReclaim(st: StorageState) {
     if (pv.reclaimPolicy === 'Delete') {
       st.pvs = st.pvs.filter((v) => v !== pv);
       log(st, 'csi', 'step', 'Normal', 'VolumeDeleted', `PersistentVolume/${pv.name}`, `reclaimPolicy: Delete → PV와 실제 디스크 삭제 (데이터 ${pv.data.length}줄 소멸)`);
-    } else log(st, 'controller-manager', 'event', 'Normal', 'Released', `PersistentVolume/${pv.name}`, `reclaimPolicy: Retain → PV는 Released로 남고 데이터 보존. claimRef가 남아 있어 새 PVC에 자동으로 바인딩되지 않음 — 관리자가 확인 후 정리`);
+    } else log(st, 'controller-manager', 'step', 'Normal', 'Released', `PersistentVolume/${pv.name}`, `reclaimPolicy: Retain → PV는 Released로 남고 데이터 보존. claimRef가 남아 있어 새 PVC에 자동으로 바인딩되지 않음 — 관리자가 확인 후 정리`);
   }
 }
 

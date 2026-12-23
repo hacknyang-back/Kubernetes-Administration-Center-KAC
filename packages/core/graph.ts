@@ -5,14 +5,15 @@ import { matchSelector } from './selector.ts';
 import { podView, type Health } from './podstatus.ts';
 
 export type Source = 'observed' | 'derived' | 'concept';
-export type GNode = { id: string; kind: string; name: string; namespace?: string; health?: Health; status?: string; missing?: boolean; info?: string };
+export type GNode = { id: string; kind: string; name: string; namespace?: string; health?: Health | 'unknown'; status?: string; missing?: boolean; info?: string };
 export type GEdge = { from: string; to: string; rel: string; source: Source; note?: string; health?: Health };
 export type Graph = { nodes: GNode[]; edges: GEdge[] };
 export type Snapshot = Record<string, any[]>;
 
 export const nid = (kind: string, ns: string | undefined | null, name: string) => `${kind}/${ns ?? ''}/${name}`;
 
-export function buildGraph(s: Snapshot): Graph {
+/** `scope`: the namespace the lists were limited to (null = all) — objects of other namespaces were not read. */
+export function buildGraph(s: Snapshot, scope?: string | null): Graph {
   const nodes = new Map<string, GNode>();
   const edges: GEdge[] = [];
   const byUid = new Map<string, string>();
@@ -22,10 +23,12 @@ export function buildGraph(s: Snapshot): Graph {
     if (o.metadata.uid) byUid.set(o.metadata.uid, id);
     return id;
   };
-  // Referenced-but-absent objects become 'missing' nodes so the UI can warn.
+  // Referenced-but-absent objects become 'missing' nodes so the UI can warn — only if their list was read.
   const ref = (kind: string, ns: string | undefined, name: string) => {
     const id = nid(kind, ns, name);
-    if (!nodes.has(id)) nodes.set(id, { id, kind, name, namespace: ns, missing: true, health: 'err', status: '없음(Missing)' });
+    const list = kind === 'Pod' ? 'pods' : kinds.find(([, k]) => k === kind)?.[0];
+    const read = list && s[list] && !(scope && ns && ns !== scope);
+    if (!nodes.has(id)) nodes.set(id, { id, kind, name, namespace: ns, ...(read ? { missing: true, health: 'err', status: '없음(Missing)' } : { health: 'unknown', status: '미확인(조회 못 함 · unknown)' }) });
     return id;
   };
   const edge = (from: string, to: string, rel: string, source: Source = 'observed', more: Partial<GEdge> = {}) => edges.push({ from, to, rel, source, ...more });

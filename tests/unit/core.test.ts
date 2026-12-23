@@ -100,6 +100,7 @@ describe('diagnosis rules', () => {
     const x = find('pod-unschedulable', 'big-request')!;
     expect(x.summary).toContain('자원 부족'); expect(x.summary).toContain('taint');
     expect(find('requests-exceed', 'big-request')).toBeTruthy();
+    for (const m of ['had volume node affinity conflict', "didn't match PersistentVolume's node affinity"]) expect(schedulingCauses(`0/3 nodes are available: 3 node(s) ${m}.`)[0].cause).toBe('PV의 노드 affinity 충돌'); // up to v1.32, since v1.33
     expect(schedulingCauses('0/3 nodes are available: 3 node(s) didn\'t match Pod\'s node affinity/selector.')[0].cause).toContain('affinity');
   });
   it('missing configmap, selector mismatch, not-ready endpoints, rollout stuck', () => {

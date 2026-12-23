@@ -15,14 +15,14 @@ beforeAll(async () => {
   dataDir = mkdtempSync(join(tmpdir(), 'kac-test-'));
   const kc = join(dataDir, 'kc');
   writeFileSync(kc, kubeconfig(fake.port, ro.port));
-  process.env.KAC_DATA_DIR = dataDir; process.env.KAC_KUBECONFIG = kc;
+  process.env.KAC_DATA_DIR = dataDir; process.env.KAC_KUBECONFIG = kc; process.env.KAC_ALLOWED_HOSTS = 'localhost:9000,localhost';
   const store = await import('../../apps/server/lib/store.ts');
   const kube = await import('../../apps/server/lib/kube.ts');
   const main = await import('../../apps/server/main.ts');
   TOKEN = store.TOKEN; kube.loadConfig();
   app = await main.build();
 });
-afterAll(() => { fake.close(); ro.close(); });
+afterAll(async () => { await app.close(); fake.close(); ro.close(); });
 
 const H = () => ({ host: '127.0.0.1:8003', cookie: `kac_token=${TOKEN}`, 'x-kac-request': '1' });
 const get = (url: string) => app.inject({ method: 'GET', url, headers: H() });
@@ -35,6 +35,34 @@ describe('KAC access control', () => {
     expect((await post('/api/mode', { mode: 'admin' }, { host: '127.0.0.1:8003', cookie: `kac_token=${TOKEN}` })).statusCode).toBe(403);
     expect((await app.inject({ method: 'GET', url: '/api/session', headers: { ...H(), origin: 'http://evil.example' } })).statusCode).toBe(403);
   });
+  it('asks for the token however the address is spelled', async () => {
+    // over a real socket: inject() rewrites absolute addresses, a client can send them as they are
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = app.server.address();
+    const raw = (method: string, path: string, headers: any = {}) => new Promise<number>((res, rej) => {
+      const r = http.request({ host: '127.0.0.1', port, method, path, agent: false, headers: { host: '127.0.0.1:8003', 'content-type': 'application/json', ...headers } }, (rs) => { rs.resume(); res(rs.statusCode!); });
+      r.on('error', rej); r.end(method === 'POST' ? JSON.stringify({ mode: 'read' }) : '');
+    });
+    const abs = 'http://127.0.0.1:8003/api'; const got: Record<string, number> = {};
+    for (const p of ['/api/session', '/%61pi/session', '/a%70i/session', `${abs}/session`]) for (const m of ['GET', 'HEAD']) got[`${m} ${p}`] = await raw(m, p);
+    for (const p of ['/api/mode', '/%61pi/mode', `${abs}/mode`]) got[`POST ${p}`] = await raw('POST', p);
+    expect(got).toEqual(Object.fromEntries(Object.keys(got).map((k) => [k, 401])));
+    // with the token these spellings still work, and a write still needs the CSRF header
+    const cookie = `kac_token=${TOKEN}`;
+    expect(await raw('GET', '/%61pi/session', { cookie })).toBe(200);
+    expect(await raw('POST', '/%61pi/mode', { cookie })).toBe(403);
+    expect(await raw('POST', '/%61pi/mode', { cookie, 'x-kac-request': '1' })).toBe(200);
+  });
+  // :9000 and no port (80): a tunnel or proxy the user allowed with KAC_ALLOWED_HOSTS
+  it.each([':8003', ':9000', ''])('localhost%s is sent to 127.0.0.1 without a token cookie, so port-forward links on localhost never carry it', async (port) => {
+    const r = await app.inject({ method: 'GET', url: `/auth?token=${TOKEN}`, headers: { host: `localhost${port}` } });
+    expect(r.statusCode).toBe(302); expect(r.headers.location).toBe(`http://127.0.0.1${port}/auth?token=${TOKEN}`);
+    expect((await app.inject({ method: 'GET', url: `/auth?token=${TOKEN}`, headers: { host: `127.0.0.1${port}` } })).headers.location).toBe('/');
+    expect(r.headers['set-cookie']).toBe('kac_token=; Path=/; Max-Age=0'); // also clears one set before this rule
+  });
+  it('a wrong token is refused, also when its characters take more bytes than letters', async () => {
+    for (const t of ['', 'a'.repeat(48), encodeURIComponent('가'.repeat(48))]) expect((await app.inject({ method: 'GET', url: `/auth?token=${t}`, headers: { host: '127.0.0.1:8003' } })).statusCode).toBe(401);
+  });
   it('token URL sets HttpOnly SameSite=Strict cookie', async () => {
     const r = await app.inject({ method: 'GET', url: `/auth?token=${TOKEN}`, headers: { host: '127.0.0.1:8003' } });
     expect(r.statusCode).toBe(302); expect(r.headers['set-cookie']).toMatch(/HttpOnly; SameSite=Strict/);
@@ -42,6 +70,9 @@ describe('KAC access control', () => {
 });
 
 describe('read paths', () => {
+  it('a missing build file is a 404, not the start page', async () => {
+    const r = await app.inject({ method: 'GET', url: '/assets/Learn-old1234.js', headers: H() }); expect(r.statusCode).toBe(404); expect(r.body).not.toContain('<!doctype');
+  });
   it('session: connected, read-only by default, identity, no credentials leaked', async () => {
     const r = await get('/api/session'); const j = r.json();
     expect(j).toMatchObject({ connected: true, mode: 'read', user: { username: 'sample-admin' } });

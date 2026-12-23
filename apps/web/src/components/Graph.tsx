@@ -17,8 +17,8 @@ const COL: Record<string, number> = {
   StorageClass: 7, Role: 7, ClusterRole: 7,
 };
 const W = 196, H = 46, GX = 70, GY = 14, PAD = 16;
-const ICON: Record<string, string> = { ok: '●', warn: '▲', err: '✕', info: 'ℹ', idle: '○' };
-const HCOLOR: Record<string, string> = { ok: 'var(--ok)', warn: 'var(--warn)', err: 'var(--err)', info: 'var(--info)', idle: 'var(--idle)' };
+const ICON: Record<string, string> = { ok: '●', warn: '▲', err: '✕', info: 'ℹ', idle: '○', unknown: '?' };
+const HCOLOR: Record<string, string> = { ok: 'var(--ok)', warn: 'var(--warn)', err: 'var(--err)', info: 'var(--info)', idle: 'var(--idle)', unknown: 'var(--idle)' };
 
 export function RelationGraph({ nodes, edges, focus, onOpen, maxNodes = 400 }: { nodes: GNode[]; edges: GEdge[]; focus?: string; onOpen?: (n: GNode) => void; maxNodes?: number }) {
   const [hover, setHover] = useState<string | null>(null);

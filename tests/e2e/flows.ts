@@ -1,0 +1,346 @@
+// Flows without a page reload (a reload would hide left-over state) that also need control of the servers:
+// moving between objects, two tabs and two clusters. Starts its own fake API servers and KAC — run `npm run build` first.
+// Usage: node tests/e2e/flows.ts [objects|clusters|failures|unread|access|live|changes|keyboard|lessons]   (one part; default all. E2E_PORT=8013 to change the port)
+import { chromium, type Page } from '@playwright/test';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { startFake } from '../fixtures/fake-kube.ts';
+
+const root = resolve(import.meta.dirname, '../..'); const port = process.env.E2E_PORT || '8013'; const base = `http://127.0.0.1:${port}`;
+const data = mkdtempSync(join(tmpdir(), 'kac-flows-')); const kc = join(data, 'kc');
+const seen: Record<string, string[]> = { a: [], b: [], edit: [] };
+let down = false; let rule: (m: string, p: string) => number | void | Promise<number | void> = () => {};
+const fakes: Record<string, { port: number; close: () => void }> = {
+  a: await startFake(0, { intercept: (m, p) => { seen.a.push(`${m} ${p}`); } }),
+  b: await startFake(0, { intercept: (m, p) => { seen.b.push(`${m} ${p}`); } }),
+  nopolicy: await startFake(0, { intercept: (_m, p) => (p.endsWith('/networkpolicies') ? 403 : undefined) }),
+  noread: await startFake(0, { intercept: (_m, p) => (/\/(pods|endpointslices|replicasets|storageclasses(\/.*)?)$/.test(p) && !p.includes('/pods/') ? 403 : undefined) }),
+  noservices: await startFake(0, { intercept: (_m, p) => (p.endsWith('/services') ? 403 : undefined) }),
+  edit: await startFake(0, { intercept: (m, p) => { seen.edit.push(`${m} ${p}`); return rule(m, p); } }),
+  slowns: await startFake(0, { intercept: async (_m, p) => { if (p !== '/api/v1/namespaces') return undefined; await new Promise((r) => setTimeout(r, 2500)); return 403; } }),
+  flaky: await startFake(0, { intercept: () => (down ? 503 : undefined) }),
+  // the account of deploy/rbac/kac-admin.yaml: everything inside kac-demo, nothing cluster-wide except discovery and self-reviews
+  limited: await startFake(0, { intercept: (_m, p) => (/^\/(api\/v1|apis\/[^/]+\/[^/]+)\/./.test(p) && !p.includes('/namespaces/kac-demo/') && !p.includes('/selfsubject') ? 403 : undefined) }),
+};
+const each = (f: (name: string, port: number) => string) => Object.entries(fakes).map(([n, k]) => f(n, k.port)).join('\n');
+writeFileSync(kc, `apiVersion: v1\nkind: Config\ncurrent-context: a\nusers:\n- name: u\n  user: { token: t }\nclusters:\n${each((n, p) => `- name: ${n}\n  cluster: { server: "http://127.0.0.1:${p}", insecure-skip-tls-verify: true }`)}\ncontexts:\n${each((n) => `- name: ${n}\n  context: { cluster: ${n}, user: u, namespace: kac-demo }`)}\n`);
+
+let kac: ChildProcess;
+const up = async () => {
+  kac = spawn(process.execPath, [join(root, 'apps/server/main.ts')], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, KAC_PORT: port, KAC_DATA_DIR: data, KAC_KUBECONFIG: kc, KAC_LOG: 'silent' } });
+  for (let i = 0; i < 100; i++) { if (await fetch(base).then(() => true, () => false)) return; await new Promise((r) => setTimeout(r, 100)); }
+  throw new Error('KAC did not start');
+};
+await up(); let fail = 0;
+const browser = await chromium.launch(); const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' });
+const open = async () => { const p = await ctx.newPage(); p.setDefaultTimeout(8000); await p.goto(`${base}/auth?token=${readFileSync(join(data, 'token'), 'utf8').trim()}`); await p.waitForSelector('.header'); return p; };
+const page = await open();
+const go = (hash: string, p: Page = page) => p.evaluate((h) => { location.hash = h; }, hash);
+const context = (name: string, p: Page = page) => p.getByLabel('kubeconfig context').selectOption(name);
+const admin = async (p: Page = page) => { await p.getByTitle('읽기 전용 / 관리 모드 전환').click(); await p.getByRole('button', { name: '관리 모드 켜기' }).click(); await p.getByText('변경 작업이 실제 클러스터').waitFor(); };
+const gone = (text: string | RegExp, p: Page = page) => p.getByText(text, { exact: false }).count().then((n) => n === 0);
+const check = async (label: string, fn: () => Promise<boolean>) => { const ok = await fn().catch((e) => { console.log(`  (${String(e).split('\n').slice(0, 3).join(' ')})`); return false; }); if (!ok) fail++; console.log(`${ok ? '✓' : '✗'} ${label}`); };
+const part = (name: string) => !process.argv[2] || process.argv[2] === name;
+const pod = (n: string) => `#/o/core/v1/pods/kac-demo/${n}`;
+
+// ── one screen, one object
+if (part('objects')) {
+await admin();
+await check('Pod A → Pod B: logs and command output of A are gone', async () => {
+  await go(pod('web-6d4cf56db6-k7x2p')); await page.getByRole('button', { name: '실행', exact: true }).click(); await page.getByText('exit 0').waitFor();
+  await page.getByRole('button', { name: '불러오기' }).click(); await page.locator('.logbox').waitFor();
+  await go(pod('web-6d4cf56db6-m9q4r')); await page.locator('h1', { hasText: 'm9q4r' }).waitFor(); await page.waitForTimeout(500);
+  return await gone('exit 0') && !(await page.locator('.logbox').count());
+});
+await check('ConfigMap being edited → another ConfigMap: the edit box of the first is gone', async () => {
+  await go('#/o/core/v1/configmaps/kac-demo/web-config'); await page.getByRole('button', { name: '편집' }).click(); await page.getByLabel('YAML 편집').waitFor();
+  await go('#/o/core/v1/configmaps/kube-system/coredns'); await page.locator('h1', { hasText: 'coredns' }).waitFor(); await page.waitForTimeout(500);
+  return !(await page.getByLabel('YAML 편집').count());
+});
+await check('Deployment → its old ReplicaSet: the last action of the Deployment is gone', async () => {
+  await go('#/o/apps/v1/deployments/kac-demo/web'); await page.getByRole('button', { name: '삭제…' }).click(); await page.getByRole('button', { name: 'dry-run', exact: true }).click(); await page.getByText('마지막 작업: 삭제 web').waitFor();
+  await go('#/o/apps/v1/replicasets/kac-demo/web-5b7f9c8d44'); await page.locator('h1', { hasText: '5b7f9c8d44' }).waitFor(); await page.waitForTimeout(500);
+  return await gone('마지막 작업') && !(await page.getByRole('dialog').count());
+});
+await check('permission check: the answer disappears when the question changes', async () => {
+  await go('#/access'); await page.getByRole('button', { name: '확인', exact: true }).click(); const answer = page.locator('.alert .ttl', { hasText: /허용됨|허용되지 않음/ }); await answer.waitFor();
+  await page.getByPlaceholder('deployments').fill('secrets'); await page.waitForTimeout(300); return !(await answer.count());
+});
+await check('traffic trace: the result disappears when another Service is chosen', async () => {
+  await go('#/topology?src=kac-demo%2Fweb-6d4cf56db6-k7x2p&svc=kac-demo%2Fweb'); const result = page.getByText('도달 가능 (스펙 기준)'); await result.waitFor();
+  await page.getByLabel('대상 Service').selectOption('kube-system/kube-dns'); await page.waitForTimeout(300); return !(await result.count());
+});
+
+}
+// ── two clusters, two tabs
+if (part('clusters')) {
+await check('cluster switch: a Secret value opened on A is gone on B', async () => {
+  await go('#/o/core/v1/secrets/kac-demo/db-credentials'); await page.locator('tr', { hasText: 'password' }).getByRole('button', { name: '보기' }).click();
+  await page.getByText('s3cr3t-sample').waitFor(); await context('b'); await page.waitForTimeout(1500); return gone('s3cr3t-sample');
+});
+await check('the typed confirmation names the object and the cluster', async () => {
+  await context('b'); await page.waitForTimeout(800); await admin(); await go('#/o/apps/v1/deployments/kac-demo/web'); await page.getByRole('button', { name: '삭제…' }).click(); await page.getByRole('dialog').getByRole('button', { name: '삭제', exact: true }).click();
+  const d = page.getByRole('dialog').last(); await d.getByLabel('확인용 이름 입력').waitFor(); const t = await d.innerText();
+  await d.getByRole('button', { name: '취소' }).click(); return t.includes('Deployment kac-demo/web') && /클러스터\s*b/.test(t);
+});
+await check('two tabs: tab 1 still shows A after tab 2 switched to B — it cannot write, and says so', async () => {
+  await context('a'); await page.waitForTimeout(800); await admin(); await go('#/o/apps/v1/deployments/kac-demo/api'); await page.locator('h1', { hasText: 'api' }).waitFor();
+  const tab2 = await open(); await context('b', tab2); await tab2.waitForTimeout(500); await admin(tab2); seen.a = []; seen.b = [];
+  await page.getByRole('button', { name: '삭제…' }).click(); await page.getByRole('button', { name: 'dry-run', exact: true }).click();
+  await page.getByText('다른 클러스터로 바뀌었습니다').first().waitFor(); await page.waitForTimeout(500);
+  const writes = [...seen.a, ...seen.b].filter((x) => /^(DELETE|PATCH|PUT)/.test(x)); await tab2.close();
+  await page.getByRole('dialog').getByRole('button', { name: '취소' }).click(); await page.getByRole('button', { name: '다시 불러오기' }).click();
+  await page.waitForTimeout(1000); return !writes.length && await page.getByLabel('kubeconfig context').inputValue() === 'b' && !(await page.getByRole('button', { name: '다시 불러오기' }).count()); // (the toast may still be fading)
+});
+
+}
+// ── white screens and outages
+if (part('failures')) {
+await check('lab: YAML with a mistake is refused with the field name', async () => {
+  await go('#/learn/rbac'); await page.getByLabel('RBAC YAML').fill('kind: RoleBinding\nmetadata: { name: x, namespace: dev }\nsubjects: { kind: User, name: a }\n'); await page.locator('section', { hasText: '직접 작성' }).getByRole('button', { name: '적용' }).last().click();
+  await page.getByText('적용하지 않음 (not applied) — subjects').waitFor(); return await page.locator('.header').count() === 1;
+});
+await check('a saved lesson that cannot be drawn: the menu stays, and only that save is cleared', async () => {
+  await page.waitForTimeout(600); await go('#/overview'); // the lab saves with a delay
+  await page.evaluate(() => { const k = 'kac.learn.save.v4.rbac'; const s = JSON.parse(localStorage.getItem(k)!); s.st.rolebindings = [{ metadata: { name: 'x', namespace: 'dev' } }]; localStorage.setItem(k, JSON.stringify(s)); localStorage.setItem('kac.learn.save.v4.hpa', '{"keep":1}'); });
+  await go('#/learn/rbac'); await page.getByText('이 화면을 그리지 못했습니다').waitFor(); const menu = await page.locator('#kac-nav').isVisible(); await page.getByRole('button', { name: '다시 시도' }).waitFor();
+  await page.getByRole('button', { name: '이 실습 저장 지우기' }).click(); await page.getByText('요청 — 허용될까?').waitFor();
+  const other = await page.evaluate(() => { const v = localStorage.getItem('kac.learn.save.v4.hpa'); localStorage.removeItem('kac.learn.save.v4.hpa'); return v; }); return menu && other === '{"keep":1}';
+});
+await check('KAC goes away and comes back: edited text, menu and last values survive, retry works', async () => {
+  await go('#/o/core/v1/configmaps/kac-demo/web-config'); await page.getByRole('button', { name: '편집' }).click(); await page.getByLabel('YAML 편집').fill('my: edit');
+  kac.kill(); await new Promise((r) => kac.once('exit', r)); await page.getByRole('button', { name: '새로고침' }).click(); await page.getByText('마지막 조회').waitFor();
+  const kept = await page.getByLabel('YAML 편집').inputValue() === 'my: edit' && await page.locator('#kac-nav').isVisible();
+  await go('#/events'); await page.getByText('KAC 서버에 연결할 수 없습니다').waitFor(); await up(); await page.getByRole('button', { name: '다시 시도' }).click(); await page.getByText('FailedScheduling').first().waitFor(); return kept;
+});
+await check('an object that was deleted is called deleted, its last content stays readable', async () => {
+  await go('#/o/core/v1/configmaps/kac-demo/web-config'); await page.locator('h1', { hasText: 'web-config' }).waitFor();
+  await fetch(`http://127.0.0.1:${fakes.a.port}/api/v1/namespaces/kac-demo/configmaps/web-config`, { method: 'DELETE' }); await page.getByRole('button', { name: '새로고침' }).click();
+  await page.getByText('지워진 객체입니다').waitFor(); return await page.locator('h1', { hasText: 'web-config' }).count() === 1;
+});
+await check('the first connection fails: reason and retry instead of an endless wait', async () => {
+  const p = await ctx.newPage(); p.setDefaultTimeout(8000); await p.route('**/api/session', (r) => r.abort()); await p.goto(base); await p.getByText('KAC 서버에 연결하지 못했습니다').waitFor();
+  await p.unroute('**/api/session'); await p.getByRole('button', { name: '다시 시도' }).click(); await p.waitForSelector('.header'); await p.close(); return true;
+});
+}
+
+// ── lists, answers and servers that are missing or late
+if (part('unread')) {
+await check('one refused list: network, topology, trace and diagnosis say what is unknown', async () => {
+  await context('nopolicy'); await page.waitForTimeout(800); const notice = page.getByText('networkpolicies(권한 없음 · forbidden)').first();
+  for (const h of ['#/network', '#/topology', '#/diagnose']) { await go(h); await notice.waitFor(); }
+  const partial = await page.getByText('일부 확인 못 함').count() > 0;
+  await go('#/topology?src=kac-demo%2Fdb-0&svc=kac-demo%2Fweb'); await page.getByText('미확인 (unknown) — 읽지 못한 목록이 있음').waitFor(); return partial && gone('도달 가능 (스펙 기준)');
+});
+await check('a refused list is never shown as "none"', async () => {
+  await context('noread'); await page.waitForTimeout(800); const none: string[] = []; const never = async (where: string, text: string | RegExp) => { if (!(await gone(text))) none.push(where); };
+  await go('#/o/core/v1/services/kac-demo/backend'); await page.getByText('일부 확인 못 함').first().waitFor(); await page.waitForTimeout(1200); await never('service endpoints', '슬라이스 없음'); await never('service finding', '발견된 문제가 없습니다');
+  await go('#/o/apps/v1/deployments/kac-demo/web'); await admin(); await page.getByRole('button', { name: '삭제…' }).click(); const box = page.locator('.modal'); await box.getByText('일부 확인 못 함').waitFor(); if (await box.getByText('없음', { exact: true }).count()) none.push('delete dialog'); await box.getByRole('button', { name: '취소' }).click();
+  await go('#/o/core/v1/persistentvolumeclaims/kac-demo/data-db-0'); await page.getByText('바인딩').first().waitFor().catch(() => {}); await page.waitForTimeout(800); await never('storage class', '존재하지 않음');
+  await context('nopolicy'); await page.waitForTimeout(800); await go('#/topology'); await page.locator('[data-anchor="pod:kac-demo/db-0"]').click(); await page.getByText('Pod IP').first().waitFor(); await never('pod policies', /선택하는 정책 없음/);
+  await context('noservices'); await page.waitForTimeout(800); await go('#/network'); await page.getByText('services(권한 없음 · forbidden)').first().waitFor(); await never('services', 'Service가 없습니다');
+  if (none.length) throw new Error(`"none" claimed for: ${none.join(', ')}`); return true;
+});
+await check('deleting a namespace says that everything inside goes too', async () => {
+  await context('a'); await page.waitForTimeout(800); await go('#/o/core/v1/namespaces/_/kac-demo'); await admin(); await page.getByRole('button', { name: '삭제…' }).click();
+  await page.locator('.modal').getByText('네임스페이스 안의 모든 객체').waitFor(); await page.locator('.modal').getByRole('button', { name: '취소' }).click(); return true;
+});
+await check('a late namespace answer of the previous cluster is ignored', async () => {
+  await context('slowns'); await page.waitForTimeout(600); await context('a'); await page.waitForTimeout(3500); return await page.locator('select[aria-label="네임스페이스"]').count() === 1;
+});
+await check('the API server goes away while YAML is being typed: text stays, retry works', async () => {
+  await context('flaky'); await page.waitForTimeout(800); await go('#/apply'); const area = page.locator('main textarea').first(); await area.fill('kind: Draft'); down = true;
+  await page.getByRole('button', { name: /읽기 전용/ }).click(); await page.getByRole('button', { name: '관리 모드 켜기' }).click(); await page.getByText('클러스터가 응답하지 않습니다').waitFor(); const kept = await area.inputValue() === 'kind: Draft';
+  down = false; await page.getByRole('banner').or(page.locator('.banner')).getByRole('button', { name: '다시 시도' }).first().click(); await page.getByText('클러스터가 응답하지 않습니다').waitFor({ state: 'detached' }); return kept && await area.inputValue() === 'kind: Draft';
+});
+await check('a policy verdict belongs to the destination it was asked for', async () => {
+  await context('a'); await page.waitForTimeout(800); await go('#/network'); await page.locator('.pod', { hasText: 'db-0' }).first().click(); const dst = page.getByLabel('대상 Pod'); await dst.selectOption({ index: 1 }); await page.getByRole('button', { name: '평가' }).click(); const v = page.locator('main').getByText(/허용|차단/); await page.waitForTimeout(800);
+  const before = await v.count(); await dst.selectOption({ index: 2 }); return await v.count() < before;
+});
+}
+
+// ── the account of deploy/rbac/kac-admin.yaml
+if (part('access')) {
+await check('namespace-only account: overview is "unknown", not broken', async () => {
+  await context('limited'); await page.waitForTimeout(800); await go('#/overview'); await page.getByText(/미확인 [1-9]/).first().waitFor();
+  return !(await page.locator('td .badge.h-err').count());
+});
+await check('namespace-only account: picks its namespace and restarts a Deployment', async () => {
+  const box = page.getByRole('combobox', { name: '네임스페이스' }); if (await box.getAttribute('placeholder') !== '예: kac-demo') throw new Error('kubeconfig namespace is not offered');
+  await go('#/r/apps/v1/deployments'); await box.fill('kac-demo'); await box.press('Enter'); await page.getByRole('link', { name: 'web', exact: true }).click(); await admin();
+  await page.getByRole('button', { name: 'rollout restart' }).click(); await page.getByText('rollout restart web 요청됨').waitFor(); return true;
+});
+await check('namespace-only account: network, topology, trace, matrix and simulation work in its namespace', async () => {
+  await go('#/network'); await page.locator('.pod', { hasText: 'db-0' }).first().waitFor(); await page.locator('.np-matrix').or(page.getByText('네임스페이스 라벨을 읽지 못해')).first().waitFor();
+  await go('#/topology?src=kac-demo%2Fdb-0&svc=kac-demo%2Fweb'); await page.locator('[data-anchor="pod:kac-demo/db-0"]').waitFor(); await page.getByText('DNS 질의').first().waitFor();
+  await page.reload(); await page.locator('[data-anchor="pod:kac-demo/db-0"]').waitFor(); return true;
+});
+}
+
+// ── lessons (simulators only)
+if (part('lessons')) {
+const show = () => page.getByRole('button', { name: '보여 주기' }).click();
+await check('a lesson that cannot move on says why, and one undo frees it', async () => {
+  await go('#/learn/self-healing'); await page.getByLabel('이미지').selectOption('nginx:1.28-typo'); await show(); await page.waitForTimeout(6000);
+  const hint = page.getByText('아직 이 단계가 끝나지 않았습니다.'); if (await hint.count()) return false;
+  for (let k = 0; k < 3; k++) await show();
+  await hint.waitFor(); await page.getByText(/이미지 nginx:1.28-typo/).first().waitFor();
+  await page.locator('.step-b').getByRole('button', { name: '한 번 되돌리기' }).click(); if (await hint.count()) return false;
+  await show(); await page.getByText('Pod 하나 삭제하기').locator('xpath=ancestor::li[contains(@class,"cur")]').waitFor(); return true;
+});
+await check('a Pod picked in an earlier step: × closes its panel at the first press', async () => {
+  const close = page.locator('.card-h', { hasText: 'Pod' }).getByRole('button', { name: '닫기' });
+  await page.locator('.pods button').first().click(); await close.waitFor(); await page.waitForTimeout(500);
+  await page.reload(); await close.click(); return await close.count() === 0;
+});
+await check('fast playback is saved: leaving and coming back continues', async () => {
+  await go('#/learn/scheduling'); await page.getByLabel('속도').selectOption('400'); await page.getByRole('button', { name: /재생/ }).first().click(); await page.waitForTimeout(5000);
+  const t = await page.evaluate(() => JSON.parse(localStorage.getItem('kac.learn.save.v4.scheduling') ?? 'null')?.st.t ?? -1); return t >= 5;
+});
+await check('storage step 2: "보여 주기" alone finishes the step', async () => {
+  await go('#/learn/storage'); await page.waitForTimeout(400); for (let k = 0; k < 3; k++) { await page.getByRole('button', { name: '보여 주기' }).click(); await page.waitForTimeout(500); }
+  await page.getByText('3. 동적 프로비저닝').locator('xpath=ancestor::li[contains(@class,"cur")]').waitFor(); return true;
+});
+await check('leaving right after an action keeps it', async () => {
+  await go('#/learn/sandbox'); await page.getByRole('button', { name: /HPA 만들기/ }).waitFor(); const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('kac.learn.save.v4.sandbox') ?? 'null')?.st.hpa ?? null);
+  const before = await saved(); await page.evaluate(() => { ([...document.querySelectorAll('button')].find((b) => b.textContent?.startsWith('HPA 만들기')) as HTMLButtonElement).click(); setTimeout(() => location.reload(), 20); }); await page.waitForTimeout(1500); return !before && !!(await saved());
+});
+await check('"처음부터 다시" in the notice of a resumed lesson asks first', async () => {
+  await go('#/learn/sandbox'); await page.getByRole('button', { name: '한 단계' }).first().click(); await page.waitForTimeout(300); await page.reload(); let asked = 0; page.once('dialog', (d) => { asked++; void d.dismiss(); });
+  await page.getByRole('button', { name: '처음부터 다시' }).click(); await page.waitForTimeout(400); return asked === 1 && (await page.evaluate(() => JSON.parse(localStorage.getItem('kac.learn.save.v4.sandbox')!).st.t)) > 0;
+});
+await check('"처음부터" in the toolbar asks first', async () => {
+  await go('#/learn/sandbox'); await page.getByRole('button', { name: '한 단계' }).first().click(); await page.waitForTimeout(300); const t = () => page.evaluate(() => JSON.parse(localStorage.getItem('kac.learn.save.v4.sandbox')!).st.t); const was = await t(); let asked = 0;
+  page.once('dialog', (d) => { asked++; void d.dismiss(); }); await page.getByRole('button', { name: '처음부터', exact: true }).last().click(); await page.waitForTimeout(400); return asked === 1 && was > 0 && (await t()) === was;
+});
+await check('quiz options are in another order for each attempt, and the right one is still marked', async () => {
+  await go('#/learn/self-healing'); await page.waitForTimeout(500); await page.evaluate(() => { const k = 'kac.learn.save.v4.self-healing'; localStorage.setItem(k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k)!), stepIdx: 99 })); }); const seen = new Set<string>(); for (let k = 0; k < 5; k++) { await page.reload(); await page.locator('.quiz-o').first().waitFor(); seen.add((await page.locator('.quiz-q').first().locator('.quiz-o').allInnerTexts()).join('|')); }
+  await page.locator('.quiz-q').first().locator('.quiz-o').first().click(); return seen.size > 1 && await page.locator('.quiz-q').first().locator('.quiz-o.right').count() === 1;
+});
+await check('HPA panel prints the calculation it used', async () => {
+  await page.evaluate(() => localStorage.removeItem('kac.learn.save.v4.sandbox')); await page.reload(); await page.getByRole('button', { name: /HPA 만들기/ }).click(); await page.getByRole('button', { name: '1200', exact: true }).click();
+  await page.getByRole('button', { name: /재생/ }).first().click(); await page.getByText(/^desired = ceil\(.*준비 중인/).waitFor(); return true;
+});
+}
+
+// ── "실시간" is what the connection really is
+if (part('live')) {
+const api = (method: string, path: string, body?: any) => fetch(`http://127.0.0.1:${fakes.a.port}${path}`, { method, headers: { 'content-type': 'application/merge-patch+json' }, body: body && JSON.stringify(body) });
+const row = (n: string, p: Page = page) => p.locator('table').getByRole('link', { name: n, exact: true }); const badge = (t: string, p: Page = page) => p.locator('.badge', { hasText: t }).first();
+const pods = '#/r/core/v1/pods'; const POD = '/api/v1/namespaces/kac-demo/pods/';
+await check('KAC restarts while a list is open: a row deleted meanwhile disappears within 5 seconds', async () => {
+  await go(pods); await row('mem-hog').waitFor(); await badge('실시간').waitFor();
+  kac.kill(); await new Promise((r) => kac.once('exit', r)); await badge('정지').waitFor(); await api('DELETE', POD + 'mem-hog'); await up();
+  await row('mem-hog').waitFor({ state: 'detached', timeout: 5000 }); await badge('실시간').waitFor(); return true;
+});
+await check('changes that never pause: the list is still read again every 2 seconds', async () => {
+  const lists = () => seen.a.filter((x) => x === 'GET /api/v1/pods').length; await page.waitForTimeout(600); const before = lists();
+  for (let i = 0; i < 20; i++) { await api('PATCH', POD + 'db-0', { metadata: { labels: { n: String(i) } } }); await page.waitForTimeout(250); }
+  const n = lists() - before; if (n < 2 || n > 4) console.log(`  (${n} reads)`); return n >= 2 && n <= 4;
+});
+await check('a detail page asks the API server at most 60 times, and at most 100 times for 10 changes in 10 seconds', async () => {
+  await go('#/audit'); await page.waitForTimeout(800); let from = seen.a.length; const n = () => seen.a.length - from; await go('#/o/apps/v1/deployments/kac-demo/web'); await page.waitForTimeout(3000); const open = n(); from = seen.a.length;
+  for (let i = 0; i < 10; i++) { await api('PATCH', '/apis/apps/v1/namespaces/kac-demo/deployments/web', { metadata: { labels: { n: String(i) } } }); await page.waitForTimeout(1000); }
+  const changes = n(); if (open > 60 || changes > 100) console.log(`  (open ${open}, 10 changes ${changes})`); return open <= 60 && changes <= 100;
+});
+await check('graph search: typing a name asks once, after the last letter; Enter asks at once', async () => {
+  await go('#/graph?ns=kac-demo'); const box = page.getByPlaceholder('예: Deployment/kac-demo/web'); await box.waitFor(); await page.waitForTimeout(800); let asks = 0; const count = (r: any) => { if (r.url().includes('/api/graph')) asks++; }; page.on('request', count);
+  await box.pressSequentially('Deployment/kac-demo/web', { delay: 60 }); const typing = asks; await page.waitForTimeout(900); const after = asks; await box.press('End'); await box.press('Backspace'); await box.press('Enter'); await page.waitForTimeout(100); const enter = asks; page.off('request', count);
+  if (typing || after !== 1 || enter !== 2) console.log(`  (${typing}, ${after}, ${enter})`); return typing === 0 && after === 1 && enter === 2;
+});
+await check('a tab opened in the background, and a list that failed first: up to date once they say "실시간"', async () => {
+  const p = await ctx.newPage(); p.setDefaultTimeout(8000); await p.addInitScript(() => { let v = 'hidden'; Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => v }); (window as any).show = () => { v = 'visible'; document.dispatchEvent(new Event('visibilitychange')); }; });
+  await p.goto(`${base}/${pods}`); await row('locked', p).waitFor(); await api('DELETE', POD + 'locked'); await p.waitForTimeout(500); await p.evaluate(() => (window as any).show()); await row('locked', p).waitFor({ state: 'detached' }); await p.close();
+  await context('flaky'); await page.waitForTimeout(800); await go('#/audit'); down = true; await go(pods); await page.locator('.alert.err').first().waitFor(); down = false; await row('db-0').waitFor({ timeout: 12_000 }); await context('a'); await page.waitForTimeout(800); return true;
+});
+await check('KAC itself is off: the hint names KAC, not the cluster', async () => {
+  await go('#/audit'); await page.waitForTimeout(500); kac.kill(); await new Promise((r) => kac.once('exit', r)); await go('#/events'); await page.getByText('KAC를 실행한 터미널을 확인하세요').waitFor(); const wrong = await page.getByText('VPN').count(); await up(); return wrong === 0;
+});
+await check('a remembered namespace that this cluster does not have is said on every page, one click shows all', async () => {
+  await page.evaluate(() => localStorage.setItem('kac.ns', 'team-old')); await page.reload(); await go('#/diagnose'); const note = page.getByRole('status').filter({ hasText: 'team-old' }); await note.waitFor(); await note.getByRole('button').click();
+  await note.waitFor({ state: 'detached' }); return (await page.getByLabel('네임스페이스').inputValue()) === '';
+});
+await check('hidden tabs give their connection back: a seventh tab still opens, and a tab shown again is up to date', async () => {
+  const show = (p: Page, v: string) => p.evaluate((x) => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => x }); document.dispatchEvent(new Event('visibilitychange')); }, v);
+  const tabs: Page[] = []; for (let i = 0; i < 6; i++) { const p = await open(); await go(pods, p); await badge('실시간', p).waitFor(); await show(p, 'hidden'); tabs.push(p); }
+  await api('DELETE', POD + 'config-missing'); const last = await open(); await go(pods, last); await row('db-0', last).waitFor(); await badge('실시간', last).waitFor();
+  await show(tabs[0], 'visible'); await row('config-missing', tabs[0]).waitFor({ state: 'detached' }); await badge('실시간', tabs[0]).waitFor(); for (const p of [...tabs, last]) await p.close(); return true;
+});
+}
+
+// ── what a change says about itself
+if (part('changes')) {
+await context('edit'); await page.waitForTimeout(800); await admin(); const sent = (re: RegExp) => seen.edit.filter((x) => re.test(x)).length;
+const apply = async (yaml: string) => { await go('#/apply'); await page.getByLabel('YAML', { exact: true }).fill(yaml); await page.getByRole('button', { name: '적용', exact: true }).click(); };
+await check('two fast clicks on restart send one request, and the message says "requested"', async () => {
+  rule = async (m, p) => { if (m === 'PATCH' && p.endsWith('/deployments/web')) await new Promise((r) => setTimeout(r, 600)); };
+  await go('#/o/apps/v1/deployments/kac-demo/web'); const b = page.getByRole('button', { name: 'rollout restart' }); await b.waitFor(); await page.waitForTimeout(500);
+  await b.evaluate((x: HTMLButtonElement) => { x.click(); setTimeout(() => x.click(), 50); }); await page.waitForTimeout(200); const off = await b.isDisabled(); await page.getByText('rollout restart web 요청됨').waitFor(); rule = () => {}; return off && sent(/^PATCH .*\/deployments\/web$/) === 1;
+});
+await check('a drain that is partly refused does not say "done"', async () => {
+  let n = 0; rule = (_m, p) => (p.endsWith('/eviction') && n++ === 0 ? 429 : undefined); await go('#/o/core/v1/nodes/_/worker-1'); await page.getByRole('button', { name: /^drain/ }).click();
+  const box = page.locator('.modal').first(); for (const l of [/emptyDir/, /--force/]) await box.getByLabel(l).check(); await box.getByRole('button', { name: /drain 실행/ }).click(); await page.locator('.modal').last().getByRole('textbox').fill('worker-1'); await page.getByRole('button', { name: '실행', exact: true }).click();
+  await page.locator('.toast-wrap').getByText(/일부만 축출/).waitFor(); await box.getByText('PDB 거부(429)').waitFor(); rule = () => {}; await box.getByRole('button', { name: '닫기' }).last().click(); return true;
+});
+await check('kube-system command: cancelling the confirmation frees the button', async () => {
+  await go('#/r/core/v1/pods'); await page.getByRole('link', { name: /^coredns-/ }).first().click(); await page.getByRole('button', { name: '실행', exact: true }).click(); await page.getByRole('button', { name: '확인하고 실행' }).waitFor();
+  await page.locator('.podtools').getByRole('button', { name: '취소' }).click(); return await page.getByRole('button', { name: '실행', exact: true }).isEnabled();
+});
+await check("KAC's own read-only account is applied with one confirmation", async () => {
+  await apply(readFileSync(join(root, 'deploy/rbac/kac-readonly.yaml'), 'utf8')); await page.locator('.modal').getByRole('textbox').fill('kac-system, hacknyang-kac-viewer'); await page.getByRole('button', { name: '실행', exact: true }).click();
+  await page.getByText('적용됨').nth(3).waitFor(); return true;
+});
+await check('three documents, the second refused: saved, failed and not tried are shown, the text stays', async () => {
+  rule = (m, p) => (m === 'PATCH' && p.endsWith('/two') ? 422 : undefined); await apply(['one', 'two', 'three'].map((n) => `apiVersion: v1\nkind: ConfigMap\nmetadata: { name: ${n}, namespace: kac-demo }\n`).join('---\n'));
+  for (const t of ['적용됨', '실패 · failed', '시도 안 함 · not tried']) await page.locator('.card').getByText(t, { exact: true }).first().waitFor(); rule = () => {}; return (await page.getByLabel('YAML', { exact: true }).inputValue()).includes('three');
+});
+await check('audit page: a cut line is reported, an unfinished change is visible', async () => {
+  appendFileSync(join(data, 'audit.jsonl'), '{"at":"2026-01-01T00:00:00Z","id":"x1","action":"drain","target":"Node cut-node","result":"started"}\n{"at":"2026'); await go('#/audit');
+  await page.getByText('1줄을 건너뛰었습니다').waitFor(); await page.locator('tr', { hasText: 'cut-node' }).getByText('끝 기록 없음').waitFor(); await page.locator('tr', { hasText: 'Node worker-1' }).getByText('일부').first().waitFor(); return true;
+});
+}
+
+// ── keyboard only
+if (part('keyboard')) {
+const key = async (k: string, n = 1, p: Page = page) => { for (let i = 0; i < n; i++) await p.keyboard.press(k); };
+const inside = (sel: string, p: Page = page) => p.evaluate((s) => { const e = document.activeElement; return !!e?.closest(s); }, sel); const at = (sel: string, p: Page = page) => p.evaluate((s) => !!document.activeElement?.matches(s), sel);
+await check('dialog: Enter opens it with the focus inside and a name, Tab stays in it, Escape closes it and the focus goes back', async () => {
+  const b = page.getByTitle('읽기 전용 / 관리 모드 전환'); await b.focus(); await key('Enter'); await page.getByRole('dialog', { name: '관리 모드로 전환' }).waitFor(); if (!(await inside('dialog'))) return false;
+  for (let i = 0; i < 8; i++) { await key('Tab'); if (!(await inside('dialog')) && !(await at('body'))) return false; }
+  await key('Escape'); await page.getByRole('dialog').waitFor({ state: 'detached' }); return await at('[title="읽기 전용 / 관리 모드 전환"]');
+});
+await check('typed-name dialog over another dialog: starts in the field, Escape cancels only it, messages stay on top', async () => {
+  await admin(); await go('#/o/apps/v1/deployments/kac-demo/web'); await page.getByRole('button', { name: '삭제…' }).click(); const del = page.getByRole('dialog', { name: 'Deployment web 삭제' }); await del.waitFor();
+  await del.getByRole('button', { name: 'dry-run' }).click(); await page.locator('.toast-wrap:popover-open').getByText('dry-run').waitFor();
+  await del.getByRole('button', { name: '삭제', exact: true }).focus(); await key('Enter'); await page.getByLabel('확인용 이름 입력').waitFor(); if (!(await at('[aria-label="확인용 이름 입력"]'))) return false;
+  await key('Escape'); await page.getByLabel('확인용 이름 입력').waitFor({ state: 'detached' }); await page.waitForTimeout(200); return await del.isVisible() && (await page.evaluate(() => document.activeElement?.textContent)) === '삭제';
+});
+await check('dialog: a press on its own edge or scrollbar keeps it, a press outside closes it, an older message is lifted above it', async () => {
+  await page.keyboard.press('Escape'); await page.getByRole('button', { name: '미리보기' }).first().click(); await page.locator('.toast-wrap .alert').first().waitFor(); await page.evaluate(() => { const t = document.querySelector('.toast-wrap')!; t.addEventListener('toggle', () => { (window as any).raised = !!document.querySelector('dialog:modal') && t.matches(':popover-open'); }, { once: true }); }); // the popover opened last is on top
+  await page.getByRole('button', { name: '삭제…' }).click(); const d = page.locator('dialog'); await d.waitFor(); await page.waitForTimeout(200); if (!(await page.evaluate(() => (window as any).raised))) return false;
+  const inside = async (dx: number) => d.evaluate((e, x) => { const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: r.right + x, clientY: r.top + 40 })); }, dx); await inside(-4); await page.waitForTimeout(200); if (await d.count() !== 1) return false; await inside(30); await d.waitFor({ state: 'detached' }); await page.getByRole('button', { name: '삭제…' }).click(); return true;
+});
+await check('a button keeps the focus while its action runs', async () => {
+  await page.keyboard.press('Escape'); const b = page.getByRole('button', { name: '미리보기' }).first(); await b.focus(); await key('Enter'); await page.waitForTimeout(1200); return page.evaluate(() => document.activeElement?.textContent === '미리보기');
+});
+await check('network page: a Pod opens its panel with the keyboard', async () => {
+  await go('#/network'); await page.locator('.pod').first().waitFor(); await page.locator('.pod', { hasText: 'db-0' }).first().focus(); await key('Enter'); await page.getByLabel('대상 Pod').waitFor(); return true;
+});
+await check('every page has its own title', async () => {
+  const t = new Set<string>(); const all = ['#/overview', '#/r/core/v1/pods', '#/o/apps/v1/deployments/kac-demo/web', '#/network', '#/learn', '#/learn/self-healing', '#/learn/scheduling', '#/audit'];
+  for (const h of all) { await go(h); await page.waitForTimeout(500); t.add(await page.title()); } if (t.size !== all.length) console.log([...t]); return t.size === all.length;
+});
+await check('phone: links of the closed menu are not Tab stops, Escape closes the open one', async () => {
+  const p = await open(); await p.setViewportSize({ width: 390, height: 800 }); await p.waitForTimeout(400); for (let i = 0; i < 15; i++) { await key('Tab', 1, p); if (await inside('#kac-nav', p)) return false; }
+  const b = p.getByRole('button', { name: '메뉴 열기' }); await b.focus(); await key('Enter', 1, p); await p.locator('#kac-nav a').first().waitFor(); await p.waitForTimeout(300); await key('Escape', 1, p); await b.waitFor(); await p.waitForTimeout(400); if (!(await at('.navtoggle', p))) return false; const hidden = await p.locator('#kac-nav a').first().isHidden(); await p.close(); return hidden;
+});
+await check('reduced motion: the dot of the request flow stands still', async () => {
+  const p = await open(); const dots = async () => { await go('#/audit', p); await go('#/learn/flow/service', p); await p.waitForTimeout(500); if (!(await p.locator('.packet').count())) { await go((await p.evaluate(() => { location.hash = '#/learn'; return ''; })) || '#/learn', p); await p.locator('a[href^="#/learn/flow/"]').first().click(); } await p.locator('.packet').first().waitFor({ state: 'attached' }); return p.locator('.packet animateMotion').count(); };
+  const moves = await dots(); await p.emulateMedia({ reducedMotion: 'reduce' }); const still = await dots(); await p.close(); return moves === 1 && still === 0;
+});
+}
+
+console.log(fail ? `\n${fail} flow(s) failed` : '\nall flows passed');
+await browser.close(); kac!.kill(); Object.values(fakes).forEach((f) => f.close()); process.exit(fail ? 1 : 0);

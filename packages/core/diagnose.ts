@@ -17,14 +17,14 @@ export type Finding = {
   resource: { kind: string; namespace?: string; name: string };
   title: string; summary: string; evidence: Evidence[]; next: string[]; refs: string[];
 };
-export type Ctx = { s: Record<string, any[]>; events: KEvent[]; cni?: { name: string | null; policy: string } };
+export type Ctx = { s: Record<string, any[]>; events: KEvent[]; eventsUnread?: boolean; cni?: { name: string | null; policy: string } };
 type Rule = { id: string; run: (c: Ctx) => Finding[] };
 
 const EVENT_TTL_NOTE = '관련 이벤트 없음 — kube-apiserver 기본 --event-ttl(1시간)이 지나 만료되었을 수 있습니다.';
-const ev = (c: Ctx, kind: string, ns: string | undefined, name: string, re?: RegExp): Evidence[] =>
-  eventsFor(c.events, kind, ns, name).filter((e) => !re || re.test(e.reason) || re.test(e.message)).slice(-4)
+const ev = (c: Ctx, kind: string, o: any, re?: RegExp, last = 4): Evidence[] =>
+  eventsFor(c.events, kind, o).filter((e) => !re || re.test(e.reason) || re.test(e.message)).slice(-last)
     .map((e) => ({ type: 'event' as const, text: `${e.type} ${e.reason}${e.count > 1 ? ` (x${e.count})` : ''}: ${e.message}`, at: e.last }));
-const orTtl = (list: Evidence[]): Evidence[] => list.length ? list : [{ type: 'derived', text: EVENT_TTL_NOTE }];
+const orTtl = (c: Ctx, list: Evidence[]): Evidence[] => list.length ? list : [{ type: 'derived', text: c.eventsUnread ? '이벤트를 읽지 못했습니다 (조회 권한 없음 등 · events not readable) — 이벤트 근거 없이 판단했습니다.' : EVENT_TTL_NOTE }];
 const podR = (p: any) => ({ kind: 'Pod', namespace: p.metadata.namespace, name: p.metadata.name });
 const k = (ns: string | undefined) => (ns ? ` -n ${ns}` : '');
 
@@ -34,12 +34,13 @@ export function schedulingCauses(msg: string): { cause: string; text: string }[]
   return body.split(/,\s*(?=\d+\s)/).map((part) => {
     const t = part.trim();
     const cause =
+      /Too many pods/.test(t) ? '노드의 Pod 수 한도 도달 (allocatable pods)' :
       /Insufficient (cpu|memory|ephemeral-storage|pods|[\w./-]+)/.test(t) ? '자원 부족 (requests가 노드 allocatable을 넘음)' :
       /untolerated taint|had taint/.test(t) ? 'taint를 허용(toleration)하지 않음' :
       /didn't match Pod's node affinity\/selector|node\(s\) didn't match node selector/.test(t) ? 'nodeSelector / node affinity 불일치' :
-      /pod anti-affinity|pod affinity/.test(t) ? 'Pod (anti-)affinity 조건 불만족' :
+      /pods? (anti-)?affinity/.test(t) ? 'Pod (anti-)affinity 조건 불만족' :
       /unbound immediate PersistentVolumeClaims|unbound PersistentVolumeClaims|persistentvolumeclaim .* not found/.test(t) ? 'PVC가 바인딩되지 않음' :
-      /volume node affinity conflict/.test(t) ? 'PV의 노드 affinity 충돌' :
+      /volume node affinity conflict|didn't match PersistentVolume's node affinity/.test(t) ? 'PV의 노드 affinity 충돌' :
       /were unschedulable/.test(t) ? '노드가 cordon(스케줄 불가) 상태' :
       /didn't have free ports/.test(t) ? 'hostPort 충돌' :
       /topology spread/.test(t) ? 'topologySpreadConstraints 불만족' : '기타';
@@ -49,15 +50,35 @@ export function schedulingCauses(msg: string): { cause: string; text: string }[]
 
 const EXIT: Record<number, string> = { 1: '애플리케이션 일반 오류', 2: '셸 사용 오류', 126: '실행 권한 없음', 127: '명령을 찾을 수 없음 (command/args 확인)', 128: '잘못된 exit 인자', 137: 'SIGKILL (128+9) — OOM 또는 강제 종료', 139: 'SIGSEGV (128+11) — 메모리 접근 오류', 143: 'SIGTERM (128+15) — 정상 종료 요청' };
 
+const PULL: [RegExp, string][] = [
+  [/toomanyrequests|too many requests|rate limit/i, '레지스트리 요청 한도 초과'],
+  [/no match(ing manifest)? for (platform|\S+\/\S+)/i, '이 노드의 CPU 종류(플랫폼)용 이미지가 없음 (no image for this platform)'],
+  [/may require (authorization|'docker login')/i, '레지스트리가 접근을 거절함 — 비공개 저장소의 인증이 없거나(imagePullSecrets) 저장소 이름이 틀림 (access denied)'],
+  [/unauthorized|denied|authentication required|\b403\b/i, '레지스트리 인증 실패 (imagePullSecrets 확인)'],
+  [/not found|manifest unknown|does not exist/i, '이미지 또는 태그가 레지스트리에 없음'],
+  [/no such host|i\/o timeout|dial tcp|connection refused/i, '노드에서 레지스트리에 접근할 수 없음 (DNS/네트워크)'],
+];
+
+/** The text without the words that only name the image: a repository called "denied-page" is not a refusal. */
+const withoutImage = (text: string, image: string) => {
+  const names: string[] = [];
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const parts = image.replace(/@.*$/, '').replace(/:[^:/]*$/, '').split('/'); if (parts.length > 1 && /[.:]|^localhost$/.test(parts[0])) names.unshift(parts.shift()!); names.unshift(parts.join('/'));
+  return names.reduce((t, n) => t.replace(new RegExp(`\\S*(?<![\\w.-])${esc(n)}(?![\\w-])\\S*`, 'g'), ' '), text);
+};
+
 export const RULES: Rule[] = [
-  { id: 'pod-unschedulable', run: (c) => (c.s.pods ?? []).flatMap((p) => {
+  { id: 'pod-unschedulable', run: (c) => (c.s.pods ?? []).flatMap((p): Finding[] => {
     const cond = (p.status?.conditions ?? []).find((x: any) => x.type === 'PodScheduled' && x.status === 'False');
     if (!cond || p.status?.phase !== 'Pending') return [];
+    if (cond.reason === 'SchedulingGated') return [{ rule: 'pod-gated', severity: 'info', certainty: 'confirmed', resource: podR(p), title: '스케줄링 게이트가 남아 있어 배치를 시작하지 않음 (SchedulingGated)',
+      summary: `게이트 ${(p.spec?.schedulingGates ?? []).map((g: any) => g.name).join(', ')}를 건 컨트롤러가 지울 때까지 스케줄러가 이 Pod를 다루지 않습니다. 노드가 부족한 것이 아닙니다.`,
+      evidence: [{ type: 'condition', text: `PodScheduled=False reason=${cond.reason}: ${cond.message ?? ''}`, at: cond.lastTransitionTime }], next: [`kubectl get pod ${p.metadata.name}${k(p.metadata.namespace)} -o jsonpath='{.spec.schedulingGates}'`], refs: ['k8s-debug-pods'] }];
     const msg = cond.message ?? '';
     const causes = schedulingCauses(msg);
     return [{ rule: 'pod-unschedulable', severity: 'err', certainty: msg ? 'confirmed' : 'possible', resource: podR(p),
       title: 'Pod를 배치할 노드가 없음 (Pending)', summary: causes.length ? `스케줄러가 밝힌 원인: ${[...new Set(causes.map((x) => x.cause))].join(', ')}` : '스케줄러 메시지가 없습니다.',
-      evidence: [{ type: 'condition', text: `PodScheduled=False reason=${cond.reason}: ${msg}`, at: cond.lastTransitionTime }, ...causes.map((x) => ({ type: 'derived' as const, text: `${x.text} → ${x.cause}` })), ...ev(c, 'Pod', p.metadata.namespace, p.metadata.name, /FailedScheduling/)],
+      evidence: [{ type: 'condition', text: `PodScheduled=False reason=${cond.reason}: ${msg}`, at: cond.lastTransitionTime }, ...causes.map((x) => ({ type: 'derived' as const, text: `${x.text} → ${x.cause}` })), ...ev(c, 'Pod', p, /FailedScheduling/)],
       next: [`kubectl describe pod ${p.metadata.name}${k(p.metadata.namespace)}`, 'kubectl describe nodes | grep -A5 "Allocated resources"', 'kubectl get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints'],
       refs: ['k8s-debug-pods', 'k8s-taints', 'k8s-assign-pod'] }];
   }) },
@@ -67,12 +88,15 @@ export const RULES: Rule[] = [
     if (ct.state !== 'Waiting' || !ct.reason) return [];
     const base = { resource: podR(p), refs: ['k8s-debug-pods'] as string[] };
     if (/ErrImagePull|ImagePullBackOff|InvalidImageName/.test(ct.reason)) {
-      const evs = ev(c, 'Pod', ns, name, /Failed|BackOff|pull/i);
-      const all = evs.map((e) => e.text).join(' ') + ' ' + (ct.message ?? '');
-      const sub = /not found|manifest unknown|does not exist/i.test(all) ? '이미지 또는 태그가 레지스트리에 없음' : /unauthorized|denied|authentication required|403/i.test(all) ? '레지스트리 인증 실패 (imagePullSecrets 확인)' : /no such host|i\/o timeout|dial tcp|connection refused/i.test(all) ? '노드에서 레지스트리에 접근할 수 없음 (DNS/네트워크)' : /toomanyrequests|rate limit/i.test(all) ? '레지스트리 요청 한도 초과' : ct.reason === 'InvalidImageName' ? '이미지 이름 형식 오류' : null;
+      const others = [...(p.spec?.initContainers ?? []), ...(p.spec?.containers ?? [])].map((x: any) => x.image).filter((i: string) => i !== ct.image);
+      const own = ev(c, 'Pod', p, /Failed|BackOff|pull/i, Infinity).filter((e) => !others.some((i) => e.text.includes(`"${i}"`))); // not the events of another container's image
+      const all = withoutImage(own.map((e) => e.text).join('\n') + '\n' + (ct.message ?? ''), ct.image ?? '');
+      // the order matters: a refusal and a missing platform also say "does not exist" / "not found"
+      const sub = PULL.find(([re]) => re.test(all))?.[1] ?? (ct.reason === 'InvalidImageName' ? '이미지 이름 형식 오류' : null);
+      const why = own.find((e) => PULL.find(([re]) => re.test(withoutImage(e.text, ct.image ?? '')))?.[1] === sub), evs = own.slice(-4); if (sub && why && !evs.includes(why)) evs.splice(0, 1, why); // the event that names the cause is always shown
       return [{ ...base, rule: 'image-pull', severity: 'err', certainty: sub ? 'confirmed' : 'possible',
         title: `이미지를 가져오지 못함 (${ct.reason})`, summary: `컨테이너 ${ct.name}: ${ct.image}${sub ? ` — ${sub}` : ' — 이벤트에서 세부 원인을 확인하지 못했습니다.'}`,
-        evidence: [{ type: 'field', text: `containerStatuses[${ct.name}].state.waiting: ${ct.reason}${ct.message ? ` — ${ct.message}` : ''}` }, ...orTtl(evs)],
+        evidence: [{ type: 'field', text: `containerStatuses[${ct.name}].state.waiting: ${ct.reason}${ct.message ? ` — ${ct.message}` : ''}` }, ...orTtl(c, evs)],
         next: [`kubectl describe pod ${name}${k(ns)}`, `kubectl get pod ${name}${k(ns)} -o jsonpath='{.spec.containers[*].image}'`], refs: ['k8s-images', 'k8s-debug-pods'] }];
     }
     if (ct.reason === 'CrashLoopBackOff') {
@@ -80,7 +104,7 @@ export const RULES: Rule[] = [
       if (oom) return []; // reported by the OOM rule
       return [{ ...base, rule: 'crashloop', severity: 'err', certainty: ls ? 'confirmed' : 'possible',
         title: '컨테이너가 반복해서 종료됨 (CrashLoopBackOff)', summary: `컨테이너 ${ct.name}가 ${ct.restartCount}회 재시작. ${ls ? `마지막 종료: ${ls.reason ?? ''} exit ${ls.exitCode}${ls.exitCode !== undefined && EXIT[ls.exitCode] ? ` (${EXIT[ls.exitCode]})` : ''}` : '이전 종료 정보 없음'}`,
-        evidence: [{ type: 'field', text: `state.waiting.reason=CrashLoopBackOff, restartCount=${ct.restartCount}` }, ...(ls ? [{ type: 'field' as const, text: `lastState.terminated: reason=${ls.reason}, exitCode=${ls.exitCode}${ls.message ? `, message=${ls.message}` : ''}`, at: ls.finishedAt }] : []), ...ev(c, 'Pod', ns, name, /BackOff|Unhealthy|Killing/)],
+        evidence: [{ type: 'field', text: `state.waiting.reason=CrashLoopBackOff, restartCount=${ct.restartCount}` }, ...(ls ? [{ type: 'field' as const, text: `lastState.terminated: reason=${ls.reason}, exitCode=${ls.exitCode}${ls.message ? `, message=${ls.message}` : ''}`, at: ls.finishedAt }] : []), ...ev(c, 'Pod', p, /BackOff|Unhealthy|Killing/)],
         next: [`kubectl logs ${name}${k(ns)} -c ${ct.name} --previous`, `kubectl describe pod ${name}${k(ns)}`], refs: ['k8s-debug-running-pod', 'k8s-pod-lifecycle'] }];
     }
     if (ct.reason === 'CreateContainerConfigError') {
@@ -88,19 +112,20 @@ export const RULES: Rule[] = [
       const m = /(configmap|secret) "([^"]+)" not found/i.exec(msg); const key = /couldn't find key (\S+) in (ConfigMap|Secret) ([\w./-]+)/i.exec(msg);
       return [{ ...base, rule: 'config-error', severity: 'err', certainty: m || key ? 'confirmed' : 'possible',
         title: '컨테이너 설정 오류 (CreateContainerConfigError)', summary: m ? `참조한 ${m[1]} "${m[2]}"가 네임스페이스 ${ns}에 없습니다.` : key ? `${key[2]} ${key[3]}에 키 ${key[1]}가 없습니다.` : msg,
-        evidence: [{ type: 'field', text: `containerStatuses[${ct.name}].state.waiting.message: ${msg}` }, ...ev(c, 'Pod', ns, name, /Failed/)],
+        evidence: [{ type: 'field', text: `containerStatuses[${ct.name}].state.waiting.message: ${msg}` }, ...ev(c, 'Pod', p, /Failed/)],
         next: [`kubectl get configmap,secret${k(ns)}`, `kubectl describe pod ${name}${k(ns)}`], refs: ['k8s-configmap', 'k8s-secret'] }];
     }
     if (/CreateContainerError|RunContainerError|PreCreateHookError|PostStartHookError/.test(ct.reason))
-      return [{ ...base, rule: 'container-create', severity: 'err', certainty: 'confirmed', title: `컨테이너 실행 실패 (${ct.reason})`, summary: ct.message ?? '', evidence: [{ type: 'field', text: `state.waiting: ${ct.reason} — ${ct.message ?? ''}` }, ...ev(c, 'Pod', ns, name, /Failed/)], next: [`kubectl describe pod ${name}${k(ns)}`], refs: ['k8s-debug-pods'] }];
+      return [{ ...base, rule: 'container-create', severity: 'err', certainty: 'confirmed', title: `컨테이너 실행 실패 (${ct.reason})`, summary: ct.message ?? '', evidence: [{ type: 'field', text: `state.waiting: ${ct.reason} — ${ct.message ?? ''}` }, ...ev(c, 'Pod', p, /Failed/)], next: [`kubectl describe pod ${name}${k(ns)}`], refs: ['k8s-debug-pods'] }];
     return [];
   })) },
 
   { id: 'oom', run: (c) => (c.s.pods ?? []).flatMap((p) => podView(p).containers.filter((ct) => ct.lastState?.reason === 'OOMKilled' || (ct.state === 'Terminated' && ct.reason === 'OOMKilled')).map((ct): Finding => {
     const spec = [...(p.spec?.containers ?? []), ...(p.spec?.initContainers ?? [])].find((x: any) => x.name === ct.name);
     const lim = spec?.resources?.limits?.memory;
-    return { rule: 'oom', severity: 'err', certainty: 'confirmed', resource: podR(p), title: '메모리 한도 초과로 종료됨 (OOMKilled)',
-      summary: `컨테이너 ${ct.name}가 메모리 ${lim ? `limit ${lim}` : '(limit 미설정 — 노드 메모리 부족)'}을 넘어 커널 OOM killer에 의해 종료되었습니다 (exit 137).`,
+    const over = ct.state === 'Running' && ct.ready; // it happened, but the container works again
+    return { rule: 'oom', severity: over ? 'warn' : 'err', certainty: 'confirmed', resource: podR(p), title: over ? '메모리 한도 초과로 종료된 적 있음 (OOMKilled) — 지금은 Ready' : '메모리 한도 초과로 종료됨 (OOMKilled)',
+      summary: `컨테이너 ${ct.name}가 메모리 ${lim ? `limit ${lim}` : '(limit 미설정 — 노드 메모리 부족)'}을 넘어 커널 OOM killer에 의해 종료되었습니다 (exit 137).${over ? ` 마지막: ${ct.lastState?.finishedAt ?? '시각 기록 없음'}, 재시작 ${ct.restartCount}회. 다시 실행되어 Ready입니다.` : ''}`,
       evidence: [{ type: 'field', text: `${ct.state === 'Terminated' ? 'state' : 'lastState'}.terminated.reason=OOMKilled, exitCode=${ct.lastState?.exitCode ?? ct.exitCode}`, at: ct.lastState?.finishedAt }, { type: 'field', text: `resources.limits.memory=${lim ?? '없음'}, requests.memory=${spec?.resources?.requests?.memory ?? '없음'}` }],
       next: [`kubectl logs ${p.metadata.name}${k(p.metadata.namespace)} -c ${ct.name} --previous`, `kubectl top pod ${p.metadata.name}${k(p.metadata.namespace)} --containers  # Metrics API 필요`],
       refs: ['k8s-resources', 'k8s-memory-limit'] };
@@ -109,19 +134,20 @@ export const RULES: Rule[] = [
   { id: 'readiness', run: (c) => (c.s.pods ?? []).flatMap((p) => {
     const v = podView(p);
     if (p.status?.phase !== 'Running' || v.health === 'err' || p.metadata.deletionTimestamp) return [];
-    const notReady = v.containers.filter((ct) => ct.type === 'app' && ct.state === 'Running' && !ct.ready);
+    const notReady = v.containers.filter((ct) => (ct.type === 'app' || ct.type === 'sidecar') && ct.state === 'Running' && !ct.ready);
     if (!notReady.length) return [];
-    const evs = ev(c, 'Pod', p.metadata.namespace, p.metadata.name, /Unhealthy|Readiness/);
+    const evs = ev(c, 'Pod', p, /Unhealthy|Readiness/);
     const svcs = (c.s.services ?? []).filter((s) => s.metadata.namespace === p.metadata.namespace && matchMap(s.spec?.selector, p.metadata.labels)).map((s) => s.metadata.name);
     return [{ rule: 'readiness', severity: 'warn', certainty: evs.some((e) => /Readiness probe failed/.test(e.text)) ? 'confirmed' : 'possible', resource: podR(p),
       title: '실행 중이지만 Ready가 아님 → Service 엔드포인트에서 제외', summary: `${notReady.map((x) => x.name).join(', ')} 컨테이너가 Ready가 아닙니다.${svcs.length ? ` 영향받는 Service: ${svcs.join(', ')}` : ''}`,
-      evidence: [{ type: 'condition', text: `Ready=${v.conditions.find((x) => x.type === 'Ready')?.status ?? '?'}, ContainersReady=${v.conditions.find((x) => x.type === 'ContainersReady')?.status ?? '?'}` }, ...orTtl(evs)],
+      evidence: [{ type: 'condition', text: `Ready=${v.conditions.find((x) => x.type === 'Ready')?.status ?? '?'}, ContainersReady=${v.conditions.find((x) => x.type === 'ContainersReady')?.status ?? '?'}` }, ...orTtl(c, evs)],
       next: [`kubectl describe pod ${p.metadata.name}${k(p.metadata.namespace)}`, `kubectl get endpointslices${k(p.metadata.namespace)} -l kubernetes.io/service-name=${svcs[0] ?? '<svc>'}`], refs: ['k8s-probes', 'k8s-debug-service'] }];
   }) },
 
   { id: 'service-endpoints', run: (c) => (c.s.services ?? []).flatMap((svc): Finding[] => {
     const ns = svc.metadata.namespace, name = svc.metadata.name, sel = svc.spec?.selector;
     if (svc.spec?.type === 'ExternalName' || !sel || !Object.keys(sel).length) return [];
+    if (!c.s.endpointslices || !c.s.pods) return []; // unread is not "none"
     const slices = (c.s.endpointslices ?? []).filter((e) => e.metadata.namespace === ns && e.metadata.labels?.['kubernetes.io/service-name'] === name);
     const eps = slices.flatMap((e) => e.endpoints ?? []);
     const ready = eps.filter((e: any) => e.conditions?.ready !== false);
@@ -138,8 +164,10 @@ export const RULES: Rule[] = [
     const base = { resource: { kind: 'Service', namespace: ns, name }, refs: ['k8s-debug-service', 'k8s-endpointslices'] };
     if (!matching.length) {
       const near = (c.s.pods ?? []).filter((p) => p.metadata.namespace === ns && Object.keys(sel).some((kk) => p.metadata.labels?.[kk] !== undefined)).slice(0, 3);
-      return [{ ...base, rule: 'service-selector', severity: 'err', certainty: 'confirmed', title: 'Service selector와 일치하는 Pod 없음 → 엔드포인트 0개',
-        summary: `selector ${selStr}에 맞는 Pod가 네임스페이스 ${ns}에 없습니다.`,
+      const owners = [...(c.s.deployments ?? []), ...(c.s.statefulsets ?? [])].filter((w) => w.metadata.namespace === ns && matchMap(sel, w.spec?.template?.metadata?.labels ?? w.spec?.selector?.matchLabels));
+      const off = owners.length > 0 && owners.every((w) => w.spec?.replicas === 0);
+      return [{ ...base, rule: 'service-selector', severity: off ? 'info' : 'err', certainty: 'confirmed', title: off ? '워크로드가 replicas 0 → 엔드포인트 0개' : 'Service selector와 일치하는 Pod 없음 → 엔드포인트 0개',
+        summary: off ? `selector ${selStr}에 맞는 ${owners.map((w) => w.metadata.name).join(', ')}의 replicas가 0이라 Pod가 없습니다. 일부러 줄였다면 정상입니다.` : `selector ${selStr}에 맞는 Pod가 네임스페이스 ${ns}에 없습니다.`,
         evidence: [{ type: 'field', text: `spec.selector: ${selStr}` }, { type: 'derived', text: `일치 Pod 0개, EndpointSlice 엔드포인트 ${eps.length}개` }, ...near.map((p) => ({ type: 'field' as const, text: `비슷한 Pod ${p.metadata.name} labels: ${Object.entries(p.metadata.labels ?? {}).map(([a, b]) => `${a}=${b}`).join(',')}` }))],
         next: [`kubectl get pods${k(ns)} -l ${selStr}`, `kubectl get pods${k(ns)} --show-labels`] }];
     }
@@ -170,20 +198,22 @@ export const RULES: Rule[] = [
     ...(c.s.jobs ?? []).flatMap((j): Finding[] => { const f = (j.status?.conditions ?? []).find((x: any) => x.type === 'Failed' && x.status === 'True'); return f ? [{ rule: 'job-failed', severity: 'err', certainty: 'confirmed', resource: { kind: 'Job', namespace: j.metadata.namespace, name: j.metadata.name }, title: `Job 실패 (${f.reason})`, summary: f.message ?? '', evidence: [{ type: 'condition', text: `Failed=True reason=${f.reason}: ${f.message ?? ''}` }, { type: 'field', text: `backoffLimit=${j.spec?.backoffLimit ?? 6}, failed=${j.status?.failed ?? 0}` }], next: [`kubectl logs job/${j.metadata.name}${k(j.metadata.namespace)}`], refs: ['k8s-job'] }] : []; }),
   ] },
 
-  { id: 'pvc', run: (c) => (c.s.persistentvolumeclaims ?? []).filter((p) => p.status?.phase === 'Pending').map((pvc): Finding => {
+  { id: 'pvc', run: (c) => (c.s.persistentvolumeclaims ?? []).filter((p) => p.status?.phase === 'Pending').flatMap((pvc): Finding[] => {
     const ns = pvc.metadata.namespace, name = pvc.metadata.name; const scs = c.s.storageclasses;
     const scName = pvc.spec?.storageClassName;
-    const def = (scs ?? []).find((s) => s.metadata.annotations?.['storageclass.kubernetes.io/is-default-class'] === 'true');
-    const sc = scName ? (scs ?? []).find((s) => s.metadata.name === scName) : def;
-    const evs = ev(c, 'PersistentVolumeClaim', ns, name);
+    const def = scs?.find((s) => s.metadata.annotations?.['storageclass.kubernetes.io/is-default-class'] === 'true');
+    const sc = scName === undefined ? def : scs?.find((s) => s.metadata.name === scName); // "" is a choice: no class, not the default one
+    const evs = ev(c, 'PersistentVolumeClaim', pvc);
     const res = { kind: 'PersistentVolumeClaim', namespace: ns, name };
     const consumers = (c.s.pods ?? []).filter((p) => p.metadata.namespace === ns && (p.spec?.volumes ?? []).some((v: any) => v.persistentVolumeClaim?.claimName === name));
+    if (!scs || (sc?.volumeBindingMode === 'WaitForFirstConsumer' && !c.s.pods)) return []; // the cause depends on a list we could not read
     const base = { resource: res, next: [`kubectl describe pvc ${name}${k(ns)}`, 'kubectl get storageclass'], refs: ['k8s-pv', 'k8s-storageclass'] };
-    if (scs && scName === undefined && !def) return { ...base, rule: 'pvc-no-default', severity: 'err', certainty: 'confirmed', title: 'PVC Pending — 기본 StorageClass 없음', summary: 'storageClassName이 없고 클러스터에 기본 StorageClass도 없어 동적 프로비저닝이 일어나지 않습니다. 수동으로 만든 PV가 맞으면 바인딩됩니다.', evidence: [{ type: 'field', text: 'spec.storageClassName 없음' }, { type: 'derived', text: `기본 StorageClass 0개 (전체 ${scs.length}개)` }, ...evs] };
-    if (scs && scName && !sc) return { ...base, rule: 'pvc-sc-missing', severity: 'err', certainty: 'confirmed', title: `PVC Pending — StorageClass "${scName}" 없음`, summary: '지정한 StorageClass가 클러스터에 없습니다.', evidence: [{ type: 'field', text: `spec.storageClassName=${scName}` }, { type: 'derived', text: `존재하는 StorageClass: ${scs.map((s) => s.metadata.name).join(', ') || '없음'}` }, ...evs] };
-    if (sc?.volumeBindingMode === 'WaitForFirstConsumer' && !consumers.length) return { ...base, rule: 'pvc-wffc', severity: 'info', certainty: 'confirmed', title: 'PVC Pending — 정상 대기 (WaitForFirstConsumer)', summary: `StorageClass ${sc.metadata.name}는 이 PVC를 사용하는 Pod가 스케줄될 때까지 볼륨 생성을 미룹니다. 오류가 아닙니다.`, evidence: [{ type: 'field', text: `storageclass ${sc.metadata.name} volumeBindingMode=WaitForFirstConsumer` }, { type: 'derived', text: '이 PVC를 사용하는 Pod 0개' }, ...evs] };
+    if (scName === '') return [{ ...base, next: [`kubectl describe pvc ${name}${k(ns)}`, 'kubectl get pv'], rule: 'pvc-static', severity: 'warn', certainty: 'confirmed', title: 'PVC Pending — 맞는 PV를 기다림 (동적 프로비저닝 끔 · static PV only)', summary: 'storageClassName이 빈 문자열("")이라 기본 StorageClass도 쓰지 않습니다. 용량과 접근 모드가 맞고 storageClassName이 없는 PV가 있어야 바인딩됩니다.', evidence: [{ type: 'field', text: 'spec.storageClassName=""' }, ...evs] }];
+    if (scName === undefined && !def) return [{ ...base, rule: 'pvc-no-default', severity: 'err', certainty: 'confirmed', title: 'PVC Pending — 기본 StorageClass 없음', summary: 'storageClassName이 없고 클러스터에 기본 StorageClass도 없어 동적 프로비저닝이 일어나지 않습니다. 수동으로 만든 PV가 맞으면 바인딩됩니다.', evidence: [{ type: 'field', text: 'spec.storageClassName 없음' }, { type: 'derived', text: `기본 StorageClass 0개 (전체 ${scs.length}개)` }, ...evs] }];
+    if (scName && !sc) return [{ ...base, rule: 'pvc-sc-missing', severity: 'err', certainty: 'confirmed', title: `PVC Pending — StorageClass "${scName}" 없음`, summary: '지정한 StorageClass가 클러스터에 없습니다.', evidence: [{ type: 'field', text: `spec.storageClassName=${scName}` }, { type: 'derived', text: `존재하는 StorageClass: ${scs.map((s) => s.metadata.name).join(', ') || '없음'}` }, ...evs] }];
+    if (sc?.volumeBindingMode === 'WaitForFirstConsumer' && !consumers.length) return [{ ...base, rule: 'pvc-wffc', severity: 'info', certainty: 'confirmed', title: 'PVC Pending — 정상 대기 (WaitForFirstConsumer)', summary: `StorageClass ${sc.metadata.name}는 이 PVC를 사용하는 Pod가 스케줄될 때까지 볼륨 생성을 미룹니다. 오류가 아닙니다.`, evidence: [{ type: 'field', text: `storageclass ${sc.metadata.name} volumeBindingMode=WaitForFirstConsumer` }, { type: 'derived', text: '이 PVC를 사용하는 Pod 0개' }, ...evs] }];
     const failed = evs.filter((e) => /ProvisioningFailed|failed/i.test(e.text));
-    return { ...base, rule: 'pvc-pending', severity: 'warn', certainty: failed.length ? 'confirmed' : 'possible', title: 'PVC Pending — 프로비저닝 대기 또는 실패', summary: sc ? `프로비저너 ${sc.provisioner}가 볼륨을 만들지 않았습니다. 프로비저너(CSI 드라이버) 설치·상태를 확인하세요.` : '바인딩할 PV를 찾지 못했습니다.', evidence: [{ type: 'field', text: `storageClassName=${scName ?? `(기본: ${def?.metadata.name ?? '없음'})`}, accessModes=${(pvc.spec?.accessModes ?? []).join(',')}, request=${pvc.spec?.resources?.requests?.storage}` }, ...orTtl(evs)] };
+    return [{ ...base, rule: 'pvc-pending', severity: 'warn', certainty: failed.length ? 'confirmed' : 'possible', title: 'PVC Pending — 프로비저닝 대기 또는 실패', summary: sc ? `프로비저너 ${sc.provisioner}가 볼륨을 만들지 않았습니다. 프로비저너(CSI 드라이버) 설치·상태를 확인하세요.` : '바인딩할 PV를 찾지 못했습니다.', evidence: [{ type: 'field', text: `storageClassName=${scName ?? `(기본: ${def?.metadata.name ?? '없음'})`}, accessModes=${(pvc.spec?.accessModes ?? []).join(',')}, request=${pvc.spec?.resources?.requests?.storage}` }, ...orTtl(c, evs)] }];
   }) },
 
   { id: 'node', run: (c) => (c.s.nodes ?? []).flatMap((n): Finding[] => {

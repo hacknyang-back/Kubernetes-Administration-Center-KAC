@@ -2,12 +2,12 @@ import { lessonForRule } from '../../../../packages/core/lessons.ts';
 import { School } from 'lucide-react';
 import { RefreshCw, ExternalLink } from 'lucide-react';
 import { useApp, useFetch } from '../lib/state.tsx';
-import { Card, ErrorBox, Loading, Health, Cmd, Refs, Empty, Learn, fmtTime } from '../components/ui.tsx';
+import { Card, ErrorBox, Loading, Health, Cmd, Refs, Empty, Learn, Unread, fmtTime } from '../components/ui.tsx';
 import { CubeMascot } from '../components/Cube.tsx';
 import { KINDS } from '../../../../packages/core/kinds.ts';
 
 const EV = { event: '이벤트', condition: '조건', field: '필드', derived: 'KAC 계산' } as const;
-const link = (r: any) => { const k = KINDS.find((x) => x.kind === r.kind); return k ? `#/o/${k.group || 'core'}/${k.version}/${k.resource}/${r.namespace ?? '_'}/${r.name}` : null; };
+const link = (r: any) => { const k = KINDS.find((x) => x.kind === r.kind); return k ? `#/o/${k.group || 'core'}/${k.version}/${k.resource}/${r.namespace ?? '_'}/${encodeURIComponent(r.name)}` : null; };
 
 export function FindingCard({ f }: { f: any }) {
   const href = link(f.resource);
@@ -33,6 +33,7 @@ export function Diagnose() {
   const app = useApp();
   const { data, error, loading, refresh } = useFetch<any>(`/diagnose${app.ns ? `?namespace=${encodeURIComponent(app.ns)}` : ''}`, [app.ns]);
   const f = data?.findings ?? [];
+  const partial = Object.keys(data?.unavailable ?? {}).length > 0;
   const n = (s: string) => f.filter((x: any) => x.severity === s).length;
   return (
     <div className="page">
@@ -45,15 +46,15 @@ export function Diagnose() {
       {data && (
         <div className="stack">
           <div className="card"><div className="card-b row" style={{ gap: 16 }}>
-            <CubeMascot size={72} mood={n('err') ? 'alert' : f.length ? 'calm' : 'happy'} />
+            <CubeMascot size={72} mood={n('err') ? 'alert' : f.length || partial ? 'calm' : 'happy'} />
             <div style={{ flex: 1 }}>
-              <div style={{ fontWeight: 700, fontSize: 16 }}>{n('err') ? `오류 ${n('err')}건 · 주의 ${n('warn')}건 · 정보 ${n('info')}건` : f.length ? `주의 ${n('warn')}건 · 정보 ${n('info')}건` : '발견된 문제가 없습니다'}</div>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>{n('err') ? `오류 ${n('err')}건 · 주의 ${n('warn')}건 · 정보 ${n('info')}건` : f.length ? `주의 ${n('warn')}건 · 정보 ${n('info')}건` : partial ? '확인한 범위에서는 발견된 문제가 없습니다' : '발견된 문제가 없습니다'}{partial && ' · 일부 확인 못 함 (partly unknown)'}</div>
               <div className="small muted">범위: {app.ns || '모든 네임스페이스'} · 이벤트 {data.eventCount}건 확인{data.retainedEvents ? ` (그중 ${data.retainedEvents}건은 API 서버에서 만료되어 KAC가 보관한 것)` : ''} · 이벤트 기본 보존 1시간(--event-ttl)이라 오래된 근거는 없을 수 있습니다.</div>
-              {Object.keys(data.unavailable ?? {}).length > 0 && <div className="small muted">조회하지 못해 규칙에서 제외: {Object.entries(data.unavailable).map(([k, v]) => `${k}(${v})`).join(', ')}</div>}
             </div>
           </div></div>
+          <Unread lists={data.unavailable} />
           {f.map((x: any, i: number) => <FindingCard key={i} f={x} />)}
-          {!f.length && <Card><Empty title="진단 규칙에 걸린 항목이 없습니다" mood="happy">문제가 있는데 보이지 않으면 범위(네임스페이스)와 권한을 확인하세요.</Empty></Card>}
+          {!f.length && <Card><Empty title="진단 규칙에 걸린 항목이 없습니다" mood={partial ? 'calm' : 'happy'}>문제가 있는데 보이지 않으면 범위(네임스페이스)와 권한을 확인하세요.</Empty></Card>}
           <Learn refs={['k8s-debug-pods', 'k8s-debug-service', 'k8s-debug-running-pod', 'k8s-debug-cluster']}>진단 규칙: Pod Pending(스케줄러 메시지 해석), ImagePullBackOff, CrashLoopBackOff(exit code 의미), OOMKilled, CreateContainerConfigError, Readiness 실패로 엔드포인트 제외, selector 불일치, 롤아웃 정체, replicas 미충족, PVC Pending(WaitForFirstConsumer는 정상), Node NotReady·압박 조건, NetworkPolicy 전면 차단, 노드에 들어갈 수 없는 requests.</Learn>
         </div>
       )}

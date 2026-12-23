@@ -1,6 +1,7 @@
 // NetworkPolicy lab: a small "shop" app whose connectivity is computed with the SAME evaluator
 // KAC uses for real clusters (netpol.ts evaluateTraffic). Policies are real NetworkPolicy objects.
 // https://kubernetes.io/docs/concepts/services-networking/network-policies/
+import { policyProblem } from './manifest.ts';
 import { evaluateTraffic, type Verdict } from './netpol.ts';
 
 const ns = (name: string, extra: Record<string, string> = {}) => ({ name, labels: { 'kubernetes.io/metadata.name': name, ...extra } });
@@ -54,8 +55,8 @@ export function netpolAct(prev: NetpolLab, a: NetpolAction): NetpolLab {
   if (a.type === 'reset') return createNetpolLab();
   const st: NetpolLab = structuredClone(prev); st.t++;
   if (a.type === 'apply') {
-    const p = a.policy;
-    if (p?.kind !== 'NetworkPolicy' || !p.metadata?.name) { st.log.push({ t: st.t, text: '거부: kind: NetworkPolicy와 metadata.name이 필요합니다' }); return st; }
+    const p = a.policy; const problem = policyProblem(p);
+    if (problem) { st.log.push({ t: st.t, text: `거부: ${problem}` }); return st; }
     p.metadata.namespace ??= 'shop';
     st.policies = st.policies.filter((x) => key(x) !== key(p)).concat(p);
     st.log.push({ t: st.t, text: `kubectl apply -f ${p.metadata.name}.yaml -n ${p.metadata.namespace}` });

@@ -31,8 +31,8 @@ export function Overview() {
         <div className="stack">
           <div className="grid g4">
             <Card><div className="stat" style={{ padding: 0 }}><div className="l">Kubernetes (API Server)</div><div className="v mono">{o.serverVersion ?? '—'}</div><div className="small muted">{session?.config.current}</div></div></Card>
-            <Card><div className="stat" style={{ padding: 0 }}><div className="l">노드</div><div className="v">{o.counts.nodes ?? '권한 없음'}</div><div className="small muted">Control Plane {o.nodes.filter((n: any) => n.controlPlane).length} · 그 외 {o.nodes.filter((n: any) => !n.controlPlane).length}</div></div></Card>
-            <Card><div className="stat" style={{ padding: 0 }}><div className="l">네트워크</div><div className="v" style={{ fontSize: 17 }}>{o.cni.name ?? 'CNI 미확인'} <Src s="derived" title={o.cni.evidence} /></div><div className="small muted">kube-proxy: {o.kubeProxy.present ? o.kubeProxy.mode ?? '모드 미확인' : '없음'} · 도메인 {o.clusterDomain.domain ?? '미확인'}</div></div></Card>
+            <Card><div className="stat" style={{ padding: 0 }}><div className="l">노드</div><div className="v">{o.counts.nodes ?? '권한 없음'}</div><div className="small muted">{o.counts.nodes === null ? '목록을 읽지 못함' : <>Control Plane {o.nodes.filter((n: any) => n.controlPlane).length} · 그 외 {o.nodes.filter((n: any) => !n.controlPlane).length}</>}</div></div></Card>
+            <Card><div className="stat" style={{ padding: 0 }}><div className="l">네트워크</div><div className="v" style={{ fontSize: 17 }}>{o.cni.name ?? 'CNI 미확인'} <Src s="derived" title={o.cni.evidence} /></div><div className="small muted">kube-proxy: {o.kubeProxy.present ? o.kubeProxy.mode ?? '모드 미확인' : o.kubeProxy.present === null ? '미확인' : '없음'} · 도메인 {o.clusterDomain.domain ?? '미확인'}</div></div></Card>
             <Card><div className="stat" style={{ padding: 0 }}><div className="l">API</div><div className="v">{o.counts.apiGroups}<span className="small muted"> 그룹</span></div><div className="small muted">리소스 {o.counts.resources}개 · 네임스페이스 {o.counts.namespaces ?? '—'}</div></div></Card>
           </div>
 
@@ -97,13 +97,14 @@ export function Overview() {
 }
 
 function ReadinessSummary({ checks }: { checks: any[] }) {
-  const bad = checks.filter((c) => c.status === 'err'), warn = checks.filter((c) => c.status === 'warn');
-  const mood = bad.length ? 'alert' : warn.length ? 'calm' : 'happy';
+  const bad = checks.filter((c) => c.status === 'err'), warn = checks.filter((c) => c.status === 'warn'), unknown = checks.filter((c) => c.status === 'unknown').length;
+  const mood = bad.length ? 'alert' : warn.length || unknown ? 'calm' : 'happy';
   return (
     <div className="card"><div className="card-b row" style={{ gap: 16 }}>
       <CubeMascot size={64} mood={mood} />
       <div style={{ flex: 1 }}>
-        <div style={{ fontWeight: 700 }}>{bad.length ? `오류 ${bad.length}건을 먼저 확인하세요` : warn.length ? `주의 ${warn.length}건 — 클러스터는 동작 중입니다` : '감지한 모든 점검 항목이 정상입니다'}</div>
+        <div style={{ fontWeight: 700 }}>{bad.length ? `오류 ${bad.length}건을 먼저 확인하세요` : warn.length ? `주의 ${warn.length}건${unknown ? '' : ' — 클러스터는 동작 중입니다'}` : unknown ? '확인한 점검 항목은 정상입니다 · Checked items OK' : '감지한 모든 점검 항목이 정상입니다'}</div>
+        <div className="small">정상 {checks.length - bad.length - warn.length - unknown} · 미확인 {unknown}</div>
         <div className="small muted">{[...bad, ...warn].map((c) => c.title).join(' · ') || '정상 항목도 “추정/미확인” 표시를 함께 확인하세요.'}</div>
       </div>
       <a className="btn" href="#/diagnose">진단 센터 열기</a>

@@ -3,7 +3,7 @@ import YAML from 'yaml';
 import { Eye, Save } from 'lucide-react';
 import { useApp } from '../lib/state.tsx';
 import { useRunner } from '../lib/run.tsx';
-import { Card, Diff, Learn, Kubectl } from '../components/ui.tsx';
+import { Card, Diff, Learn, Kubectl, BusyButton, ErrorBox, DocStatus } from '../components/ui.tsx';
 
 const TEMPLATES: Record<string, string> = {
   'Deployment + Service': `apiVersion: v1
@@ -75,7 +75,7 @@ export function Apply({ q }: { q: URLSearchParams }) {
   const go = async (dryRun: boolean) => {
     if (!ok) { setErr((docs as Error).message); return; }
     setErr(''); const r = await run.exec('/apply', { yaml: text, dryRun, force, namespace: app.ns || undefined }, dryRun ? '서버 검증(dry-run)' : 'Server-Side Apply');
-    if (r.ok) setPreview(r.data);
+    if (r.data) setPreview(r.data);
   };
   return (
     <div className="page">
@@ -86,19 +86,19 @@ export function Apply({ q }: { q: URLSearchParams }) {
           {!ok && <div className="alert err" style={{ marginTop: 6 }}><div className="mono small">YAML 문법 오류: {(docs as Error).message}</div></div>}
           {err && <div className="alert err"><div>{err}</div></div>}
           <div className="row" style={{ marginTop: 8 }}>
-            <button className="btn" onClick={() => go(true)} disabled={!ok}><Eye />서버 검증 + Diff</button>
+            <BusyButton className="btn" onClick={() => go(true)} disabled={!ok}><Eye />서버 검증 + Diff</BusyButton>
             {/* RBAC differs per document; the API server decides and KAC shows its 403 verbatim. */}
-            <button className="btn primary" onClick={() => go(false)} disabled={!ok || app.session?.mode !== 'admin'} title={app.session?.mode !== 'admin' ? '읽기 전용 모드 — 상단에서 관리 모드로 전환' : ''}><Save />적용</button>
+            <BusyButton className="btn primary" onClick={() => go(false)} disabled={!ok || app.session?.mode !== 'admin'} title={app.session?.mode !== 'admin' ? '읽기 전용 모드 — 상단에서 관리 모드로 전환' : ''}><Save />적용</BusyButton>
             <label className="check" title="다른 field manager가 소유한 필드를 덮어씀"><input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />충돌 시 강제 (force)</label>
           </div>
           <div className="small muted" style={{ marginTop: 4 }}>{ok ? `${(docs as any[]).length}개 문서: ${(docs as any[]).map((d) => `${d.kind}/${d.metadata?.name}`).join(', ')}` : ''}</div>
         </Card>
         <div className="stack">
           {preview ? preview.results.map((r: any) => (
-            <Card key={r.target} title={`${r.target} ${r.created ? '(새로 생성)' : '(변경)'}`} actions={<span className={`badge ${preview.dryRun ? 'outline' : 'h-ok'}`}>{preview.dryRun ? 'dry-run · 저장 안 됨' : '적용됨'}</span>}>
-              <Diff lines={r.diff} />
-              {r.warnings?.length > 0 && <div className="alert warn" style={{ marginTop: 8 }}><div><div className="ttl">API 서버 경고</div>{r.warnings.map((w: string) => <div key={w} className="small mono">{w}</div>)}</div></div>}
-              <div style={{ marginTop: 8 }}><Kubectl k={r.kubectl} /></div>
+            <Card key={r.target} title={`${r.target} ${!r.diff ? '' : r.created ? '(새로 생성)' : '(변경)'}`} actions={<DocStatus r={r} />}>
+              {r.error && <ErrorBox error={r.error} />}{r.diff && <Diff lines={r.diff} />}{r.status === 'skipped' && <div className="small muted">앞 문서가 실패해서 보내지 않았습니다. (not sent)</div>}
+              {r.warnings?.length > 0 && <div className="alert warn" style={{ marginTop: 8 }}><div><div className="ttl">경고</div>{r.warnings.map((w: string) => <div key={w} className="small mono">{w}</div>)}</div></div>}
+              {r.kubectl && <div style={{ marginTop: 8 }}><Kubectl k={r.kubectl} /></div>}
             </Card>
           )) : <Card><div className="small muted">서버 검증 결과가 여기에 표시됩니다.</div></Card>}
           {run.resultPanel && !preview && <Card>{run.resultPanel}</Card>}

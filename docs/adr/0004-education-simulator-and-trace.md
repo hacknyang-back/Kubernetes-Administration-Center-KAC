@@ -20,9 +20,9 @@
 | 토폴로지·트래픽 따라가기 (`packages/core/trace.ts`, `/api/trace`) | 실제 노드·Pod·Service 배치와 DNS→DNAT→CNI→NetworkPolicy→targetPort 경로 | `관찰`/`파생`/`개념` 단계별 |
 
 원칙:
-- 시뮬레이터의 Event reason·메시지는 실제 컴포넌트 형식을 따른다(예: `0/4 nodes are available: 3 Insufficient cpu, 1 node(s) had untolerated taint {…}`). 학생이 `kubectl describe`에서 같은 문장을 알아보게 하기 위함.
+- 시뮬레이터의 Event reason·메시지는 실제 컴포넌트 형식을 따른다(예: `0/4 nodes are available: 1 node(s) had untolerated taint {…}, 3 Insufficient cpu`, 개수까지 붙인 문장을 정렬한 순서). 학생이 `kubectl describe`에서 같은 문장을 알아보게 하기 위함.
 - 실제 Event로 남는 것(`Event`)과 내부 동작(`동작`)을 구분해 표시한다.
-- 레슨 단계는 버튼 클릭이 아니라 **시뮬레이터 상태**로 완료 판정한다. 모든 레슨은 자기 `solve()` 힌트만으로 완료 가능함을 단위 테스트로 보장한다.
+- 레슨 단계는 버튼 클릭이 아니라 **시뮬레이터 상태**로 완료 판정한다. 조건은 "과제에 적힌 일이 되었나"이고, 과제 문장이 허용하는 순서면 모두 통과한다. 모든 레슨은 자기 `solve()` 힌트만으로 완료 가능함을 단위 테스트로 보장한다. 다른 조작 때문에 힌트로 끝낼 수 없게 되면 `blockers.ts`가 지금 상태를 알려 주고 되돌리기를 안내한다.
 - 시뮬레이터는 결정적(난수 없음)이라 테스트·수업 재현이 가능하다.
 - 실제 진단 결과(진단 센터)와 리소스 상세의 개념 섹션에서 해당 레슨으로 연결한다(`lessonForRule`, `lessonsForKind`).
 

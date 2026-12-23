@@ -4,6 +4,7 @@ import { stringify, parse, parseAllDocuments } from 'yaml';
 import { Play, Pause, StepForward, RotateCcw, Trash2, PenLine, Plus } from 'lucide-react';
 import { evaluateFlows, explainVerdict, POLICY_LIBRARY, type NetpolLab, type NetpolAction } from '../../../../packages/core/netpol-lab.ts';
 import { authorize, canI, rbacGraph, saIdentity, PROBES, RBAC_LIBRARY, type RbacLab, type RbacAction } from '../../../../packages/core/rbac.ts';
+import { policyProblem, rbacProblem } from '../../../../packages/core/manifest.ts';
 import { type StorageState, type StorageAction } from '../../../../packages/core/storage-sim.ts';
 import { ActorChip } from './Sandbox.tsx';
 import { Cmd, Src, Health } from './ui.tsx';
@@ -19,7 +20,7 @@ export function NetpolLabView({ st, onAct, selected, onSelect }: LabProps<Netpol
   const sel = flows.find((f) => f.id === selected);
   const [yamlText, setYaml] = useState(''); const [err, setErr] = useState('');
   const applied = new Set(st.policies.map((p) => p.metadata.name));
-  const applyYaml = () => { try { const o = parse(yamlText); if (o?.kind !== 'NetworkPolicy') throw new Error('kind: NetworkPolicy 문서가 아닙니다'); onAct({ type: 'apply', policy: o }); setErr(''); } catch (e: any) { setErr(e.message); } };
+  const applyYaml = () => { try { const o = parse(yamlText); const bad = policyProblem(o); if (bad) throw new Error(`적용하지 않음 (not applied) — ${bad}`); onAct({ type: 'apply', policy: o }); setErr(''); } catch (e: any) { setErr(e.message); } };
   return (
     <div className="lab">
       <div className="stack" style={{ minWidth: 0 }}>
@@ -99,7 +100,7 @@ export function RbacLabView({ st, onAct, selected, onSelect }: LabProps<RbacLab,
           <div className="rbac-cols">
             <div><div className="small muted">주체 (누구)</div>{g.subjects.map((s) => <div key={s.id} className="rb-node subj"><span className="badge outline">{s.kind === 'ServiceAccount' ? 'SA' : s.kind}</span> <span className="mono small">{s.namespace ? `${s.namespace}/` : ''}{s.name}</span></div>)}{!g.subjects.length && <div className="small muted">바인딩 없음</div>}</div>
             <div><div className="small muted">바인딩 (연결)</div>{g.bindings.map((b) => <div key={b.id} className={`rb-node bind ${hotB.has(b.name) ? 'hot' : ''}`}><span className="badge outline">{b.kind === 'RoleBinding' ? `RB · ${b.namespace}` : 'CRB · 전체'}</span> <span className="mono small">{b.name}</span><div className="small muted">{b.subjects.map((x) => x.split('/').at(-1)).join(', ')} → {b.role.split('/').at(-1)}</div></div>)}</div>
-            <div><div className="small muted">역할 (무엇을)</div>{g.roles.map((r) => <div key={r.id} className={`rb-node role ${hotR.has(r.name) ? 'hot' : ''} ${r.missing ? 'missing' : ''}`}><span className="badge outline">{r.kind}{r.namespace ? ` · ${r.namespace}` : ''}</span> <span className="mono small">{r.name}</span>{r.missing ? <div className="small err-text">역할이 없음 — 바인딩이 아무것도 주지 않음</div> : <div className="small muted mono">{r.rules.slice(0, 2).map((x: any) => `${(x.verbs ?? []).join(',')} ${(x.resources ?? x.nonResourceURLs ?? []).join(',')}`).join(' · ')}</div>}</div>)}</div>
+            <div><div className="small muted">역할 (무엇을)</div>{g.roles.map((r) => <div key={r.id} className={`rb-node role ${hotR.has(r.name) ? 'hot' : ''} ${r.missing ? 'missing' : ''}`}><span className="badge outline">{r.kind}{r.namespace ? ` · ${r.namespace}` : ''}</span> <span className="mono small">{r.name}</span>{r.name === 'view' && <span className="small muted"> 실습용 축약</span>}{r.missing ? <div className="small err-text">역할이 없음 — 바인딩이 아무것도 주지 않음</div> : <div className="small muted mono">{r.rules.slice(0, 2).map((x: any) => `${(x.verbs ?? []).join(',')} ${(x.resources ?? x.nonResourceURLs ?? []).join(',')}`).join(' · ')}</div>}</div>)}</div>
           </div>
         </div></section>
         <RbacAsk st={st} />
@@ -208,7 +209,7 @@ function RbacAsk({ st }: { st: RbacLab }) {
 }
 function RbacYaml({ onAct }: { onAct: (a: RbacAction) => void }) {
   const [t, setT] = useState(''); const [err, setErr] = useState('');
-  const apply = () => { try { const docs = parseAllDocuments(t).map((d) => d.toJSON()).filter(Boolean); if (!docs.length) throw new Error('문서가 없습니다'); for (const o of docs) onAct({ type: 'apply', obj: o }); setErr(''); } catch (e: any) { setErr(e.message); } };
+  const apply = () => { try { const docs = parseAllDocuments(t).map((d) => d.toJSON()).filter(Boolean); if (!docs.length) throw new Error('문서가 없습니다'); const bad = docs.map(rbacProblem).find(Boolean); if (bad) throw new Error(`적용하지 않음 (not applied) — ${bad}`); for (const o of docs) onAct({ type: 'apply', obj: o }); setErr(''); } catch (e: any) { setErr(e.message); } };
   return <section className="card"><div className="card-h"><h3>직접 작성 (YAML, 여러 문서는 ---)</h3></div><div className="card-b">
     <textarea className="input mono" rows={6} value={t} onChange={(e) => setT(e.target.value)} placeholder={'apiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata: { name: secret-reader, namespace: dev }\nrules:\n- { apiGroups: [""], resources: [secrets], verbs: [get] }'} aria-label="RBAC YAML" />
     <div className="row"><button className="btn sm" onClick={apply} disabled={!t.trim()}>적용</button>{err && <span className="small err-text">{err}</span>}</div>
@@ -232,7 +233,7 @@ function StorageCustom({ st, onAct }: { st: StorageState; onAct: (a: StorageActi
         <b className="small">Pod</b>
         <input className="input sm mono" style={{ width: 120 }} value={p.name} onChange={(e) => setP({ ...p, name: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '') })} aria-label="Pod 이름" />
         <select className="input sm" value={p.pvc} onChange={(e) => setP({ ...p, pvc: e.target.value })} aria-label="사용할 PVC"><option value="">PVC 선택…</option>{pvcs.map((n) => <option key={n}>{n}</option>)}</select>
-        <select className="input sm" value={p.node} onChange={(e) => setP({ ...p, node: e.target.value })} aria-label="노드 지정"><option value="">노드: 스케줄러에 맡김</option>{st.nodes.map((n) => <option key={n.name} value={n.name}>{n.name} ({n.zone})</option>)}</select>
+        <select className="input sm" value={p.node} onChange={(e) => setP({ ...p, node: e.target.value })} aria-label="nodeSelector kubernetes.io/hostname"><option value="">nodeSelector 없음 (스케줄러에 맡김)</option>{st.nodes.map((n) => <option key={n.name} value={n.name}>hostname={n.name} ({n.zone})</option>)}</select>
         <button className="btn sm primary" disabled={!p.name || !p.pvc || st.pods.some((x) => x.name === p.name && x.status !== 'Terminating')} onClick={() => onAct({ type: 'createPod', name: p.name, pvc: p.pvc, ...(p.node ? { node: p.node } : {}) })}><Plus />Pod 만들기</button>
       </div>
       <div className="small muted">해 볼 만한 것: 같은 RWO PVC를 쓰는 Pod 두 개를 서로 다른 노드에 / 같은 노드에 / RWOP로 · 없는 클래스 · "" 클래스로 정적 PV보다 큰 요청</div>

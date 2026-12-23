@@ -27,5 +27,5 @@
 
 ## 결과
 - 레슨 6 → 12. 모든 레슨은 단위 테스트(엔진 레지스트리 순회)와 브라우저 E2E로 끝까지 완료되는 것이 확인됐다.
-- 모델링하지 않은 것: PreferNoSchedule, Pod (anti-)affinity, topologySpread, 우선순위와 선점, HPA의 not-ready 및 메트릭 누락 보수 규칙, 여러 메트릭, VolumeSnapshot, 볼륨 확장, Aggregated ClusterRole, 바인딩 escalate/bind 검사, NetworkPolicy의 ipBlock 실습(평가기 자체는 지원).
+- 모델링하지 않은 것: PreferNoSchedule, Pod (anti-)affinity, topologySpread, 우선순위와 선점, HPA의 메트릭 누락 보수 규칙(준비 중인 Pod를 0%로 계산하는 규칙은 확장할 때만 반영), 여러 메트릭, VolumeSnapshot, 볼륨 확장, Aggregated ClusterRole, 바인딩 escalate/bind 검사, NetworkPolicy의 ipBlock 실습(평가기 자체는 지원).
 - 실클러스터 대조(같은 매니페스트를 실제 클러스터에 적용해 결과 비교)는 아직 하지 않았다 → 4차 과제.

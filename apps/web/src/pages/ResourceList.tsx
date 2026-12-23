@@ -55,8 +55,8 @@ export function ResourceList({ gvr, q }: { gvr: string; q: URLSearchParams }) {
         <div className="card" style={{ overflow: 'auto' }}>
           <table className="t"><thead><tr><th>이름</th>{namespaced && !ns && <th>네임스페이스</th>}{cols.map((c) => <th key={c.h}>{c.h}</th>)}<th>생성</th></tr></thead>
             <tbody>{items.map((o: any) => (
-              <tr key={o.metadata.uid ?? o.metadata.name} className="click" onClick={() => (location.hash = `#/o/${gvr}/${o.metadata.namespace ?? '_'}/${o.metadata.name}`)}>
-                <td className="mono" style={{ fontWeight: 600 }}><a href={`#/o/${gvr}/${o.metadata.namespace ?? '_'}/${o.metadata.name}`} onClick={(e) => e.stopPropagation()}>{o.metadata.name}</a></td>
+              <tr key={o.metadata.uid ?? o.metadata.name} className="click" onClick={() => (location.hash = `#/o/${gvr}/${o.metadata.namespace ?? '_'}/${encodeURIComponent(o.metadata.name)}`)}>
+                <td className="mono" style={{ fontWeight: 600 }}><a href={`#/o/${gvr}/${o.metadata.namespace ?? '_'}/${encodeURIComponent(o.metadata.name)}`} onClick={(e) => e.stopPropagation()}>{o.metadata.name}</a></td>
                 {namespaced && !ns && <td className="mono small">{o.metadata.namespace}</td>}
                 {cols.map((c) => <td key={c.h} className={c.mono ? 'mono small' : ''}>{c.f(o)}</td>)}
                 <td className="small muted nowrap">{age(o.metadata.creationTimestamp)}</td>

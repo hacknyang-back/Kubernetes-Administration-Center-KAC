@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from 'react';
 import { CheckCircle2, AlertTriangle, XCircle, Info, CircleDashed, Eye, Calculator, Lightbulb, Copy, ExternalLink, HelpCircle, Loader2, X } from 'lucide-react';
 import { ApiError, ERROR_LABEL } from '../lib/api.ts';
 import { useApp } from '../lib/state.tsx';
@@ -45,14 +45,22 @@ export function ErrorBox({ error, what }: { error: any; what?: string }) {
   const e = error as ApiError;
   const label = ERROR_LABEL[e.code] ?? e.code ?? '오류';
   const hint = e.code === 'forbidden' ? '현재 자격 증명에 이 작업 권한이 없습니다. "권한 조회" 화면에서 확인하세요.'
+    : e.status === 0 ? 'KAC 서버가 꺼졌거나 닿지 않습니다. KAC를 실행한 터미널을 확인하세요. (KAC itself is not answering)' // no answer from KAC, so nothing is known about the cluster
     : e.code === 'network' || e.code === 'timeout' ? 'API 서버 주소·네트워크·VPN을 확인하세요.'
     : e.code === 'unauthenticated' ? '토큰·인증서가 만료되었거나 잘못되었습니다. kubeconfig를 확인하세요.'
     : e.code === 'not_served' ? '이 클러스터에 해당 API(또는 CRD)가 설치되어 있지 않습니다.' : null;
   return (
     <div className="alert err" role="alert"><XCircle />
-      <div><div className="ttl">{what ? `${what} — ` : ''}{label}{e.k8sStatus ? ` · HTTP ${e.k8sStatus}` : ''}</div><div className="mono small">{e.message}</div>{hint && <div className="small muted">{hint}</div>}</div>
+      <div><div className="ttl">{what ? `${what} — ` : ''}{label}{e.k8sStatus ? ` · HTTP ${e.k8sStatus}` : ''}</div><div className="mono small">{e.message}</div>{hint && <div className="small muted">{hint}</div>}{e.retry && <button className="btn sm" style={{ marginTop: 6 }} onClick={e.retry}>다시 시도</button>}</div>
     </div>
   );
+}
+
+const WHY: Record<string, string> = { forbidden: '권한 없음 · forbidden', not_served: '이 클러스터에 없음 · not served', timeout: '시간 초과 · timeout', network: '네트워크 오류 · network' };
+/** Lists that could not be read: whatever depends on them is left out, not counted as zero. */
+export function Unread({ lists }: { lists?: Record<string, string> }) {
+  const l = Object.entries(lists ?? {}); if (!l.length) return null;
+  return <div className="alert info" role="status"><HelpCircle /><div className="small"><b>일부 확인 못 함 · Partly unknown</b> — 읽지 못한 목록에 달린 결과는 빼거나 미확인으로 표시합니다: {l.map(([k, v]) => `${k}(${WHY[v] ?? '조회 실패 · failed'})`).join(', ')}</div></div>;
 }
 
 export const Loading = ({ text = '불러오는 중…' }: { text?: string }) => <div className="skeleton row"><Loader2 className="spin" size={16} /> {text}</div>;
@@ -91,35 +99,50 @@ export function Learn({ children, refs }: { children: ReactNode; refs?: string[]
   return <div className="learn learn-only"><div>{children}</div>{refs && <div style={{ marginTop: 6 }}><Refs ids={refs} /></div>}</div>;
 }
 
+/** The popover opened last lies on top: again after every new dialog. */
+const raiseToasts = (p = document.querySelector<HTMLElement>('.toast-wrap:popover-open')) => { if (p?.matches(':popover-open')) p.hidePopover(); if (p?.childElementCount) p.showPopover(); };
+
 export function Modal({ title, onClose, children, footer }: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+  // the browser's own modal dialog: it holds the focus, closes with Escape and gives the focus back
+  const ref = useRef<HTMLDialogElement>(null); const id = useId();
+  useLayoutEffect(() => { const d = ref.current!; d.showModal(); d.querySelector<HTMLElement>('[data-first-focus]')?.focus(); raiseToasts(); return () => d.close(); }, []);
   return (
-    <div className="modal-bg" onClick={onClose} role="dialog" aria-modal="true">
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <div className="mh"><h2>{title}</h2><button className="btn sm" onClick={onClose} aria-label="닫기"><X /></button></div>
-        <div className="mb">{children}</div>
-        {footer && <div className="mf">{footer}</div>}
-      </div>
-    </div>
+    <dialog ref={ref} className="modal" aria-labelledby={id} onClose={(e) => { if (e.target === e.currentTarget && !e.currentTarget.open) onClose(); }} onMouseDown={(e) => { const b = e.currentTarget.getBoundingClientRect(); if (e.target === e.currentTarget && (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom)) onClose(); /* not its own scrollbar */ }}>
+      <div className="mh"><h2 id={id}>{title}</h2><button className="btn sm" onClick={onClose} aria-label="닫기"><X /></button></div>
+      <div className="mb">{children}</div>
+      {footer && <div className="mf">{footer}</div>}
+    </dialog>
   );
 }
+
+/** What happened to one document of an apply. */
+const DOC: Record<string, [string, string]> = { checked: ['outline', 'dry-run · 저장 안 됨'], saved: ['h-ok', '적용됨'], failed: ['h-err', '실패 · failed'], skipped: ['h-idle', '시도 안 함 · not tried'] };
+export const DocStatus = ({ r }: { r: any }) => <span className={`badge ${DOC[r.status][0]}`}>{DOC[r.status][1]}</span>;
 
 /** Typed-name confirmation for high-impact actions. */
 export function ConfirmName({ name, value, onChange, note }: { name: string; value: string; onChange: (v: string) => void; note?: string }) {
   return (
     <label className="f" style={{ marginTop: 10 }}>
       <span>영향이 큰 작업입니다. 확인을 위해 <b className="mono" style={{ color: 'var(--text)' }}>{name}</b> 을(를) 입력하세요.{note ? ` ${note}` : ''}</span>
-      <input className="input mono" value={value} onChange={(e) => onChange(e.target.value)} autoFocus aria-label="확인용 이름 입력" />
+      <input className="input mono" value={value} onChange={(e) => onChange(e.target.value)} autoFocus data-first-focus aria-label="확인용 이름 입력" />
     </label>
   );
 }
 
+/** Button that stays off until its action has finished (including a confirmation it asked for), so a second click cannot send it twice. */
+export function BusyButton({ onClick, disabled, children, ...rest }: { onClick: () => unknown; disabled?: boolean; children: ReactNode; className?: string; title?: string; 'aria-description'?: string }) {
+  const [busy, setBusy] = useState(false); const now = useRef(false);
+  // aria-disabled, not disabled: a disabled button loses the keyboard focus
+  return <button {...rest} disabled={disabled} aria-disabled={busy || undefined} aria-busy={busy || undefined} onClick={async () => { if (now.current) return; now.current = true; setBusy(true); try { await onClick(); } finally { now.current = false; setBusy(false); } }}>{children}</button>;
+}
+
 /** Button that is disabled with a visible reason when read-only or RBAC forbids it. */
-export function ActionButton({ verb, group, resource, onClick, children, className = 'btn', dryRunOk = false, title }: { verb: string; group: string; resource: string; onClick: () => void; children: ReactNode; className?: string; dryRunOk?: boolean; title?: string }) {
+export function ActionButton({ verb, group, resource, onClick, children, className = 'btn', dryRunOk = false, title }: { verb: string; group: string; resource: string; onClick: () => unknown; children: ReactNode; className?: string; dryRunOk?: boolean; title?: string }) {
   const { session, can } = useApp();
   const allowed = can(verb, group, resource);
   const ro = session?.mode !== 'admin' && !dryRunOk;
   const reason = allowed === false ? `권한 없음: ${verb} ${group || 'core'}/${resource}` : ro ? '읽기 전용 모드 — 상단에서 관리 모드로 전환' : allowed === null ? '권한을 확인하지 못함 (실행 시 서버가 판단)' : '';
-  return <button className={className} onClick={onClick} disabled={allowed === false || ro} title={title ?? reason} aria-description={reason || undefined}>{children}</button>;
+  return <BusyButton className={className} onClick={onClick} disabled={allowed === false || ro} title={title ?? reason} aria-description={reason || undefined}>{children}</BusyButton>;
 }
 
 export function Diff({ lines }: { lines: { op: string; text: string }[] }) {
@@ -141,8 +164,9 @@ export function Diff({ lines }: { lines: { op: string; text: string }[] }) {
 }
 
 export function Toasts() {
-  const { toasts } = useApp();
-  return <div className="toast-wrap" aria-live="polite">{toasts.map((t) => <div key={t.id} className={`alert ${t.kind}`} style={{ boxShadow: 'var(--shadow)' }}>{t.kind === 'ok' ? <CheckCircle2 /> : t.kind === 'err' ? <XCircle /> : t.kind === 'warn' ? <AlertTriangle /> : <Info />}<div><div className="ttl">{t.title}</div>{t.body && <div className="small">{t.body}</div>}</div></div>)}</div>;
+  const { toasts } = useApp(); const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => raiseToasts(ref.current), [toasts]);
+  return <div ref={ref} popover="manual" className="toast-wrap" aria-live="polite">{toasts.map((t) => <div key={t.id} className={`alert ${t.kind}`} style={{ boxShadow: 'var(--shadow)' }}>{t.kind === 'ok' ? <CheckCircle2 /> : t.kind === 'err' ? <XCircle /> : t.kind === 'warn' ? <AlertTriangle /> : <Info />}<div><div className="ttl">{t.title}</div>{t.body && <div className="small">{t.body}</div>}</div></div>)}</div>;
 }
 
 export function age(ts?: string) {

@@ -2,8 +2,9 @@
 // https://kubernetes.io/docs/reference/kubectl/generated/kubectl_exec/  ·  …/kubectl_port-forward/
 import net from 'node:net';
 import { Writable, PassThrough } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
 import { Exec, PortForward } from '@kubernetes/client-node';
-import { kubeConfig } from './kube.ts';
+import { clusterIsLive, credentials, kubeConfig } from './kube.ts';
 
 export type ExecResult = { stdout: string; stderr: string; exitCode: number | null; status: string; message?: string; truncated: boolean; ms: number };
 const CAP = 64 * 1024;
@@ -12,13 +13,15 @@ const CAP = 64 * 1024;
 export async function execOnce(ns: string, pod: string, container: string, command: string[], timeoutMs = 15000): Promise<ExecResult> {
   const kc = kubeConfig(); if (!kc) throw new Error('클러스터에 연결되어 있지 않습니다');
   const t0 = Date.now(); let out = '', err = '', truncated = false;
-  const sink = (add: (s: string) => void) => new Writable({ write(c, _e, cb) { add(c.toString('utf8')); cb(); } });
+  const sink = (add: (s: string) => void) => { const dec = new StringDecoder('utf8'); return new Writable({ write(c, _e, cb) { add(dec.write(c)); cb(); } }); }; // a character may be split over two frames
   const take = (s: string, cur: string) => { if (cur.length + s.length > CAP) { truncated = true; return cur + s.slice(0, Math.max(0, CAP - cur.length)); } return cur + s; };
   return new Promise<ExecResult>((resolve, reject) => {
     let done = false; let ws: any;
     const finish = (r: Omit<ExecResult, 'stdout' | 'stderr' | 'truncated' | 'ms'>) => { if (done) return; done = true; clearTimeout(timer); try { ws?.close(); } catch {} resolve({ ...r, stdout: out, stderr: err, truncated, ms: Date.now() - t0 }); };
     const timer = setTimeout(() => finish({ exitCode: null, status: 'Timeout', message: `${timeoutMs / 1000}초 안에 끝나지 않아 연결을 닫았습니다` }), timeoutMs);
-    new Exec(kc).exec(ns, pod, container, command, sink((s) => (out = take(s, out))), sink((s) => (err = take(s, err))), null, false, (st: any) => {
+    // the library offers no way to cancel a connection that is still being opened, so its WebSocket gets the same limit
+    const limited = Object.assign(Object.create(kc), { applyToHTTPSOptions: async (o: any) => { Object.assign(o, await credentials(), { handshakeTimeout: timeoutMs }); } });
+    new Exec(limited).exec(ns, pod, container, command, sink((s) => (out = take(s, out))), sink((s) => (err = take(s, err))), null, false, (st: any) => {
       // the status channel carries a metav1.Status: Success, or Failure with reason NonZeroExitCode + causes[ExitCode]
       const code = st?.status === 'Success' ? 0 : Number(st?.details?.causes?.find((c: any) => c.reason === 'ExitCode')?.message ?? NaN);
       finish({ exitCode: Number.isNaN(code) ? null : code, status: st?.status ?? 'Unknown', message: st?.message });
@@ -49,7 +52,7 @@ export function parseProbe(r: ExecResult) {
 
 // ── port-forward: a 127.0.0.1 listener; every TCP connection opens its own WebSocket stream (like kubectl)
 export type Forward = { id: string; namespace: string; pod: string; port: number; localPort: number; started: string; connections: number };
-const forwards = new Map<string, { f: Forward; server: net.Server }>();
+const forwards = new Map<string, { f: Forward; server: net.Server; socks: Set<net.Socket> }>();
 export const listForwards = () => [...forwards.values()].map((x) => x.f);
 export async function startForward(namespace: string, pod: string, port: number): Promise<Forward> {
   const kc = kubeConfig(); if (!kc) throw new Error('클러스터에 연결되어 있지 않습니다');
@@ -57,18 +60,22 @@ export async function startForward(namespace: string, pod: string, port: number)
   const pf = new PortForward(kc);
   const id = `${namespace}/${pod}:${port}`;
   if (forwards.has(id)) return forwards.get(id)!.f;
+  const socks = new Set<net.Socket>();
   const server = net.createServer((sock) => {
+    socks.add(sock); sock.on('close', () => socks.delete(sock));
     const f = forwards.get(id)?.f; if (f) f.connections++;
     const input = new PassThrough(); sock.pipe(input);
     pf.portForward(namespace, pod, [port], sock, null, input).then((ws: any) => {
+      if (sock.destroyed) { ws.close?.(); return; }
       ws.on?.('close', () => sock.end()); sock.on('close', () => { try { ws.close?.(); } catch {} });
     }, () => sock.destroy());
     sock.on('error', () => {});
   });
   await new Promise<void>((res, rej) => { server.once('error', rej); server.listen(0, '127.0.0.1', () => res()); });
+  if (!clusterIsLive()) { server.close(); throw new Error('클러스터가 바뀌어 포트를 열지 않았습니다 (cluster changed, port not opened)'); } // stopAllForwards() already ran
   const f: Forward = { id, namespace, pod, port, localPort: (server.address() as net.AddressInfo).port, started: new Date().toISOString(), connections: 0 };
-  forwards.set(id, { f, server });
+  forwards.set(id, { f, server, socks });
   return f;
 }
-export function stopForward(id: string) { const x = forwards.get(id); if (!x) return false; x.server.close(); forwards.delete(id); return true; }
+export function stopForward(id: string) { const x = forwards.get(id); if (!x) return false; x.server.close(); for (const s of x.socks) s.destroy(); forwards.delete(id); return true; }
 export function stopAllForwards() { for (const id of [...forwards.keys()]) stopForward(id); }

@@ -24,7 +24,7 @@ const deepMerge = (a: any, b: any): any => {
   return o;
 };
 
-export function startFake(port = 0, opts: { readonly?: boolean } = {}) {
+export function startFake(port = 0, opts: { readonly?: boolean; intercept?: (method: string, path: string, res: http.ServerResponse, url: URL) => number | void | Promise<number | void>; upgrade?: (url: URL, sock: import('node:stream').Duplex) => boolean } = {}) { // intercept: delay a request, answer it through res, or return a status ≥ 400 to make it fail · upgrade: true = handled
   const c = sampleCluster();
   const store: Record<string, any[]> = c.objects;
   store.events = store.events ?? [];
@@ -40,6 +40,9 @@ export function startFake(port = 0, opts: { readonly?: boolean } = {}) {
     const raw = Buffer.concat(chunks).toString('utf8'); const body = raw ? JSON.parse(raw) : null;
     const send = (code: number, o: any, headers: Record<string, string> = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', ...headers }); res.end(JSON.stringify(o)); };
     const text = (code: number, t: string) => { res.writeHead(code, { 'Content-Type': 'text/plain' }); res.end(t); };
+
+    const forced = await opts.intercept?.(req.method!, p, res, u); if (res.headersSent) return;
+    if (forced) return send(forced, status(forced, forced === 403 ? 'Forbidden' : 'InternalError', `forced ${forced} for ${p}`));
 
     // discovery & health
     if (p === '/version') return send(200, c.version);
@@ -77,7 +80,7 @@ export function startFake(port = 0, opts: { readonly?: boolean } = {}) {
 
     if (req.method === 'GET' && !name) {
       if (u.searchParams.get('watch')) {
-        res.writeHead(200, { 'Content-Type': 'application/json', 'Transfer-Encoding': 'chunked' });
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Transfer-Encoding': 'chunked' }); res.flushHeaders(); // like a real API server
         const on = (e: any) => { if (e.r === r && (!ns || e.o.metadata.namespace === ns)) res.write(JSON.stringify({ type: e.type, object: e.o }) + '\n'); };
         bus.on('ev', on);
         const bm = setInterval(() => res.write(JSON.stringify({ type: 'BOOKMARK', object: { kind: r.kind, metadata: { resourceVersion: String(rv) } } }) + '\n'), 10000);
@@ -144,7 +147,7 @@ export function startFake(port = 0, opts: { readonly?: boolean } = {}) {
   // Sample behaviour only: a few canned commands, and every forwarded port answers one HTTP response.
   const wss = new WebSocketServer({ noServer: true, handleProtocols: (ps) => (ps.has('v4.channel.k8s.io') ? 'v4.channel.k8s.io' : false) });
   server.on('upgrade', (req, sock, head) => {
-    const u = new URL(req.url!, 'http://x'); const m = /^\/api\/v1\/namespaces\/([^/]+)\/pods\/([^/]+)\/(exec|portforward)$/.exec(u.pathname);
+    const u = new URL(req.url!, 'http://x'); if (opts.upgrade?.(u, sock)) return; const m = /^\/api\/v1\/namespaces\/([^/]+)\/pods\/([^/]+)\/(exec|portforward)$/.exec(u.pathname);
     const pod = m && (store.pods ?? []).find((x: any) => x.metadata.namespace === m[1] && x.metadata.name === m[2]);
     if (!m || !pod) { sock.end('HTTP/1.1 404 Not Found\r\n\r\n'); return; }
     if (readonly) { sock.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
@@ -157,7 +160,7 @@ export function startFake(port = 0, opts: { readonly?: boolean } = {}) {
         return;
       }
       const cmd = u.searchParams.getAll('command'); const text = cmd.join(' ');
-      const ok = (out: string) => { if (out) frame(1, out); frame(3, JSON.stringify({ metadata: {}, status: 'Success' })); ws.close(); };
+      const ok = (out: string | Buffer) => { if (out) frame(1, out); frame(3, JSON.stringify({ metadata: {}, status: 'Success' })); ws.close(); };
       const fail = (code: number, err: string) => { frame(2, err); frame(3, JSON.stringify({ metadata: {}, status: 'Failure', message: `command terminated with non-zero exit code: error executing command [${cmd.join(' ')}], exit code ${code}`, reason: 'NonZeroExitCode', details: { causes: [{ reason: 'ExitCode', message: String(code) }] } })); ws.close(); };
       const ns = pod.metadata.namespace;
       if (text.includes('KAC_PROBE')) return ok(pod.metadata.name === 'locked' || text.includes("H='blocked.") ? 'KAC_PROBE=closed:nc\n' : pod.metadata.name.startsWith('db-') ? 'KAC_PROBE=notool\n' : 'KAC_PROBE=open:nc\n');
@@ -165,6 +168,7 @@ export function startFake(port = 0, opts: { readonly?: boolean } = {}) {
       if (text === 'cat /etc/resolv.conf') return ok(`search ${ns}.svc.cluster.local svc.cluster.local cluster.local\nnameserver 10.96.0.10\noptions ndots:5\n`);
       if (cmd[0] === 'env') return ok(`HOSTNAME=${pod.metadata.name}\nKUBERNETES_SERVICE_HOST=10.96.0.1\nKUBERNETES_SERVICE_PORT=443\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n`);
       if (cmd[0] === 'ls') return ok('bin\ndev\netc\nhome\nproc\nsys\ntmp\nusr\nvar\n');
+      if (cmd[0] === 'echo') { const b = Buffer.from(cmd.slice(1).join(' ') + '\n'); frame(1, b.subarray(0, 1)); return ok(b.subarray(1)); } // two frames, as real output is split anywhere
       if (cmd[0] === 'false') return fail(1, '');
       return fail(127, `sh: ${cmd[0]}: not found\n`);
     });

@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { TerminalSquare, Radar, Cable, Play, Square, ExternalLink } from 'lucide-react';
 import { post } from '../lib/api.ts';
 import { useApp, useFetch } from '../lib/state.tsx';
-import { Cmd, ErrorBox, Health, Src, ConfirmName } from './ui.tsx';
+import { Cmd, ErrorBox, Health, Src, ConfirmName, BusyButton } from './ui.tsx';
 
 /** Split a command line like a shell would for plain words and '…' / "…" quotes (no expansion). */
 export function splitArgs(line: string): string[] {
@@ -47,26 +47,29 @@ export function PodTools({ o }: { o: any }) {
 
 /** Calls an endpoint and, when the server asks for the typed name (kube-system), retries with it. */
 function useGuarded() {
-  const [need, setNeed] = useState<{ name: string; retry: (confirm: string) => void } | null>(null);
+  const [need, setNeed] = useState<{ name: string; where: string; retry: (confirm: string) => void } | null>(null);
   const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState(false);
   const call = async <T,>(path: string, body: any, name: string, onOk: (r: T) => void, onErr: (e: any) => void) => {
-    try { onOk(await post<T>(path, body)); setNeed(null); }
-    catch (e: any) { if (e.code === 'confirm_required') { setTyped(''); setNeed({ name, retry: (confirm) => call(path, { ...body, confirm }, name, onOk, onErr) }); } else onErr(e); }
+    setBusy(true); setNeed(null);
+    try { onOk(await post<T>(path, body)); }
+    catch (e: any) { if (e.code === 'confirm_required') { setTyped(''); setNeed({ name, where: `대상: ${e.target} · 클러스터 ${e.context}.`, retry: (confirm) => call(path, { ...body, confirm }, name, onOk, onErr) }); } else onErr(e); }
+    setBusy(false); // also while the typed name is asked for: cancelling leaves nothing running
   };
-  const ui = need && <div className="stack" style={{ gap: 6 }}><ConfirmName name={need.name} value={typed} onChange={setTyped} note="kube-system의 Pod 안에서 실행합니다." /><div className="row"><button className="btn danger sm" disabled={typed !== need.name} onClick={() => need.retry(typed)}>확인하고 실행</button><button className="btn sm" onClick={() => setNeed(null)}>취소</button></div></div>;
-  return { call, ui };
+  const ui = need && <div className="stack" style={{ gap: 6 }}><ConfirmName name={need.name} value={typed} onChange={setTyped} note={`kube-system의 Pod 안에서 실행합니다. ${need.where}`} /><div className="row"><button className="btn danger sm" disabled={typed !== need.name} onClick={() => need.retry(typed)}>확인하고 실행</button><button className="btn sm" onClick={() => setNeed(null)}>취소</button></div></div>;
+  return { call, ui, busy };
 }
 
 function ExecPanel({ ns, name, c, enabled }: { ns: string; name: string; c: string; enabled: boolean }) {
-  const [line, setLine] = useState('hostname'); const [busy, setBusy] = useState(false);
+  const [line, setLine] = useState('hostname');
   const [res, setRes] = useState<any>(null); const [err, setErr] = useState<any>(null);
   const g = useGuarded();
   const argv = splitArgs(line);
-  const run = () => { setBusy(true); setErr(null); g.call('/exec', { namespace: ns, name, container: c, command: argv }, name, (r) => { setRes(r); setBusy(false); }, (e) => { setErr(e); setBusy(false); }); };
+  const run = () => { setErr(null); g.call('/exec', { namespace: ns, name, container: c, command: argv }, name, setRes, setErr); };
   return (
     <div className="stack" style={{ gap: 6 }}>
-      <div className="row"><span className="mono small">$</span><input className="input mono grow" value={line} onChange={(e) => setLine(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && enabled && argv.length && run()} aria-label="실행할 명령" placeholder="예: cat /etc/resolv.conf" />
-        <button className="btn primary sm" disabled={!enabled || !argv.length || busy} onClick={run}><Play />{busy ? '실행 중…' : '실행'}</button></div>
+      <div className="row"><span className="mono small">$</span><input className="input mono grow" value={line} onChange={(e) => setLine(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && enabled && argv.length && !g.busy && run()} aria-label="실행할 명령" placeholder="예: cat /etc/resolv.conf" />
+        <button className="btn primary sm" disabled={!enabled || !argv.length || g.busy} onClick={run}><Play />{g.busy ? '실행 중…' : '실행'}</button></div>
       <div className="row small">{PRESETS.map((p) => <button key={p} className="chip" onClick={() => setLine(p)}>{p}</button>)}<span className="muted">· 셸 문법(파이프, $변수)은 <code>sh -c '…'</code>로 감싸세요. 대화형(TTY) 셸은 지원하지 않습니다.</span></div>
       {g.ui}<ErrorBox error={err} what="명령 실행" />
       {res && <div className="stack" style={{ gap: 4 }}>
@@ -84,10 +87,10 @@ function ExecPanel({ ns, name, c, enabled }: { ns: string; name: string; c: stri
 function NetPanel({ ns, name, c, enabled }: { ns: string; name: string; c: string; enabled: boolean }) {
   const svcs = useFetch<any>(`/list?gvr=core/v1/services&namespace=${encodeURIComponent(ns)}`, [ns]);
   const [host, setHost] = useState(''); const [port, setPort] = useState('80');
-  const [res, setRes] = useState<any>(null); const [err, setErr] = useState<any>(null); const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState<any>(null); const [err, setErr] = useState<any>(null);
   const g = useGuarded();
   const pick = (v: string) => { const s = (svcs.data?.items ?? []).find((x: any) => x.metadata.name === v); if (!s) return; setHost(`${s.metadata.name}.${ns}.svc.cluster.local`); setPort(String(s.spec?.ports?.[0]?.port ?? 80)); };
-  const run = () => { setBusy(true); setErr(null); setRes(null); g.call('/netcheck', { src: { namespace: ns, name, container: c }, host: host.trim(), port: +port }, name, (r) => { setRes(r); setBusy(false); }, (e) => { setErr(e); setBusy(false); }); };
+  const run = () => { setErr(null); setRes(null); g.call('/netcheck', { src: { namespace: ns, name, container: c }, host: host.trim(), port: +port }, name, setRes, setErr); };
   const MEAN: Record<string, [string, string, string]> = {
     open: ['ok', 'TCP 연결 성공', '이 Pod에서 대상까지 실제로 연결됐습니다. (HTTP 응답 내용은 확인하지 않음)'],
     closed: ['err', 'TCP 연결 실패', 'NetworkPolicy 차단, 대상이 해당 포트에서 듣지 않음, DNS 이름 해석 실패, 엔드포인트 없음 중 하나입니다. 토폴로지의 "트래픽 따라가기"로 어느 단계인지 확인하세요.'],
@@ -101,7 +104,7 @@ function NetPanel({ ns, name, c, enabled }: { ns: string; name: string; c: strin
         <select className="input sm" value="" onChange={(e) => pick(e.target.value)} aria-label="Service에서 고르기"><option value="">Service에서 고르기…</option>{(svcs.data?.items ?? []).map((s: any) => <option key={s.metadata.name} value={s.metadata.name}>{s.metadata.name}</option>)}</select>
         <input className="input mono grow" value={host} onChange={(e) => setHost(e.target.value)} placeholder="web.kac-demo.svc.cluster.local 또는 10.96.0.20" aria-label="대상 주소" />
         <input className="input mono" style={{ width: 90 }} value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} aria-label="포트" />
-        <button className="btn primary sm" disabled={!enabled || !host.trim() || !port || busy} onClick={run}><Radar />{busy ? '검사 중…' : '검사'}</button>
+        <button className="btn primary sm" disabled={!enabled || !host.trim() || !port || g.busy} onClick={run}><Radar />{g.busy ? '검사 중…' : '검사'}</button>
       </div>
       {g.ui}<ErrorBox error={err} what="연결 검사" />
       {res && <div className={`alert ${MEAN[res.result][0]}`}><div><div className="ttl">{MEAN[res.result][1]} <span className="small muted">{res.host}:{res.port} · {res.tool ?? '—'} · {res.ms}ms</span></div><div className="small">{MEAN[res.result][2] || res.detail}</div></div></div>}
@@ -124,10 +127,11 @@ function PfPanel({ o, enabled }: { o: any; enabled: boolean }) {
       <div className="row">
         {ports.length > 0 && <select className="input sm" value="" onChange={(e) => e.target.value && setPort(e.target.value)} aria-label="컨테이너 포트"><option value="">선언된 포트…</option>{ports.map((p) => <option key={p.port} value={p.port}>{p.port}{p.name ? ` (${p.name})` : ''}</option>)}</select>}
         <input className="input mono" style={{ width: 90 }} value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} aria-label="Pod 포트" />
-        <button className="btn primary sm" disabled={!enabled || !port} onClick={start}><Cable />포워딩 시작</button>
+        <BusyButton className="btn primary sm" disabled={!enabled || !port} onClick={start}><Cable />포워딩 시작</BusyButton>
       </div>
       <ErrorBox error={err} what="포트 포워딩" />
-      {mine.map((f: any) => <div key={f.id} className="row pf-row"><Health h="ok">열림</Health><a className="mono" href={`http://127.0.0.1:${f.localPort}/`} target="_blank" rel="noreferrer">127.0.0.1:{f.localPort}<ExternalLink size={12} /></a><span className="small muted">→ Pod :{f.port} · 연결 {f.connections}회</span><span className="grow" /><button className="btn sm" onClick={() => stop(f.id)}><Square />중지</button></div>)}
+      {/* localhost, never 127.0.0.1: cookies ignore ports, so on KAC's own name the Pod's page would receive its token */}
+      {mine.map((f: any) => <div key={f.id} className="row pf-row"><Health h="ok">열림</Health><a className="mono" href={`http://localhost:${f.localPort}/`} target="_blank" rel="noreferrer">localhost:{f.localPort}<ExternalLink size={12} /></a><span className="small muted">→ Pod :{f.port} · 연결 {f.connections}회</span><span className="grow" /><button className="btn sm" onClick={() => stop(f.id)}><Square />중지</button></div>)}
       <Cmd cmd={`kubectl port-forward pod/${o.metadata.name} -n ${o.metadata.namespace} :${port}`} />
       <div className="small muted">KAC를 다시 시작하거나 클러스터 연결을 바꾸면 모든 포워딩이 닫힙니다. 최대 10개.</div>
     </div>

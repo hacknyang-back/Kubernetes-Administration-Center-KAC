@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Server, Cpu, Waypoints, Network, Shield, Route, Play, RotateCcw, ExternalLink, Share2, Crown, Globe } from 'lucide-react';
 import { useApp, useFetch } from '../lib/state.tsx';
 import { api, post } from '../lib/api.ts';
-import { Card, ErrorBox, Loading, Health, Src, SourceLegend, Learn } from '../components/ui.tsx';
+import { Card, ErrorBox, Loading, Health, Src, SourceLegend, Learn, Unread } from '../components/ui.tsx';
 
 type NetPod = { name: string; namespace: string; node: string | null; status: string; health: string; role: string; owner: string | null; restarts: number; ips: { value: string[] }; hostNetwork: boolean; ingressIsolated: boolean; egressIsolated: boolean; policies: { value: string[] } };
 const ROLE_LABEL: Record<string, string> = { 'control-plane': 'Control Plane 구성 요소', 'node-agent': '노드 에이전트', cni: 'CNI', dns: 'DNS', addon: '애드온', workload: '워크로드' };
@@ -13,19 +13,21 @@ const short = (n: string) => n.length > 22 ? n.slice(0, 10) + '…' + n.slice(-9
 
 export function Topology({ q }: { q: URLSearchParams }) {
   const app = useApp();
-  const { data, error, loading } = useFetch<any>('/network', [], { gvr: 'core/v1/pods' });
+  const { data, error, loading } = useFetch<any>(app.nsRefused && app.ns ? `/network?namespace=${encodeURIComponent(app.ns)}` : '/network', [], { gvr: 'core/v1/pods', namespace: app.nsRefused ? app.ns : undefined });
   const [sel, setSel] = useState<{ kind: 'pod' | 'svc' | 'node'; id: string } | null>(null);
   const [problems, setProblems] = useState(false);
   const [showSystem, setShowSystem] = useState(true);
   const [showIso, setShowIso] = useState(true);
   const [src, setSrc] = useState(q.get('src') ?? ''); const [svc, setSvc] = useState(q.get('svc') ?? '');
-  const [trace, setTrace] = useState<any>(null); const [hop, setHop] = useState(0); const [terr, setTerr] = useState<any>(null);
+  const [ans, setAns] = useState<{ q: string; trace?: any; err?: any } | null>(null); const [hop, setHop] = useState(0);
+  const { trace = null, err: terr = null } = ans?.q === `${src}>${svc}` ? ans : {}; // a result belongs to the Pod and Service it was computed for
   const box = useRef<HTMLDivElement>(null);
   const [pts, setPts] = useState<Record<string, { x: number; y: number }>>({});
 
   const pods: NetPod[] = data?.pods ?? [];
   const services: any[] = (data?.services ?? []).filter((s: any) => showSystem || s.namespace !== 'kube-system');
   const nodes: any[] = [...(data?.nodes ?? [])].sort((a, b) => +b.roles.includes('control-plane') - +a.roles.includes('control-plane') || a.name.localeCompare(b.name));
+  const lost = pods.filter((p) => p.node && !nodes.some((n) => n.name === p.node) && (showSystem || p.role === 'workload')); // their node could not be read
   const dimmed = (p: NetPod) => (app.ns && p.namespace !== app.ns) || (problems && p.health === 'ok');
 
   // measure anchors for the overlay after layout
@@ -41,9 +43,9 @@ export function Topology({ q }: { q: URLSearchParams }) {
   // trace playback
   useEffect(() => { if (!trace) return; setHop(0); const h = setInterval(() => setHop((i) => (i + 1 < trace.hops.length ? i + 1 : i)), 1300); return () => clearInterval(h); }, [trace]);
   const runTrace = async (endpoint?: string) => {
-    setTerr(null);
-    try { const t = await api(`/trace?src=${encodeURIComponent(src)}&svc=${encodeURIComponent(svc)}${endpoint ? `&endpoint=${encodeURIComponent(endpoint)}` : ''}`); if (t.error) throw new Error(t.error); setTrace(t); }
-    catch (e) { setTerr(e); setTrace(null); }
+    const q = `${src}>${svc}`; setAns((a) => (a?.trace ? a : null));
+    try { const t = await api(`/trace?src=${encodeURIComponent(src)}&svc=${encodeURIComponent(svc)}${endpoint ? `&endpoint=${encodeURIComponent(endpoint)}` : ''}`); if (t.error) throw new Error(t.error); setAns({ q, trace: t }); }
+    catch (err) { setAns({ q, err }); }
   };
   useEffect(() => { if (data && q.get('src') && q.get('svc')) runTrace(); }, [!!data]);
 
@@ -59,6 +61,7 @@ export function Topology({ q }: { q: URLSearchParams }) {
       <div className="page-head"><div className="title"><h1>클러스터 토폴로지</h1><p>API에서 읽은 노드·Pod·Service를 실제 배치대로 그립니다. Service를 누르면 엔드포인트로 가는 연결이, "트래픽 따라가기"를 실행하면 요청 경로가 애니메이션으로 표시됩니다.</p></div></div>
       <ErrorBox error={error} what="네트워크 정보" />{loading && !data && <Loading />}
       {data && <>
+        <Unread lists={data.unavailable} />
         <div className="topo-bar">
           <label className="check"><input type="checkbox" checked={problems} onChange={(e) => setProblems(e.target.checked)} />문제 있는 Pod만 강조</label>
           <label className="check"><input type="checkbox" checked={showIso} onChange={(e) => setShowIso(e.target.checked)} />NetworkPolicy 격리 표시</label>
@@ -71,13 +74,14 @@ export function Topology({ q }: { q: URLSearchParams }) {
             <div className="topo-nodes">
               {nodes.map((n) => <NodeBox key={n.name} n={n} pods={pods.filter((p) => p.node === n.name && (showSystem || p.role === 'workload'))} dimmed={dimmed} sel={sel} onSel={setSel} showIso={showIso} trace={trace} />)}
             </div>
+            {lost.length > 0 && <div className="topo-unsched"><b className="small">{data.unavailable?.nodes ? '노드 정보 미확인 · Node info unknown (노드 목록을 읽지 못함)' : '노드 목록에 없는 노드 · Unlisted node (삭제된 노드일 수 있음)'}</b><div className="tpods">{lost.map((p) => <PodDot key={p.namespace + p.name} p={p} dim={dimmed(p)} sel={sel} onSel={setSel} showIso={showIso} />)}</div></div>}
             {pods.some((p) => !p.node) && <div className="topo-unsched"><b className="small">노드 미배정 (Pending)</b><div className="tpods">{pods.filter((p) => !p.node).map((p) => <PodDot key={p.namespace + p.name} p={p} dim={dimmed(p)} sel={sel} onSel={setSel} showIso={showIso} />)}</div></div>}
             <div className="topo-svcs" aria-label="Service 네트워크">
               <div className="small"><b>Service 네트워크 (가상 IP)</b> — ClusterIP는 NIC가 아니라 kube-proxy/CNI 규칙으로만 존재합니다 · {data.serviceCIDRs?.length ? <>Service CIDR <code>{data.serviceCIDRs.join(', ')}</code> <Src s="observed" /></> : 'Service CIDR 미확인'}</div>
               <div className="svc-row">{services.map((s) => {
                 const id = `${s.namespace}/${s.name}`; const r = s.readyCount.value; const on = sel?.kind === 'svc' && sel.id === id;
                 return <button key={id} data-anchor={`svc:${id}`} className={`tsvc ${on ? 'on' : ''} ${app.ns && s.namespace !== app.ns ? 'dim' : ''} ${trace?.hops?.[hop]?.anchor === `svc:${id}` ? 'pulse' : ''}`} onClick={() => setSel(on ? null : { kind: 'svc', id })}>
-                  <span className="mono">{s.name}</span><small>{s.type} · {s.clusterIPs.value[0] ?? 'None'}</small><Health h={r > 0 ? 'ok' : s.selector ? 'err' : 'idle'}>{r}/{s.endpoints.length}</Health>
+                  <span className="mono">{s.name}</span><small>{s.type} · {s.clusterIPs.value[0] ?? 'None'}</small><Health h={r === null ? 'unknown' : r > 0 ? 'ok' : s.selector ? 'err' : 'idle'}>{r === null ? '미확인' : `${r}/${s.endpoints.length}`}</Health>
                 </button>;
               })}</div>
             </div>
@@ -96,15 +100,15 @@ export function Topology({ q }: { q: URLSearchParams }) {
               <div className="row" style={{ marginTop: 6 }}><button className="btn primary sm" disabled={!src || !svc} onClick={() => runTrace()}><Play />따라가기</button>{trace && <button className="btn sm" onClick={() => setHop(0)}><RotateCcw />다시</button>}</div>
               <ErrorBox error={terr} what="경로 계산" />
               {trace && <>
-                <div className={`alert ${trace.result === 'ok' ? 'ok' : 'warn'}`} style={{ marginTop: 8 }}><div className="small"><b>{({ ok: '도달 가능 (스펙 기준)', 'no-endpoints': 'Ready 엔드포인트 없음', 'policy-denied': 'NetworkPolicy가 차단', 'dns-blocked': 'DNS 질의가 차단됨', 'external-name': '외부 이름(CNAME)', 'not-found': '대상 없음' } as any)[trace.result]}</b></div></div>
-                <ol className="hops">{trace.hops.map((h: any, i: number) => <li key={h.id} className={`${i === hop ? 'cur' : ''} ${i > hop ? 'future' : ''} ${h.ok ? '' : 'bad'}`} onClick={() => setHop(i)}><div className="row"><b>{i + 1}. {h.title}</b><Src s={h.source} /></div><div className="small">{h.detail}</div></li>)}</ol>
+                <div className={`alert ${trace.result === 'ok' ? 'ok' : 'warn'}`} style={{ marginTop: 8 }}><div className="small"><b>{({ ok: '도달 가능 (스펙 기준)', 'no-endpoints': 'Ready 엔드포인트 없음', 'policy-denied': 'NetworkPolicy가 차단', 'dns-blocked': 'DNS 질의가 차단됨', 'external-name': '외부 이름(CNAME)', 'not-found': '대상 없음', unknown: Object.keys(data.unavailable ?? {}).length ? '미확인 (unknown) — 읽지 못한 목록이 있음' : '미확인 (unknown) — 확인하지 못한 단계가 있음' } as any)[trace.result]}</b></div></div>
+                <ol className="hops">{trace.hops.map((h: any, i: number) => <li key={h.id} className={`${i === hop ? 'cur' : ''} ${i > hop ? 'future' : ''} ${h.ok === false ? 'bad' : ''}`} onClick={() => setHop(i)}><div className="row"><b>{i + 1}. {h.title}</b><Src s={h.source} /></div><div className="small">{h.detail}</div></li>)}</ol>
                 {trace.endpoints?.length > 1 && <div className="small">다른 엔드포인트로: {trace.endpoints.filter((e: any) => e.ready).map((e: any) => <button key={e.pod} className={`chip ${e.pod === trace.chosen ? 'on' : ''}`} onClick={() => runTrace(e.pod)}>{short(e.pod)}{e.sameNode ? ' (같은 노드)' : ''}{e.verdict && !e.verdict.allowed ? ' ⛔' : ''}</button>)}</div>}
                 <div className="small muted" style={{ marginTop: 6 }}>패킷 캡처가 아니라 실제 객체(EndpointSlice, NetworkPolicy, kube-proxy 설정)로 계산한 경로입니다. CNI가 NetworkPolicy를 적용하지 않으면 차단되지 않을 수 있습니다.</div>
-                {trace.port?.protocol === 'TCP' && <Measure src={src} svc={svc} port={trace.port.port} predicted={trace.result} />}
+                {trace.port?.protocol === 'TCP' && <Measure key={`${src}>${svc}`} src={src} svc={svc} port={trace.port.port} predicted={trace.result} />}
               </>}
             </Card>
             {selPod && <Card title={<div className="row"><h3 className="mono">{short(selPod.name)}</h3><Health h={selPod.health}>{selPod.status}</Health></div>}>
-              <div className="kv"><dt>네임스페이스</dt><dd>{selPod.namespace}</dd><dt>역할</dt><dd>{ROLE_LABEL[selPod.role]} <Src s="derived" title="라벨·이름으로 분류" /></dd><dt>노드</dt><dd className="mono">{selPod.node ?? '—'}</dd><dt>Pod IP</dt><dd className="mono">{selPod.ips.value.join(', ') || '—'}{selPod.hostNetwork ? ' (hostNetwork)' : ''}</dd><dt>소유자</dt><dd className="mono small">{selPod.owner ?? '없음'}</dd><dt>재시작</dt><dd>{selPod.restarts}</dd><dt>NetworkPolicy</dt><dd className="small">{selPod.policies.value.join(', ') || '선택하는 정책 없음 (모든 트래픽 허용)'}</dd></div>
+              <div className="kv"><dt>네임스페이스</dt><dd>{selPod.namespace}</dd><dt>역할</dt><dd>{ROLE_LABEL[selPod.role]} <Src s="derived" title="라벨·이름으로 분류" /></dd><dt>노드</dt><dd className="mono">{selPod.node ?? '—'}</dd><dt>Pod IP</dt><dd className="mono">{selPod.ips.value.join(', ') || '—'}{selPod.hostNetwork ? ' (hostNetwork)' : ''}</dd><dt>소유자</dt><dd className="mono small">{selPod.owner ?? '없음'}</dd><dt>재시작</dt><dd>{selPod.restarts}</dd><dt>NetworkPolicy</dt><dd className="small">{(selPod.policies as any).source === 'unknown' ? '미확인 (unknown) — 정책 목록을 읽지 못함' : selPod.policies.value.join(', ') || '선택하는 정책 없음 (모든 트래픽 허용)'}</dd></div>
               <div className="row" style={{ marginTop: 8 }}>
                 <a className="btn sm" href={`#/o/core/v1/pods/${selPod.namespace}/${selPod.name}`}><ExternalLink />상세</a>
                 <a className="btn sm" href={`#/graph?focus=${encodeURIComponent(`Pod/${selPod.namespace}/${selPod.name}`)}`}><Share2 />관계도</a>
@@ -163,7 +167,6 @@ function PodDot({ p, dim, sel, onSel, showIso }: { p: NetPod; dim: boolean; sel:
 /** Spec-based prediction next to an actual TCP attempt from the source pod (pods/exec, admin mode). */
 function Measure({ src, svc, port, predicted }: { src: string; svc: string; port: number; predicted: string }) {
   const app = useApp(); const [r, setR] = useState<any>(null); const [err, setErr] = useState<any>(null); const [busy, setBusy] = useState(false);
-  useEffect(() => { setR(null); setErr(null); }, [src, svc, port]);
   const [ns, name] = src.split('/'); const [sns, sname] = svc.split('/');
   const run = async () => { setBusy(true); setErr(null); try { setR(await post('/netcheck', { src: { namespace: ns, name }, host: `${sname}.${sns}.svc.cluster.local`, port })); } catch (e) { setErr(e); } setBusy(false); };
   const agree = r && ((r.result === 'open') === (predicted === 'ok'));
@@ -173,7 +176,7 @@ function Measure({ src, svc, port, predicted }: { src: string; svc: string; port
       <ErrorBox error={err} what="연결 검사" />
       {r && <div className={`alert ${r.result === 'open' ? 'ok' : r.result === 'closed' ? 'err' : 'warn'}`}><div className="small">
         <b>{({ open: '실측: 연결됨', closed: '실측: 연결 실패', 'no-tool': '실측 불가: 검사 도구 없음', 'exec-failed': '실측 불가: 실행 실패' } as any)[r.result]}</b> ({r.tool ?? '—'}, {r.ms}ms)
-        {(r.result === 'open' || r.result === 'closed') && <div>{agree ? '스펙 기준 예측과 일치합니다.' : '스펙 기준 예측과 다릅니다 — CNI가 정책을 적용하지 않거나(예측보다 열림), 대상이 포트에서 듣지 않거나 노드·CNI 문제(예측보다 닫힘)일 수 있습니다.'}</div>}
+        {(r.result === 'open' || r.result === 'closed') && <div>{predicted === 'unknown' ? '예측이 미확인이라 비교하지 않습니다.' : agree ? '스펙 기준 예측과 일치합니다.' : '스펙 기준 예측과 다릅니다 — CNI가 정책을 적용하지 않거나(예측보다 열림), 대상이 포트에서 듣지 않거나 노드·CNI 문제(예측보다 닫힘)일 수 있습니다.'}</div>}
         {r.detail && <div className="muted">{r.detail}</div>}
       </div></div>}
     </div>

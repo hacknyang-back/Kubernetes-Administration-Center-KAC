@@ -4,7 +4,7 @@
 import { matchSelector } from './selector.ts';
 
 export const policyTypes = (np: any): string[] =>
-  np.spec?.policyTypes?.length ? np.spec.policyTypes : ['Ingress', ...(np.spec?.egress ? ['Egress'] : [])];
+  np.spec?.policyTypes?.length ? np.spec.policyTypes : ['Ingress', ...(np.spec?.egress?.length ? ['Egress'] : [])];
 
 export function policiesFor(pod: any, policies: any[]) {
   const sel = policies.filter((np) => np.metadata.namespace === pod.metadata.namespace && matchSelector(np.spec?.podSelector, pod.metadata.labels));
@@ -14,6 +14,9 @@ export function policiesFor(pod: any, policies: any[]) {
     egressIsolated: sel.some((np) => policyTypes(np).includes('Egress')),
   };
 }
+
+/** A verdict needs the policies, and the namespace labels (null = not readable) when a policy selects by them. */
+export const canJudge = (policies: any[] | undefined, nsLabels: object | null) => !!policies && (!!nsLabels || !JSON.stringify(policies).includes('namespaceSelector'));
 
 function ipInCidr(ip: string, cidr: string): boolean {
   const [net, bitsS] = cidr.split('/'); const bits = +bitsS;

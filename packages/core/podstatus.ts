@@ -41,40 +41,39 @@ export function podView(pod: any): PodView {
     ...(spec.containers ?? []).map((c: any) => mk(c, 'app', appS.get(c.name))),
     ...(spec.ephemeralContainers ?? []).map((c: any) => mk(c, 'ephemeral', ephS.get(c.name))),
   ];
-  const apps = containers.filter((c) => c.type === 'app');
-  const restarts = containers.filter((c) => c.type !== 'ephemeral').reduce((n, c) => n + c.restartCount, 0);
-  const readyN = apps.filter((c) => c.ready).length;
 
-  // kubectl printPod order: phase/reason → init container failures → app container waiting/terminated → deletion.
-  let status: string = st.reason || st.phase || 'Unknown';
-  let initializing = false;
-  const inits = containers.filter((c) => c.type === 'init' || c.type === 'sidecar');
-  for (let i = 0; i < inits.length; i++) {
-    const c = inits[i];
-    if (c.state === 'Terminated' && c.exitCode === 0) continue;
-    if (c.type === 'sidecar' && c.started) continue;
-    if (c.state === 'Terminated') status = c.reason ? `Init:${c.reason}` : `Init:ExitCode:${c.exitCode}`;
-    else if (c.state === 'Waiting' && c.reason && c.reason !== 'PodInitializing') status = `Init:${c.reason}`;
-    else status = `Init:${i}/${inits.length}`;
+  // Same steps in the same order as printPod: https://github.com/kubernetes/kubernetes/blob/v1.34.0/pkg/printers/internalversion/printers.go
+  const is = (type: string) => (st.conditions ?? []).some((c: any) => c.type === type && c.status === 'True');
+  const sidecar = new Set((spec.initContainers ?? []).filter((c: any) => c.restartPolicy === 'Always').map((c: any) => c.name));
+  const total = (spec.containers ?? []).length + sidecar.size;
+  const ended = (t: any) => t.reason || (t.signal ? `Signal:${t.signal}` : `ExitCode:${t.exitCode}`);
+  let status: string = st.reason || st.phase || 'Unknown'; let ready = 0, restarts = 0, sidecarRestarts = 0, initializing = false;
+  if ((st.conditions ?? []).some((c: any) => c.type === 'PodScheduled' && c.reason === 'SchedulingGated')) status = 'SchedulingGated';
+  for (const [i, c] of (st.initContainerStatuses ?? []).entries()) {
+    const n = c.restartCount ?? 0, t = c.state?.terminated, wait = c.state?.waiting?.reason;
+    restarts += n; if (sidecar.has(c.name)) sidecarRestarts += n;
+    if (t && !t.exitCode) continue;
+    if (sidecar.has(c.name) && c.started) { if (c.ready) ready++; continue; }
+    status = `Init:${t ? ended(t) : wait && wait !== 'PodInitializing' ? wait : `${i}/${spec.initContainers?.length ?? 0}`}`;
     initializing = true; break;
   }
-  if (!initializing) {
-    let hasRunning = false;
-    for (const c of [...apps].reverse()) {
-      if (c.state === 'Waiting' && c.reason) status = c.reason;
-      else if (c.state === 'Terminated' && c.reason) status = c.reason;
-      else if (c.state === 'Terminated') status = `ExitCode:${c.exitCode}`;
-      else if (c.state === 'Running' && c.ready) hasRunning = true;
+  if (!initializing || is('Initialized')) {
+    restarts = sidecarRestarts; let running = false;
+    for (const c of [...(st.containerStatuses ?? [])].reverse()) {
+      restarts += c.restartCount ?? 0; const t = c.state?.terminated;
+      if (c.state?.waiting?.reason) status = c.state.waiting.reason;
+      else if (t) status = ended(t);
+      else if (c.ready && c.state?.running) { running = true; ready++; }
     }
-    if (status === 'Completed' && hasRunning) status = 'Running';
+    if (status === 'Completed' && running) status = is('Ready') ? 'Running' : 'NotReady';
   }
-  if (pod.metadata?.deletionTimestamp) status = st.reason === 'NodeLost' ? 'Unknown' : 'Terminating';
+  if (pod.metadata?.deletionTimestamp) { if (st.reason === 'NodeLost') status = 'Unknown'; else if (st.phase !== 'Succeeded' && st.phase !== 'Failed') status = 'Terminating'; }
 
   const conditions = (st.conditions ?? []).map((c: any) => ({ type: c.type, status: c.status, reason: c.reason, message: c.message, lastTransitionTime: c.lastTransitionTime }));
-  return { status, health: healthOf(status, readyN, apps.length, st.phase), ready: `${readyN}/${apps.length}`, restarts, containers, conditions };
+  return { status, health: healthOf(status, ready, total, st.phase), ready: `${ready}/${total}`, restarts, containers, conditions };
 }
 
-const ERR = /BackOff|Err|Error|OOMKilled|Invalid|Failed|ContainerCannotRun|DeadlineExceeded|Evicted|Unknown|ExitCode:[1-9]/;
+const ERR = /BackOff|Err|Error|OOMKilled|Invalid|Failed|ContainerCannotRun|DeadlineExceeded|Evicted|Unknown|ExitCode:[1-9]|Signal:/;
 export function healthOf(status: string, ready: number, total: number, phase?: string): Health {
   if (ERR.test(status)) return 'err';
   if (status === 'Completed' || phase === 'Succeeded') return 'idle';
@@ -87,7 +86,7 @@ export function healthOf(status: string, ready: number, total: number, phase?: s
 export function parseQuantity(q: string | number | undefined | null): number {
   if (q === undefined || q === null || q === '') return 0;
   if (typeof q === 'number') return q;
-  const m = /^([+-]?[\d.]+(?:e[+-]?\d+)?)([a-zA-Z]*)$/.exec(q.trim());
+  const m = /^([+-]?[\d.]+(?:[eE][+-]?\d+)?)([a-zA-Z]*)$/.exec(q.trim());
   if (!m) return NaN;
   const n = parseFloat(m[1]);
   const mult: Record<string, number> = { '': 1, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15, E: 1e18, Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4, Pi: 1024 ** 5, Ei: 1024 ** 6 };
