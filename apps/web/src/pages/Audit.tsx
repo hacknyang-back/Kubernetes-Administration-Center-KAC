@@ -9,7 +9,7 @@ export function Audit() {
   const { data, error, loading, refresh } = useFetch<any[]>('/audit');
   return (
     <div className="page">
-      <div className="page-head"><div className="title"><h1>KAC 감사 기록</h1><p>KAC를 통한 모든 변경·dry-run·모드 전환·Secret 표시를 기록합니다 (누가·언제·어떤 리소스·결과). Secret 값과 요청 본문은 기록하지 않습니다. 파일: <code>data/audit.jsonl</code></p></div>
+      <div className="page-head"><div className="title"><h1>KAC 감사 기록</h1><p>KAC를 통한 모든 변경·dry-run·모드 전환·Secret 표시를 기록합니다 (누가·언제·어떤 리소스·결과). Secret 값, 요청 본문, 실행한 명령의 인자, API 서버가 되돌려 준 입력값은 기록하지 않습니다. 화면에는 최근 500개가 나옵니다. 파일: <code>data/audit.jsonl</code> (0.1.0에서 쓴 줄에는 값이 남아 있을 수 있습니다)</p></div>
         <div className="actions"><button className="btn" onClick={refresh}><RefreshCw />새로고침</button></div></div>
       <ErrorBox error={error} />{loading && !data && <Loading />}
       {data && !data.length && <div className="card"><Empty title="아직 기록이 없습니다" /></div>}

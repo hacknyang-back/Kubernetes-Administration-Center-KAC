@@ -37,7 +37,7 @@ export function PodTools({ o }: { o: any }) {
         {containers.length > 1 && <select className="input sm" value={c} onChange={(e) => setC(e.target.value)} aria-label="컨테이너">{containers.map((n) => <option key={n}>{n}</option>)}</select>}
       </div>
       {!running && <div className="small muted">Pod가 Running이 아니어서 컨테이너 안에서 실행할 수 없습니다 (phase {o.status?.phase}).</div>}
-      {running && !admin && <div className="alert info"><div className="small">컨테이너 안에서 명령을 실행하는 기능이라 <b>관리 모드</b>에서만 동작합니다. 실행 내역은 감사 기록에 남고, 출력은 남지 않습니다.</div></div>}
+      {running && !admin && <div className="alert info"><div className="small">컨테이너 안에서 명령을 실행하는 기능이라 <b>관리 모드</b>에서만 동작합니다. 감사 기록에는 프로그램 이름, 옵션 이름, 경로만 남고 나머지 인자와 출력은 남지 않습니다.</div></div>}
       {tab === 'exec' && <ExecPanel ns={ns} name={name} c={c} enabled={running && admin} />}
       {tab === 'net' && <NetPanel ns={ns} name={name} c={c} enabled={running && admin} />}
       {tab === 'pf' && <PfPanel o={o} enabled={running && admin} />}

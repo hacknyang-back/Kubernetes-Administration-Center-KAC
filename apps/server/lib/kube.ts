@@ -82,8 +82,10 @@ export function loadConfig(context?: string) {
     live = next; sourcePath = source; loadError = null;
     return { ok: true, error: null };
   } catch (e: any) {
-    if (!live) loadError = e.message;
-    return { ok: false, error: e.message as string };
+    // the YAML reader shows the lines around the mistake, and a token may stand there: say where it is, not what it says
+    const why: string = e?.name === 'YAMLException' ? `kubeconfig YAML 오류 (줄 ${(e.mark?.line ?? 0) + 1}, 칸 ${(e.mark?.column ?? 0) + 1}) · invalid YAML in the kubeconfig` : e.message;
+    if (!live) loadError = why;
+    return { ok: false, error: why };
   }
 }
 

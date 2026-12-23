@@ -22,7 +22,8 @@ for (const h of [...allowedHosts]) if (LOCALHOST.test(h)) allowedHosts.add(h.rep
 const safeEq = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 
 export async function build() {
-  const app = Fastify({ logger: { level: process.env.KAC_LOG || 'warn' }, bodyLimit: 5 * 1024 * 1024 });
+  // the address of a sign-in holds the token: request logs get the path only
+  const app = Fastify({ logger: { level: process.env.KAC_LOG || 'warn', serializers: { req: (r) => ({ method: r.method, url: r.url.split('?')[0] }) } }, bodyLimit: 5 * 1024 * 1024 });
 
   app.addHook('onRequest', async (req, reply) => {
     const host = req.headers.host ?? '';

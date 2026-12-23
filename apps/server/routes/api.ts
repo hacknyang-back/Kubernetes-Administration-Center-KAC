@@ -9,6 +9,7 @@ import { kreq, kget, kstream, KubeError, loadConfig, configInfo, connected, pinC
 import { discover, resourcePath, type ApiResource } from '../lib/discovery.ts';
 import { snapshot, listEvents, findResource } from '../lib/snapshot.ts';
 import { audit, readAudit, getMode, setMode } from '../lib/store.ts';
+import { commandShape, failure, ref } from '../lib/record.ts';
 import { execOnce, probeScript, parseProbe, startForward, stopForward, stopAllForwards, listForwards } from '../lib/stream.ts';
 import { analyzeCluster, detectClusterDomain, detectKubeProxy } from '../../../packages/core/cluster.ts';
 import { tracePath } from '../../../packages/core/trace.ts';
@@ -72,11 +73,12 @@ async function mutate(o: MutateOpts) {
   if (identity.get() === undefined) await whoami(); // e.g. right after a cluster switch
   const base = { action: o.action, target: o.target, dryRun: !!o.dryRun, identity: identity.get(), context: configInfo().current };
   const id = o.dryRun ? undefined : randomUUID().slice(0, 8);
+  const secret = o.target.startsWith('Secret ');
   const lost = [id ? audit({ id, ...base, result: 'started' }) : null];
   let r: any;
   try { r = await o.fn(); }
-  catch (e: any) { audit({ id, ...base, result: 'error', status: e.status ?? e.statusCode, message: o.target.startsWith('Secret ') ? `${e.reason ?? e.code ?? 'error'} (내용은 기록하지 않음 · details not logged)` : String(e.message).replace(/, got [^]*/, ', got …').slice(0, 300) }); throw e; } // the API server may quote the value it refuses
-  lost.push(audit({ id, ...base, ...(o.outcome?.(r) ?? { result: 'ok' }), warnings: r?.warnings }));
+  catch (e: any) { audit({ id, ...base, result: 'error', status: e.status ?? e.statusCode, message: failure(e, secret) }); throw e; }
+  lost.push(audit({ id, ...base, ...(o.outcome?.(r) ?? { result: 'ok' }), warnings: secret && r?.warnings?.length ? [`경고 ${r.warnings.length}개 (내용은 기록하지 않음 · warnings not logged)`] : r?.warnings }));
   const why = lost.find(Boolean);
   return why ? { ...r, warnings: [...(r?.warnings ?? []), `KAC: 작업은 실행됐지만 감사 기록을 쓰지 못했습니다 (audit log not written): ${why}`] } : r;
 }
@@ -106,7 +108,8 @@ const drainOutcome = ({ results }: any): Outcome => {
   const done = results.filter((x: any) => x.result === 'evicted').length, all = results.length;
   return done === all ? { result: 'ok' } : done ? { result: 'partial', message: `일부만 축출 요청됨 (${done}/${all}) · partly evicted` } : { result: 'error', message: `하나도 축출하지 못함 (0/${all}) — 노드는 cordon된 상태입니다 · nothing evicted` };
 };
-const execOutcome = (r: any): Outcome => (r.exitCode === null ? { result: 'error', message: r.message ?? r.status } : { result: 'ok' });
+/** The container runtime repeats the command in its message, so only what KAC says itself is recorded. */
+const execOutcome = (r: any): Outcome => (r.exitCode === null ? { result: 'error', message: ['Timeout', 'Closed'].includes(r.status) ? r.message : '명령을 시작하지 못했거나 종료 코드를 받지 못했습니다 (no exit code)' } : { result: 'ok', message: `exit code ${r.exitCode}` });
 /** A paused Deployment accepts these changes, but nothing rolls out until it is resumed; kubectl refuses them too. */
 const refusePaused = (dep: any, what: string) => { if (dep.spec?.paused) throw new HttpError(409, 'paused', `이 Deployment는 일시 중지(paused) 상태라 ${what} 요청을 보내도 아무것도 바뀌지 않습니다. 먼저 kubectl rollout resume deployment/${dep.metadata.name} -n ${dep.metadata.namespace}`); };
 
@@ -133,9 +136,11 @@ export async function apiRoutes(app: FastifyInstance) {
     return { connected: connected() && !!version, sample: process.env.KAC_SAMPLE === '1', mode: getMode(), config: info, version, user, error };
   });
   app.post('/context', async (req: any) => {
-    const r = loadConfig(req.body?.context);
+    const context = req.body?.context ?? undefined;
+    if (context !== undefined && typeof context !== 'string') throw new HttpError(400, 'bad_context', 'context는 문자열이어야 합니다 (context must be text)');
+    const r = loadConfig(context);
     if (r.ok) { setMode('read'); stopAllForwards(); }
-    audit({ action: 'context.switch', target: req.body?.context ?? '(default)', result: r.ok ? 'ok' : 'error', message: r.error ?? undefined });
+    audit({ action: 'context.switch', target: context || '(default)', result: r.ok ? 'ok' : 'error', message: r.error ?? undefined });
     return r;
   });
   app.post('/mode', async (req: any) => {
@@ -186,9 +191,9 @@ export async function apiRoutes(app: FastifyInstance) {
   app.post('/secret/reveal', async (req: any) => {
     const { namespace, name, key } = req.body ?? {};
     const s = await kget(`/api/v1/namespaces/${encodeURIComponent(namespace)}/secrets/${encodeURIComponent(name)}`);
-    if (!(key in (s.data ?? {}))) throw new HttpError(404, 'not_found', `키 ${key}가 없습니다.`);
+    if (!Object.hasOwn(s.data ?? {}, key)) throw new HttpError(404, 'not_found', `키 ${key}가 없습니다.`);
     if (identity.get() === undefined) await whoami();
-    const lost = audit({ action: 'secret.reveal', target: `Secret ${namespace}/${name} key=${key}`, result: 'ok', identity: identity.get(), context: configInfo().current });
+    const lost = audit({ action: 'secret.reveal', target: `${ref('Secret', namespace, name)} key=${JSON.stringify(key).slice(1, -1)}`, result: 'ok', identity: identity.get(), context: configInfo().current });
     if (lost) throw new HttpError(500, 'audit_failed', `감사 기록을 쓸 수 없어 값을 보여 주지 않았습니다 (audit log not writable): ${lost}`);
     return { value: Buffer.from(s.data[key], 'base64').toString('utf8') };
   });
@@ -302,7 +307,7 @@ export async function apiRoutes(app: FastifyInstance) {
       if (o.kind === 'Secret' && JSON.stringify(o.data ?? {}).includes('<masked')) throw new HttpError(422, 'masked_secret', '마스킹된 Secret 값(<masked…>)이 포함되어 있습니다. 실제 값을 입력하거나 data 필드를 지우세요.');
       const ns = r.namespaced ? (o.metadata.namespace ?? req.body.namespace ?? 'default') : null;
       if (ns) o.metadata.namespace = ns;
-      return { o, r, ns, path: resourcePath(r, ns, o.metadata.name), target: `${o.kind} ${ns ? ns + '/' : ''}${o.metadata.name}`, name: impactConfirm(r, ns, o.metadata.name) };
+      return { o, r, ns, path: resourcePath(r, ns, o.metadata.name), target: ref(o.kind, ns, o.metadata.name), name: impactConfirm(r, ns, o.metadata.name) };
     });
     const risky = plan.filter((p) => p.name);
     mayChange({ dryRun, target: (risky.length ? risky : plan).map((p) => p.target).join(', '), confirmNeeded: [...new Set(risky.map((p) => p.name))].join(', ') || null, confirm: req.body.confirm });
@@ -331,7 +336,7 @@ export async function apiRoutes(app: FastifyInstance) {
   app.post('/delete', async (req: any) => {
     const r = await gvr(req.body); const { namespace, name, dryRun, confirm } = req.body;
     if (!name || (r.namespaced && !namespace)) throw new HttpError(422, 'invalid', '지울 객체의 이름(네임스페이스에 속하면 네임스페이스도)이 필요합니다. (name required)');
-    const target = `${r.kind} ${r.namespaced ? namespace + '/' : ''}${name}`;
+    const target = ref(r.kind, r.namespaced && namespace, name);
     const out = await mutate({ action: 'delete', target, dryRun, confirmNeeded: name, confirm, fn: () => kreq({ method: 'DELETE', path: resourcePath(r, namespace, name), query: { dryRun: dryRun ? 'All' : undefined, propagationPolicy: 'Background' } }) });
     return { accepted: out.data?.kind !== 'Status', /* the object itself = it still has to end */ warnings: out.warnings, kubectl: kubectlFor('delete', { kind: r.kind, name, namespace }) };
   });
@@ -339,14 +344,14 @@ export async function apiRoutes(app: FastifyInstance) {
   app.post('/action/scale', async (req: any) => {
     const r = await gvr(req.body); const { namespace, name, replicas, dryRun, confirm } = req.body;
     if (!Number.isInteger(replicas) || replicas < 0) throw new HttpError(422, 'invalid', 'replicas는 0 이상의 정수여야 합니다.');
-    const out = await mutate({ action: 'scale', target: `${r.kind} ${namespace}/${name} → ${replicas}`, dryRun, confirmNeeded: replicas === 0 ? name : impactConfirm(r, namespace, name), confirm,
+    const out = await mutate({ action: 'scale', target: `${ref(r.kind, r.namespaced && namespace, name)} → ${replicas}`, dryRun, confirmNeeded: replicas === 0 ? name : impactConfirm(r, namespace, name), confirm,
       fn: () => kreq({ method: 'PATCH', path: resourcePath(r, namespace, name) + '/scale', body: { spec: { replicas } }, contentType: 'application/merge-patch+json', query: { fieldManager: FIELD_MANAGER, dryRun: dryRun ? 'All' : undefined } }) });
     return { accepted: true, warnings: out.warnings, kubectl: kubectlFor('scale', { kind: r.kind, name, namespace, replicas }) };
   });
   app.post('/action/restart', async (req: any) => {
     const r = await gvr(req.body); const { namespace, name, dryRun, confirm } = req.body;
     if (!['Deployment', 'StatefulSet', 'DaemonSet'].includes(r.kind)) throw new HttpError(422, 'unsupported', `${r.kind}는 rollout restart를 지원하지 않습니다.`);
-    const out = await mutate({ action: 'restart', target: `${r.kind} ${namespace}/${name}`, dryRun, confirmNeeded: impactConfirm(r, namespace, name), confirm,
+    const out = await mutate({ action: 'restart', target: ref(r.kind, r.namespaced && namespace, name), dryRun, confirmNeeded: impactConfirm(r, namespace, name), confirm,
       fn: async () => { if (r.kind === 'Deployment') refusePaused(await kget(resourcePath(r, namespace, name)), '재시작'); return kreq({ method: 'PATCH', path: resourcePath(r, namespace, name), body: restartPatch(), contentType: 'application/strategic-merge-patch+json', query: { fieldManager: FIELD_MANAGER, dryRun: dryRun ? 'All' : undefined } }); } });
     return { accepted: true, warnings: out.warnings, kubectl: kubectlFor('restart', { kind: r.kind, name, namespace }) };
   });
@@ -357,10 +362,11 @@ export async function apiRoutes(app: FastifyInstance) {
   });
   app.post('/action/rollback', async (req: any) => {
     const { namespace, name, revision, dryRun, confirm } = req.body;
-    const out = await mutate({ action: 'rollback', target: `Deployment ${namespace}/${name}${revision ? ` → rev ${revision}` : ''}`, dryRun, confirmNeeded: SYSTEM_NS.has(namespace) ? name : null, confirm, fn: async () => {
+    if (revision && !(Number.isInteger(revision) && revision > 0)) throw new HttpError(422, 'invalid', 'revision은 1 이상의 정수여야 합니다. (revision must be a positive integer)');
+    const out = await mutate({ action: 'rollback', target: `${ref('Deployment', namespace, name)}${revision ? ` → rev ${revision}` : ''}`, dryRun, outcome: (r) => ({ result: 'ok', message: `rev ${r.revision}` }), confirmNeeded: SYSTEM_NS.has(namespace) ? name : null, confirm, fn: async () => {
       const [dep, rss] = await Promise.all([kget(`/apis/apps/v1/namespaces/${seg(namespace)}/deployments/${seg(name)}`), kget(`/apis/apps/v1/namespaces/${seg(namespace)}/replicasets`)]);
       refusePaused(dep, '되돌리기');
-      const p = rollbackPatch(dep, rss.items, revision ? +revision : undefined);
+      const p = rollbackPatch(dep, rss.items, revision || undefined);
       const res = await kreq({ method: 'PATCH', path: `/apis/apps/v1/namespaces/${seg(namespace)}/deployments/${seg(name)}`, body: p.patch, contentType: 'application/json-patch+json', query: { fieldManager: FIELD_MANAGER, dryRun: dryRun ? 'All' : undefined } });
       return { ...res, revision: p.revision };
     } });
@@ -369,7 +375,7 @@ export async function apiRoutes(app: FastifyInstance) {
 
   app.post('/action/cordon', async (req: any) => {
     const { name, on, dryRun } = req.body;
-    const out = await mutate({ action: on ? 'cordon' : 'uncordon', target: `Node ${name}`, dryRun,
+    const out = await mutate({ action: on ? 'cordon' : 'uncordon', target: ref('Node', null, name), dryRun,
       fn: () => kreq({ method: 'PATCH', path: `/api/v1/nodes/${encodeURIComponent(name)}`, body: { spec: { unschedulable: on ? true : null } }, contentType: 'application/merge-patch+json', query: { fieldManager: FIELD_MANAGER, dryRun: dryRun ? 'All' : undefined } }) });
     return { warnings: out.warnings, kubectl: kubectlFor(on ? 'cordon' : 'uncordon', { kind: 'Node', name }) };
   });
@@ -380,13 +386,13 @@ export async function apiRoutes(app: FastifyInstance) {
   });
   app.post('/drain', async (req: any) => {
     const { name, opts, confirm } = req.body;
-    const made = await mutate({ action: 'drain', target: `Node ${name}`, confirmNeeded: name, confirm, outcome: drainOutcome, fn: async () => {
+    const made = await mutate({ action: 'drain', target: ref('Node', null, name), confirmNeeded: name, confirm, outcome: drainOutcome, fn: async () => {
       const read = async () => { const [pods, pdbs] = await Promise.all([kget('/api/v1/pods', { fieldSelector: `spec.nodeName=${name}` }), kget('/apis/policy/v1/poddisruptionbudgets')]); return planDrain(name, pods.items, pdbs.items, opts as DrainOpts); };
       const refuse = (n: number, more = '') => { throw new HttpError(409, 'drain_blocked', `진행할 수 없는 Pod ${n}개가 있습니다. 미리보기에서 옵션을 확인하세요.${more}`); };
       const before = await read(); if (before.blocked) refuse(before.blocked);
       await kreq({ method: 'PATCH', path: `/api/v1/nodes/${encodeURIComponent(name)}`, body: { spec: { unschedulable: true } }, contentType: 'application/merge-patch+json', query: { fieldManager: FIELD_MANAGER } });
       const cordoned = ' 노드는 이미 cordon되었습니다. (node already cordoned)';
-      const plan = await read().catch((e) => { e.message += cordoned; throw e; }); if (plan.blocked) refuse(plan.blocked, cordoned); // a Pod may have been placed until the cordon
+      const plan = await read().catch((e) => { e.message += cordoned; e.note = cordoned; throw e; }); if (plan.blocked) refuse(plan.blocked, cordoned); // a Pod may have been placed until the cordon
       const results: any[] = [];
       for (const it of plan.items.filter((i) => i.action === 'evict')) {
         try { await kreq({ method: 'POST', path: `/api/v1/namespaces/${seg(it.namespace)}/pods/${seg(it.name)}/eviction`, body: evictionBody(it.namespace, it.name) }); results.push({ ...it, result: 'evicted' }); }
@@ -417,14 +423,14 @@ export async function apiRoutes(app: FastifyInstance) {
     const { namespace, name, container, command, confirm } = req.body ?? {};
     if (!Array.isArray(command) || !command.length || command.some((x: any) => typeof x !== 'string') || command.join(' ').length > 2000) throw new HttpError(400, 'bad_command', 'command는 문자열 배열이어야 합니다 (최대 2000자)');
     const c = await runnablePod(namespace, name, container);
-    return mutate({ action: 'pod.exec', target: `Pod ${namespace}/${name} [${c}] $ ${command.join(' ').slice(0, 200)}`, confirmNeeded: namespace === 'kube-system' ? name : null, confirm,
+    return mutate({ action: 'pod.exec', target: `${ref('Pod', namespace, name)} [${c}] $ ${commandShape(command)}`, confirmNeeded: namespace === 'kube-system' ? name : null, confirm,
       outcome: execOutcome, fn: async () => ({ container: c, ...(await execOnce(namespace, name, c, command)) }) });
   });
   app.post('/netcheck', async (req: any) => {
     const { src, host, port } = req.body ?? {};
     const c = await runnablePod(src?.namespace, src?.name, src?.container);
     let script: string[]; try { script = probeScript(String(host ?? ''), Number(port)); } catch (e: any) { throw new HttpError(400, 'bad_target', e.message); }
-    return mutate({ action: 'pod.netcheck', target: `Pod ${src.namespace}/${src.name} → ${host}:${port}`, confirmNeeded: src.namespace === 'kube-system' ? src.name : null, confirm: req.body?.confirm,
+    return mutate({ action: 'pod.netcheck', target: `${ref('Pod', src.namespace, src.name)} → ${host}:${Number(port)}`, confirmNeeded: src.namespace === 'kube-system' ? src.name : null, confirm: req.body?.confirm,
       fn: async () => { const r = await execOnce(src.namespace, src.name, c, script, 12000); return { container: c, host, port: Number(port), ms: r.ms, ...parseProbe(r) }; } });
   });
   app.get('/portforwards', async () => ({ forwards: listForwards() }));
@@ -432,11 +438,11 @@ export async function apiRoutes(app: FastifyInstance) {
     const { namespace, name, port } = req.body ?? {};
     const p = Number(port); if (!Number.isInteger(p) || p < 1 || p > 65535) throw new HttpError(400, 'bad_port', '포트는 1–65535 정수여야 합니다');
     await runnablePod(namespace, name);
-    return mutate({ action: 'pod.portforward', target: `Pod ${namespace}/${name}:${p} → loopback`, fn: () => startForward(namespace, name, p) });
+    return mutate({ action: 'pod.portforward', target: `${ref('Pod', namespace, name)}:${p} → loopback`, fn: () => startForward(namespace, name, p) });
   });
   app.post('/portforward/stop', async (req: any) => {
-    const ok = stopForward(String(req.body?.id ?? ''));
-    audit({ action: 'pod.portforward.stop', target: String(req.body?.id), result: ok ? 'ok' : 'error', identity: identity.get(), context: configInfo().current });
+    const id = String(req.body?.id ?? ''), ok = stopForward(id);
+    if (ok) audit({ action: 'pod.portforward.stop', target: id, result: 'ok', identity: identity.get(), context: configInfo().current });
     return { ok };
   });
   app.get('/logs', async (req: any, reply: FastifyReply) => {
