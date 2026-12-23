@@ -18,6 +18,9 @@
 
 </div>
 
+> [!CAUTION]
+> **보안 공지 (2026-12-23)**: 0.1.0과 그 뒤의 `main`에 있던 보안 문제를 [v0.2.0](CHANGELOG.md)에서 고쳤습니다. `deploy/rbac/kac-readonly.yaml`을 클러스터에 적용한 적이 있다면 **다시 적용하고 토큰을 새로 발급하세요.** 그 계정은 읽기 전용이 아니었습니다. [업데이트 뒤에 할 일](CHANGELOG.md#업데이트-뒤에-할-일)
+
 > [!IMPORTANT]
 > **이 README의 모든 화면은 샘플 모드입니다.** KAC에 내장된 가짜 API 서버(Control Plane 1 + Worker 3)의 예시 데이터이며, 앱 상단에도 **샘플 데이터** 띠가 항상 표시됩니다. 교육 레슨은 브라우저 안의 시뮬레이터에서 동작합니다. **실제 Kubernetes 클러스터에서의 검증은 아직 별도로 남아 있습니다.**
 
@@ -173,15 +176,15 @@ KAC_KUBECONFIG="$HOME/.kube/kac-config" npm start
 
 | 구분 | 상태 |
 | --- | --- |
-| 단위·API 테스트 | ✅ **295개** 통과 (7차 개발 기록 기준) |
-| 샘플 모드 화면 검사 | ✅ **72개** 통과 (7차 개발 기록 기준) |
-| 모의 API 서버 동선 검사 | ✅ **53개** 통과 (7차 개발 기록 기준) |
+| 단위·API 테스트 | ✅ **346개** 통과 (v0.2.0) |
+| 샘플 모드 화면 검사 | ✅ **72개** 통과 (7차 기준, v0.2.0 보안 수정 뒤에는 ⏳ 다시 실행하지 않음) |
+| 모의 API 서버 동선 검사 | ✅ **53개** 통과 (7차 기준, v0.2.0 보안 수정 뒤에는 ⏳ 다시 실행하지 않음) |
 | 실제 API Server의 인증·인가 | ⏳ 실클러스터 검증 예정 |
 | CNI의 NetworkPolicy 집행 | ⏳ 실클러스터 검증 예정 |
 | CSI의 볼륨 처리 | ⏳ 실클러스터 검증 예정 |
 | Pod exec · port-forward | ⏳ 실클러스터 검증 예정 |
 
-자세한 내용은 [기능별 검증 기록](docs/VERIFICATION.md)과 [설계 결정 기록(ADR)](docs/adr/)을 참고하세요. 바뀐 점은 [CHANGELOG](CHANGELOG.md), 지금 상태와 남은 일은 [PROJECT_STATUS](PROJECT_STATUS.md)에 있습니다.
+자세한 내용은 [기능별 검증 기록](docs/VERIFICATION.md)과 [설계 결정 기록(ADR)](docs/adr/)을 참고하세요. 아직 확인하지 않은 것은 [직접 확인할 항목](docs/TO_VERIFY.md), 바뀐 점은 [CHANGELOG](CHANGELOG.md), 지금 상태와 남은 일은 [PROJECT_STATUS](PROJECT_STATUS.md)에 있습니다.
 
 ---
 

@@ -1,0 +1,58 @@
+# 직접 확인할 항목 — v0.2.0
+
+작성 2026-12-23. 확인 예정: 2027년 2~3월, 한 번에.
+
+v0.2.0의 시험은 브라우저와 클러스터가 없는 컨테이너에서 가짜 API 서버로 했습니다. 아래는 **실행하지 않았습니다(NOT RUN)**. 결과를 적기 전에는 통과로 보지 않습니다. 실행한 것의 결과는 [VERIFICATION.md](VERIFICATION.md)의 8차에 있습니다.
+
+## 준비
+
+- 운영에 쓰지 않는 시험용 클러스터와 관리자 kubeconfig, Node.js 22.18 이상
+- `npm ci && npm run build`
+
+## 자동 검사
+
+| # | 할 일 | 나와야 하는 것 | 결과 |
+|---|---|---|---|
+| 1 | `npm test && npm run typecheck` | 346개 통과, 오류 0 | NOT RUN (VM) |
+| 2 | `npx playwright install chromium` 뒤 `node tests/e2e/flows.ts` | 모든 동선 통과 | NOT RUN |
+| 3 | 한 터미널에서 `npm run sample`, 다른 터미널에서 `npm run e2e` | 콘솔 오류 없이 끝남 | NOT RUN |
+| 4 | `npm run check-refs` | 모든 링크가 응답 | NOT RUN (컨테이너에서는 외부 접속이 막혀 실패) |
+
+## 읽기 전용 계정
+
+`kubectl apply -f deploy/rbac/kac-readonly.yaml` 뒤에 확인합니다. `SA=system:serviceaccount:kac-system:kac-viewer`
+
+| # | 할 일 | 나와야 하는 것 | 결과 |
+|---|---|---|---|
+| 5 | `kubectl auth can-i get secrets -A --as=$SA` | `no` | NOT RUN |
+| 6 | `kubectl auth can-i get nodes --subresource=proxy --as=$SA` | `no` | NOT RUN |
+| 7 | `kubectl auth can-i list pods -A --as=$SA` | `yes` | NOT RUN |
+| 8 | 그 계정으로 KAC에 연결해 화면 둘러보기 | Secret 목록과 노드 로그만 “권한 없음”, 나머지는 보임 | NOT RUN |
+| 9 | 예전 토큰이 있다면 ServiceAccount를 지우고 다시 만든 뒤 예전 토큰으로 `kubectl get pods` | 인증 거절 | NOT RUN |
+
+## 포워딩, 이름, 명령 복사
+
+| # | 할 일 | 나와야 하는 것 | 결과 |
+|---|---|---|---|
+| 10 | 관리 모드에서 포워딩을 열고 `ss -ltn` 보기 | 포트가 `127.0.0.2`에만 있고 화면의 링크가 열림 | NOT RUN |
+| 11 | 평소 이름의 Deployment로 지표 보기, 되돌리기, 삭제 | 예전과 똑같이 동작 | NOT RUN |
+| 12 | `kubectl create clusterrole 'kac-test;echo hi' --verb=get --resource=pods` 뒤 KAC에서 그 객체의 kubectl 명령 보기 | 이름이 작은따옴표로 감싸짐. 확인 뒤 `kubectl delete clusterrole 'kac-test;echo hi'` | NOT RUN |
+
+## 감사 기록
+
+| # | 할 일 | 나와야 하는 것 | 결과 |
+|---|---|---|---|
+| 13 | Pod에서 `cat /etc/resolv.conf` 실행 뒤 감사 기록 보기 | 명령이 그대로 보이고 `exit code 0` | NOT RUN |
+| 14 | Pod에서 `sh -c "echo test-value"` 실행 뒤 `grep test-value data/audit.jsonl` | 아무것도 나오지 않고, 화면에는 `sh -c •••` | NOT RUN |
+| 15 | 환경 변수 값을 숫자로 적은 Deployment를 적용 | 적용 화면에는 이유가 나오고, 감사 기록에는 이유와 필드만 남음 | NOT RUN |
+| 16 | 거절하는 정책(웹훅)이 있는 클러스터에서 거절되는 객체 적용 | 감사 기록에 웹훅 이름만 남음 | NOT RUN |
+| 17 | 이력이 2개 이상인 Deployment 되돌리기 | 감사 기록의 `rev` 번호가 실제로 돌아간 리비전과 같음 | NOT RUN |
+| 18 | 예전 `data/audit.jsonl`을 둔 채 감사 기록 화면 열기 | 오류 없이 나옴 | NOT RUN |
+
+## 업데이트
+
+| # | 할 일 | 나와야 하는 것 | 결과 |
+|---|---|---|---|
+| 19 | KAC를 끄고 `data/token`을 지운 뒤 다시 켜기 | 예전 주소와 열려 있던 화면은 거절, 새 주소는 로그인됨 | NOT RUN |
+
+실제 클러스터에서 처음 확인하는 기능 전체는 [실클러스터 검증 절차](VERIFICATION.md#실클러스터-검증-절차-클러스터-준비-후)를 따릅니다.
