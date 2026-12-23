@@ -44,8 +44,8 @@ const kept = perCluster<Map<string, KEvent & { retained?: boolean }>>();
 /** A refused list throws, or is noted in `unavailable` when the caller can go on without events. */
 export async function listEvents(ns?: string | null, unavailable?: Record<string, string>): Promise<(KEvent & { retained?: boolean })[]> {
   let items: any[] = [];
-  try { items = (await kget(ns ? `/apis/events.k8s.io/v1/namespaces/${ns}/events` : '/apis/events.k8s.io/v1/events')).items; }
-  catch { try { items = (await kget(ns ? `/api/v1/namespaces/${ns}/events` : '/api/v1/events')).items; } catch (e: any) { if (!unavailable) throw e; unavailable.events = e instanceof KubeError ? e.kind : 'error'; } }
+  try { items = (await kget(ns ? `/apis/events.k8s.io/v1/namespaces/${encodeURIComponent(ns)}/events` : '/apis/events.k8s.io/v1/events')).items; }
+  catch { try { items = (await kget(ns ? `/api/v1/namespaces/${encodeURIComponent(ns)}/events` : '/api/v1/events')).items; } catch (e: any) { if (!unavailable) throw e; unavailable.events = e instanceof KubeError ? e.kind : 'error'; } }
   const seen = kept.get() ?? new Map<string, KEvent & { retained?: boolean }>(); kept.set(seen);
   const live = new Set<string>();
   for (const e of items) { const n = normalizeEvent(e); live.add(n.uid); seen.set(n.uid, n); }

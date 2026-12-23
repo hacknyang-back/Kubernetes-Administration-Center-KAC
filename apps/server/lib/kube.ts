@@ -104,7 +104,11 @@ export function configInfo() {
 
 export type Req = { method?: string; path: string; query?: Record<string, any>; body?: any; contentType?: string; timeoutMs?: number; accept?: string; signal?: AbortSignal };
 
+// A path is built from names that arrive with the request. `..`, `?` or `#` in one of them would silently point the call at
+// another API path (unmasked Secrets, a namespace without its typed confirmation), so such a path is never sent.
+const BAD_PATH = /[?#\\\s]|(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i;
 function buildUrl(path: string, query?: Record<string, any>) {
+  if (BAD_PATH.test(path)) throw new KubeError(400, 'bad_path', '이름이나 네임스페이스에 쓸 수 없는 문자가 있습니다. (invalid name in the request)');
   const kc = kubeConfig();
   if (!kc) throw new KubeError(0, 'no_config', loadError ?? '클러스터에 연결되지 않았습니다.');
   const server = kc.getCurrentCluster()!.server.replace(/\/$/, '');

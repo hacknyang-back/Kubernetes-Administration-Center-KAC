@@ -25,6 +25,8 @@ import { rbacGraph } from '../../../packages/core/rbac.ts';
 
 const SYSTEM_NS = new Set(['kube-system', 'kube-public', 'kube-node-lease']);
 const RBAC_KINDS = new Set(['Role', 'ClusterRole', 'RoleBinding', 'ClusterRoleBinding']);
+/** One name inside an API path. */
+const seg = (x: any) => encodeURIComponent(String(x ?? ''));
 const MASK = (n: number) => `<masked: ${n} bytes>`;
 
 // ── helpers
@@ -241,7 +243,7 @@ export async function apiRoutes(app: FastifyInstance) {
   });
   app.post('/netpol/simulate', async (req: any) => {
     const { src, dst, port, protocol } = req.body ?? {};
-    const [a, b, { nps, nsLabels }] = await Promise.all([kget(`/api/v1/namespaces/${src.namespace}/pods/${src.name}`), kget(`/api/v1/namespaces/${dst.namespace}/pods/${dst.name}`), policiesOf([src.namespace, dst.namespace])]);
+    const [a, b, { nps, nsLabels }] = await Promise.all([kget(`/api/v1/namespaces/${seg(src.namespace)}/pods/${seg(src.name)}`), kget(`/api/v1/namespaces/${seg(dst.namespace)}/pods/${seg(dst.name)}`), policiesOf([src.namespace, dst.namespace])]);
     return { verdict: evaluateTraffic(nps, nsLabels, a, b, port ? +port : undefined, protocol || 'TCP'), enforcement: cniCache.get() ?? null };
   });
   // derived connectivity between the pods of one namespace (port-agnostic: "any port allowed?")
@@ -350,16 +352,16 @@ export async function apiRoutes(app: FastifyInstance) {
   });
   app.get('/history', async (req: any) => {
     const { namespace, name } = req.query;
-    const [dep, rss] = await Promise.all([kget(`/apis/apps/v1/namespaces/${namespace}/deployments/${name}`), kget(`/apis/apps/v1/namespaces/${namespace}/replicasets`)]);
+    const [dep, rss] = await Promise.all([kget(`/apis/apps/v1/namespaces/${seg(namespace)}/deployments/${seg(name)}`), kget(`/apis/apps/v1/namespaces/${seg(namespace)}/replicasets`)]);
     return { revisionHistoryLimit: dep.spec?.revisionHistoryLimit ?? 10, current: +(dep.metadata.annotations?.['deployment.kubernetes.io/revision'] ?? 0), history: deploymentHistory(dep, rss.items).map(({ rs, ...h }) => h) };
   });
   app.post('/action/rollback', async (req: any) => {
     const { namespace, name, revision, dryRun, confirm } = req.body;
     const out = await mutate({ action: 'rollback', target: `Deployment ${namespace}/${name}${revision ? ` → rev ${revision}` : ''}`, dryRun, confirmNeeded: SYSTEM_NS.has(namespace) ? name : null, confirm, fn: async () => {
-      const [dep, rss] = await Promise.all([kget(`/apis/apps/v1/namespaces/${namespace}/deployments/${name}`), kget(`/apis/apps/v1/namespaces/${namespace}/replicasets`)]);
+      const [dep, rss] = await Promise.all([kget(`/apis/apps/v1/namespaces/${seg(namespace)}/deployments/${seg(name)}`), kget(`/apis/apps/v1/namespaces/${seg(namespace)}/replicasets`)]);
       refusePaused(dep, '되돌리기');
       const p = rollbackPatch(dep, rss.items, revision ? +revision : undefined);
-      const res = await kreq({ method: 'PATCH', path: `/apis/apps/v1/namespaces/${namespace}/deployments/${name}`, body: p.patch, contentType: 'application/json-patch+json', query: { fieldManager: FIELD_MANAGER, dryRun: dryRun ? 'All' : undefined } });
+      const res = await kreq({ method: 'PATCH', path: `/apis/apps/v1/namespaces/${seg(namespace)}/deployments/${seg(name)}`, body: p.patch, contentType: 'application/json-patch+json', query: { fieldManager: FIELD_MANAGER, dryRun: dryRun ? 'All' : undefined } });
       return { ...res, revision: p.revision };
     } });
     return { accepted: true, revision: out.revision, warnings: out.warnings, kubectl: kubectlFor('rollback', { kind: 'Deployment', name, namespace, revision }) };
@@ -387,7 +389,7 @@ export async function apiRoutes(app: FastifyInstance) {
       const plan = await read().catch((e) => { e.message += cordoned; throw e; }); if (plan.blocked) refuse(plan.blocked, cordoned); // a Pod may have been placed until the cordon
       const results: any[] = [];
       for (const it of plan.items.filter((i) => i.action === 'evict')) {
-        try { await kreq({ method: 'POST', path: `/api/v1/namespaces/${it.namespace}/pods/${it.name}/eviction`, body: evictionBody(it.namespace, it.name) }); results.push({ ...it, result: 'evicted' }); }
+        try { await kreq({ method: 'POST', path: `/api/v1/namespaces/${seg(it.namespace)}/pods/${seg(it.name)}/eviction`, body: evictionBody(it.namespace, it.name) }); results.push({ ...it, result: 'evicted' }); }
         catch (e: any) { results.push(e.status === 404 ? { ...it, result: 'evicted', message: '이미 없는 Pod (already gone)' } : { ...it, result: e.status === 429 ? 'pdb_blocked' : 'error', message: e.message }); }
       }
       return { cordoned: true, results, warnings: [], accepted: true };
@@ -396,7 +398,7 @@ export async function apiRoutes(app: FastifyInstance) {
   });
   app.get('/daemonset-placement', async (req: any) => {
     const { namespace, name } = req.query;
-    const [ds, nodes, pods] = await Promise.all([kget(`/apis/apps/v1/namespaces/${namespace}/daemonsets/${name}`), kget('/api/v1/nodes'), kget(`/api/v1/namespaces/${namespace}/pods`)]);
+    const [ds, nodes, pods] = await Promise.all([kget(`/apis/apps/v1/namespaces/${seg(namespace)}/daemonsets/${seg(name)}`), kget('/api/v1/nodes'), kget(`/api/v1/namespaces/${seg(namespace)}/pods`)]);
     return daemonSetPlacement(ds, nodes.items, pods.items);
   });
 
@@ -463,7 +465,7 @@ export async function apiRoutes(app: FastifyInstance) {
     if (!g) return { available: false, reason: 'metrics.k8s.io API 미설치 (metrics-server 등 구현체 필요)' };
     const v = g.versions.includes('v1') ? 'v1' : g.preferred;
     try {
-      const [nodes, pods] = await Promise.all([kget(`/apis/metrics.k8s.io/${v}/nodes`), kget(req.query.namespace ? `/apis/metrics.k8s.io/${v}/namespaces/${req.query.namespace}/pods` : `/apis/metrics.k8s.io/${v}/pods`)]);
+      const [nodes, pods] = await Promise.all([kget(`/apis/metrics.k8s.io/${v}/nodes`), kget(req.query.namespace ? `/apis/metrics.k8s.io/${v}/namespaces/${seg(req.query.namespace)}/pods` : `/apis/metrics.k8s.io/${v}/pods`)]);
       return { available: true, version: v, nodes: nodes.items, pods: pods.items };
     } catch (e: any) { if (e.status === 403) throw e; return { available: false, version: v, reason: `metrics.k8s.io/${v} 응답 실패: ${e.message}` }; }
   });
