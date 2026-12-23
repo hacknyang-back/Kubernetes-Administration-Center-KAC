@@ -50,8 +50,11 @@ export function parseProbe(r: ExecResult) {
   return { result: m[1] === 'notool' ? ('no-tool' as const) : (m[1] as 'open' | 'closed'), tool: m[2] ?? null, detail: m[1] === 'notool' ? '컨테이너 이미지에 nc/bash/wget/curl이 없어 검사할 수 없습니다 (distroless 등)' : '' };
 }
 
-// ── port-forward: a 127.0.0.1 listener; every TCP connection opens its own WebSocket stream (like kubectl)
-export type Forward = { id: string; namespace: string; pod: string; port: number; localPort: number; started: string; connections: number };
+// ── port-forward: a loopback listener; every TCP connection opens its own WebSocket stream (like kubectl)
+// Not on 127.0.0.1, where KAC lives: cookies ignore ports, so a Pod's page that moves itself from localhost to 127.0.0.1:<port>
+// would be sent KAC's token. On another loopback address there is nothing for it to move to.
+export const FORWARD_HOSTS = ['127.0.0.2', '::1']; // macOS has no 127.0.0.2 unless it is added, so ::1 is next
+export type Forward = { id: string; namespace: string; pod: string; port: number; /** as written in an address: 127.0.0.2 or [::1] */ localHost: string; localPort: number; started: string; connections: number };
 const forwards = new Map<string, { f: Forward; server: net.Server; socks: Set<net.Socket> }>();
 export const listForwards = () => [...forwards.values()].map((x) => x.f);
 export async function startForward(namespace: string, pod: string, port: number): Promise<Forward> {
@@ -71,9 +74,15 @@ export async function startForward(namespace: string, pod: string, port: number)
     }, () => sock.destroy());
     sock.on('error', () => {});
   });
-  await new Promise<void>((res, rej) => { server.once('error', rej); server.listen(0, '127.0.0.1', () => res()); });
+  let bound = '';
+  for (const h of FORWARD_HOSTS) {
+    const failed = await new Promise<any>((res) => { const no = (e: any) => res(e); server.once('error', no); server.listen(0, h, () => { server.off('error', no); res(null); }); });
+    if (!failed) { bound = h; break; }
+    if (failed.code !== 'EADDRNOTAVAIL' && failed.code !== 'EAFNOSUPPORT') throw failed;
+  }
+  if (!bound) throw new Error(`포워딩에 쓸 루프백 주소(${FORWARD_HOSTS.join(', ')})가 이 컴퓨터에 없습니다 (no loopback address besides 127.0.0.1)`);
   if (!clusterIsLive()) { server.close(); throw new Error('클러스터가 바뀌어 포트를 열지 않았습니다 (cluster changed, port not opened)'); } // stopAllForwards() already ran
-  const f: Forward = { id, namespace, pod, port, localPort: (server.address() as net.AddressInfo).port, started: new Date().toISOString(), connections: 0 };
+  const f: Forward = { id, namespace, pod, port, localHost: bound.includes(':') ? `[${bound}]` : bound, localPort: (server.address() as net.AddressInfo).port, started: new Date().toISOString(), connections: 0 };
   forwards.set(id, { f, server, socks });
   return f;
 }

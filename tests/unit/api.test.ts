@@ -191,7 +191,7 @@ describe('writes: read-only mode, dry-run, confirm, audit', () => {
     if (sys) expect((await post('/api/exec', { namespace: 'kube-system', name: sys.metadata.name, command: ['ls'] })).statusCode).toBe(428);
     const f = (await post('/api/portforward', { ...pod, port: 80 })).json();
     expect(f.localPort).toBeGreaterThan(0);
-    const body = await new Promise<string>((res, rej) => http.get(`http://127.0.0.1:${f.localPort}/`, (rs) => { let b = ''; rs.on('data', (c) => (b += c)); rs.on('end', () => res(b)); }).on('error', rej));
+    const body = await new Promise<string>((res, rej) => http.get(`http://${f.localHost}:${f.localPort}/`, (rs) => { let b = ''; rs.on('data', (c) => (b += c)); rs.on('end', () => res(b)); }).on('error', rej));
     expect(body).toContain('hello from web-6d4cf56db6-k7x2p:80');
     expect((await get('/api/portforwards')).json().forwards).toHaveLength(1);
     expect((await post('/api/portforward/stop', { id: f.id })).json().ok).toBe(true);

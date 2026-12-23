@@ -432,7 +432,7 @@ export async function apiRoutes(app: FastifyInstance) {
     const { namespace, name, port } = req.body ?? {};
     const p = Number(port); if (!Number.isInteger(p) || p < 1 || p > 65535) throw new HttpError(400, 'bad_port', '포트는 1–65535 정수여야 합니다');
     await runnablePod(namespace, name);
-    return mutate({ action: 'pod.portforward', target: `Pod ${namespace}/${name}:${p} → 127.0.0.1`, fn: () => startForward(namespace, name, p) });
+    return mutate({ action: 'pod.portforward', target: `Pod ${namespace}/${name}:${p} → loopback`, fn: () => startForward(namespace, name, p) });
   });
   app.post('/portforward/stop', async (req: any) => {
     const ok = stopForward(String(req.body?.id ?? ''));

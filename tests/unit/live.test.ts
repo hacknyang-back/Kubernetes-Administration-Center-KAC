@@ -88,7 +88,7 @@ describe('exec and port-forward', () => {
     const r = await stream.execOnce(D, 'db-0', 'postgres', ['hostname'], 300); expect(r.status).toBe('Timeout'); await until(() => sock.destroyed || sock.readableEnded, 2000);
   });
   it('stopping a forward also ends its open connections', async () => {
-    const f = await stream.startForward(D, 'db-0', 5432); const s = net.connect(f.localPort, '127.0.0.1'); let closed = false; s.on('close', () => { closed = true; }); s.on('error', () => {});
+    const f = await stream.startForward(D, 'db-0', 5432); const s = net.connect(f.localPort, f.localHost.replace(/[[\]]/g, '')); let closed = false; s.on('close', () => { closed = true; }); s.on('error', () => {});
     await until(() => f.connections === 1); await wait(100); expect(closed).toBe(false); stream.stopForward(f.id); await until(() => closed, 1000);
   });
 });

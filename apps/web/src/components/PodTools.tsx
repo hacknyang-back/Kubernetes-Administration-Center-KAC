@@ -123,15 +123,15 @@ function PfPanel({ o, enabled }: { o: any; enabled: boolean }) {
   const stop = async (id: string) => { await post('/portforward/stop', { id }).catch(setErr); list.refresh(); };
   return (
     <div className="stack" style={{ gap: 6 }}>
-      <div className="small">KAC 서버가 있는 컴퓨터의 <code>127.0.0.1</code>에 임시 포트를 열고, 그 포트로 들어온 연결을 Pod의 포트로 전달합니다 <Src s="observed" />. 브라우저가 KAC와 같은 컴퓨터에 있을 때 바로 열 수 있습니다.</div>
+      <div className="small">KAC 서버가 있는 컴퓨터의 루프백 주소(<code>127.0.0.2</code>, 없으면 <code>[::1]</code>)에 임시 포트를 열고, 그 포트로 들어온 연결을 Pod의 포트로 전달합니다 <Src s="observed" />. 브라우저가 KAC와 같은 컴퓨터에 있을 때 바로 열 수 있습니다.</div>
       <div className="row">
         {ports.length > 0 && <select className="input sm" value="" onChange={(e) => e.target.value && setPort(e.target.value)} aria-label="컨테이너 포트"><option value="">선언된 포트…</option>{ports.map((p) => <option key={p.port} value={p.port}>{p.port}{p.name ? ` (${p.name})` : ''}</option>)}</select>}
         <input className="input mono" style={{ width: 90 }} value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} aria-label="Pod 포트" />
         <BusyButton className="btn primary sm" disabled={!enabled || !port} onClick={start}><Cable />포워딩 시작</BusyButton>
       </div>
       <ErrorBox error={err} what="포트 포워딩" />
-      {/* localhost, never 127.0.0.1: cookies ignore ports, so on KAC's own name the Pod's page would receive its token */}
-      {mine.map((f: any) => <div key={f.id} className="row pf-row"><Health h="ok">열림</Health><a className="mono" href={`http://localhost:${f.localPort}/`} target="_blank" rel="noreferrer">localhost:{f.localPort}<ExternalLink size={12} /></a><span className="small muted">→ Pod :{f.port} · 연결 {f.connections}회</span><span className="grow" /><button className="btn sm" onClick={() => stop(f.id)}><Square />중지</button></div>)}
+      {/* never 127.0.0.1: cookies ignore ports, so on KAC's own address the Pod's page would receive its token (see startForward) */}
+      {mine.map((f: any) => <div key={f.id} className="row pf-row"><Health h="ok">열림</Health><a className="mono" href={`http://${f.localHost}:${f.localPort}/`} target="_blank" rel="noreferrer">{f.localHost}:{f.localPort}<ExternalLink size={12} /></a><span className="small muted">→ Pod :{f.port} · 연결 {f.connections}회</span><span className="grow" /><button className="btn sm" onClick={() => stop(f.id)}><Square />중지</button></div>)}
       <Cmd cmd={`kubectl port-forward pod/${o.metadata.name} -n ${o.metadata.namespace} :${port}`} />
       <div className="small muted">KAC를 다시 시작하거나 클러스터 연결을 바꾸면 모든 포워딩이 닫힙니다. 최대 10개.</div>
     </div>
