@@ -26,6 +26,14 @@ rules:
 - apiGroups: ["policy"]
   resources: ["poddisruptionbudgets"]
   verbs: ["get", "list"]
+---
+# KAC의 노드 로그 조회에만 필요합니다. 주의: nodes/proxy는 get만으로도 그 노드의 모든 Pod에서 명령을 실행할 수 있어
+# 사실상 클러스터 관리자 권한입니다. 그래서 노드 운영 권한과 나눴고, 필요한 사람에게만 따로 부여하세요.
+# https://kubernetes.io/docs/concepts/security/rbac-good-practices/#access-to-proxy-subresource-of-nodes
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: hacknyang-kac-node-logs }
+rules:
 - apiGroups: [""]
   resources: ["nodes/proxy"]
-  verbs: ["get"]   # node log query
+  verbs: ["get"]

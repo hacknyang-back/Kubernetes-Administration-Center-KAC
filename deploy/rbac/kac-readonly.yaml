@@ -12,16 +12,22 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: { name: hacknyang-kac-viewer, labels: { app.kubernetes.io/managed-by: hacknyang-kac } }
 rules:
-- apiGroups: ["*"]
-  resources: ["*"]
+# "*"를 쓰지 않습니다. core 그룹의 "*"에는 secrets뿐 아니라 nodes/proxy, pods/exec 같은 하위 리소스도 들어가고,
+# nodes/proxy는 get만으로도 노드의 모든 Pod에서 명령을 실행할 수 있어 읽기 전용이 아닙니다.
+# https://kubernetes.io/docs/concepts/security/rbac-good-practices/#access-to-proxy-subresource-of-nodes
+- apiGroups: [""]
+  resources: ["nodes", "namespaces", "pods", "services", "endpoints", "configmaps", "serviceaccounts", "persistentvolumeclaims", "persistentvolumes", "replicationcontrollers", "resourcequotas", "limitranges", "events"]
   verbs: ["get", "list", "watch"]
 - apiGroups: [""]
   resources: ["pods/log"]
   verbs: ["get"]
+- apiGroups: ["apps", "batch", "autoscaling", "policy", "discovery.k8s.io", "networking.k8s.io", "gateway.networking.k8s.io", "storage.k8s.io", "scheduling.k8s.io", "coordination.k8s.io", "events.k8s.io", "metrics.k8s.io", "rbac.authorization.k8s.io", "apiextensions.k8s.io"]
+  resources: ["*"]
+  verbs: ["get", "list", "watch"]
+# 다른 CRD도 보려면 그 API 그룹을 위 목록에 하나씩 더하세요.
 - nonResourceURLs: ["/readyz", "/readyz/*", "/livez", "/version", "/api", "/api/*", "/apis", "/apis/*"]
   verbs: ["get"]
-# Secret 값 열람을 막으려면 위 "*" 대신 리소스를 열거하고 secrets는 제외하세요
-# (KAC는 마스킹하지만 RBAC가 진짜 경계입니다).
+# secrets는 일부러 뺐습니다. KAC에서는 Secret 목록이 "권한 없음"으로 보입니다 (RBAC가 진짜 경계입니다).
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
