@@ -29,7 +29,7 @@ export function SettingsPage() {
             <div className="row" style={{ marginTop: 8 }}><span>설명 밀도</span><button className={`btn sm ${app.density === 'learn' ? 'primary' : ''}`} onClick={() => app.setDensity('learn')}>입문 (개념 설명 표시)</button><button className={`btn sm ${app.density === 'ops' ? 'primary' : ''}`} onClick={() => app.setDensity('ops')}>운영 (설명 접기)</button></div>
             <Learn>이 상자처럼 점선 테두리의 개념 설명은 “운영” 모드에서 숨겨집니다.</Learn>
           </Card>
-          <Card title="정보"><div className="row" style={{ gap: 14 }}><KacLogo size={44} /><CubeMascot size={64} /><div><b>HackNyang KAC</b> 0.2.0<div className="small muted">Cube (큐브) — 클러스터를 조율하는 오케스트레이션냥</div><div className="small muted">Kubernetes는 The Linux Foundation의 상표이며, KAC는 설명 목적으로만 명칭을 사용합니다.</div></div></div></Card>
+          <Card title="정보"><div className="row" style={{ gap: 14 }}><KacLogo size={44} /><CubeMascot size={64} /><div><b>HackNyang KAC</b> 0.2.1<div className="small muted">Cube (큐브) — 클러스터를 조율하는 오케스트레이션냥</div><div className="small muted">Kubernetes는 The Linux Foundation의 상표이며, KAC는 설명 목적으로만 명칭을 사용합니다.</div></div></div></Card>
         </div>
       </div>
     </div>
