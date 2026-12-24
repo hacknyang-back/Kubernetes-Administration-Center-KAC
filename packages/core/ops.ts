@@ -7,20 +7,23 @@ import { isMirrorPod, ownerOf } from './podstatus.ts';
 export type DrainOpts = { ignoreDaemonSets: boolean; deleteEmptyDirData: boolean; force: boolean };
 export type DrainItem = { namespace: string; name: string; action: 'evict' | 'skip' | 'blocked'; reason: string; pdbs: { name: string; disruptionsAllowed: number }[] };
 
-export function planDrain(node: string, pods: any[], pdbs: any[], o: DrainOpts) {
+/** `daemonSets`: "ns/name" of all that exist; null when they could not be read. As kubectl drain, a Pod whose DaemonSet is gone counts as one without a controller. */
+export function planDrain(node: string, pods: any[], pdbs: any[], o: DrainOpts, daemonSets: Set<string> | null = null) {
   const items: DrainItem[] = pods.filter((p) => p.spec?.nodeName === node).map((p) => {
     const base = { namespace: p.metadata.namespace, name: p.metadata.name };
     const pd = pdbs.filter((b) => b.metadata.namespace === p.metadata.namespace && matchSelector(b.spec?.selector, p.metadata.labels)).map((b) => ({ name: b.metadata.name, disruptionsAllowed: b.status?.disruptionsAllowed ?? 0 }));
     const done = p.status?.phase === 'Succeeded' || p.status?.phase === 'Failed';
     if (isMirrorPod(p)) return { ...base, action: 'skip', reason: 'mirror(static) Pod — API로 삭제할 수 없어 건너뜀', pdbs: pd };
     const owner = ownerOf(p);
-    if (owner?.kind === 'DaemonSet') return o.ignoreDaemonSets ? { ...base, action: 'skip', reason: 'DaemonSet Pod — 무시(--ignore-daemonsets). DaemonSet 컨트롤러가 cordon된 노드에도 유지', pdbs: pd } : { ...base, action: 'blocked', reason: 'DaemonSet Pod — "DaemonSet Pod 무시"를 켜야 진행 가능', pdbs: pd };
+    const orphan = owner?.kind === 'DaemonSet' && !done && !!daemonSets && !daemonSets.has(`${base.namespace}/${owner.name}`);
+    if (orphan && !o.force) return { ...base, action: 'blocked', reason: `DaemonSet ${owner.name}이(가) 이미 없음 — 축출하면 다시 생성되지 않음. "강제(--force)"가 필요`, pdbs: pd };
+    if (owner?.kind === 'DaemonSet' && !orphan) return o.ignoreDaemonSets ? { ...base, action: 'skip', reason: 'DaemonSet Pod — 무시(--ignore-daemonsets). DaemonSet 컨트롤러가 cordon된 노드에도 유지', pdbs: pd } : { ...base, action: 'blocked', reason: 'DaemonSet Pod — "DaemonSet Pod 무시"를 켜야 진행 가능', pdbs: pd };
     if (done) return { ...base, action: 'evict', reason: `완료된 Pod (${p.status.phase})`, pdbs: pd };
     if (!owner) { if (!o.force) return { ...base, action: 'blocked', reason: '컨트롤러 없는 Pod — 축출 시 다시 생성되지 않음. "강제(--force)"가 필요', pdbs: pd }; }
     const emptyDir = (p.spec?.volumes ?? []).some((v: any) => v.emptyDir);
     if (emptyDir && !o.deleteEmptyDirData) return { ...base, action: 'blocked', reason: 'emptyDir 사용 — 축출 시 데이터 삭제. "emptyDir 데이터 삭제 허용(--delete-emptydir-data)"이 필요', pdbs: pd };
     const pdbBlock = pd.find((b) => b.disruptionsAllowed < 1);
-    return { ...base, action: 'evict', reason: [!owner && '컨트롤러 없음(강제)', emptyDir && 'emptyDir 데이터 삭제', pdbBlock && `PDB ${pdbBlock.name}: 현재 허용 중단 0 → 다른 Pod가 Ready가 될 때까지 축출 재시도(429)`].filter(Boolean).join(' · ') || `${owner?.kind ?? ''} ${owner?.name ?? ''}`.trim(), pdbs: pd };
+    return { ...base, action: 'evict', reason: [!owner && '컨트롤러 없음(강제)', orphan && 'DaemonSet이 없음(강제)', emptyDir && 'emptyDir 데이터 삭제', pdbBlock && `PDB ${pdbBlock.name}: 현재 허용 중단 0 → 다른 Pod가 Ready가 될 때까지 축출 재시도(429)`].filter(Boolean).join(' · ') || `${owner?.kind ?? ''} ${owner?.name ?? ''}`.trim(), pdbs: pd };
   });
   return { items, blocked: items.filter((i) => i.action === 'blocked').length, evict: items.filter((i) => i.action === 'evict').length };
 }

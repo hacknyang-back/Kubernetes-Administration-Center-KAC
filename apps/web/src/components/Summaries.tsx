@@ -3,6 +3,7 @@ import { PodTools } from './PodTools.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { Eye, Play, Square, RotateCcw, Undo2, Ban, CheckCircle2, LogOut, FileText } from 'lucide-react';
 import { api, clusterParam, post } from '../lib/api.ts';
+import { proofFor } from '../lib/key.ts';
 import { useApp, useFetch } from '../lib/state.tsx';
 import { Health, Src, Learn, ErrorBox, Kubectl, Modal, ActionButton, fmtTime, age, Loading, BusyButton } from './ui.tsx';
 import { podView } from '../../../../packages/core/podstatus.ts';
@@ -54,7 +55,7 @@ function LogViewer({ o }: { o: any }) {
   const start = async () => {
     ac.current?.abort(); const a = new AbortController(); ac.current = a; setText(''); setErr(null); setOn(true);
     try {
-      const r = await fetch(`/api/logs?namespace=${o.metadata.namespace}&name=${o.metadata.name}&container=${c}&previous=${prev ? 1 : 0}&follow=${follow ? 1 : 0}&tailLines=500${clusterParam()}`, { signal: a.signal });
+      const url = `/api/logs?namespace=${o.metadata.namespace}&name=${o.metadata.name}&container=${c}&previous=${prev ? 1 : 0}&follow=${follow ? 1 : 0}&tailLines=500${clusterParam()}`, r = await fetch(url, { signal: a.signal, headers: { 'X-KAC-Proof': proofFor('GET', url) } });
       if (!r.ok) { const j = await r.json().catch(() => ({})); setErr({ code: j.error, message: j.message, k8sStatus: j.k8sStatus }); setOn(false); return; }
       const rd = r.body!.getReader(); const dec = new TextDecoder();
       for (;;) { const { done, value } = await rd.read(); if (done) break; setText((t) => (t + dec.decode(value)).slice(-200_000)); requestAnimationFrame(() => box.current && (box.current.scrollTop = box.current.scrollHeight)); }
@@ -80,14 +81,14 @@ function LogViewer({ o }: { o: any }) {
 export function NodeSummary({ o, run, refresh }: P) {
   const conds = o.status?.conditions ?? [];
   const lease = useFetch<any>(`/object?gvr=coordination.k8s.io/v1/leases&namespace=kube-node-lease&name=${o.metadata.name}`);
-  const [drain, setDrain] = useState(false); const [logs, setLogs] = useState(false);
+  const [cordon, setCordon] = useState(false); const [drain, setDrain] = useState(false); const [logs, setLogs] = useState(false);
   const q = (k: string) => o.status?.[k] ?? {};
   return (
     <div className="stack">
       <div className="row">
         {o.spec?.unschedulable
           ? <ActionButton verb="patch" group="" resource="nodes" className="btn" onClick={async () => { await run.exec('/action/cordon', { name: o.metadata.name, on: false }, 'uncordon'); refresh(); }}><CheckCircle2 />uncordon (스케줄 허용)</ActionButton>
-          : <ActionButton verb="patch" group="" resource="nodes" className="btn" onClick={async () => { await run.exec('/action/cordon', { name: o.metadata.name, on: true }, 'cordon'); refresh(); }}><Ban />cordon (스케줄 중지)</ActionButton>}
+          : <ActionButton verb="patch" group="" resource="nodes" className="btn" onClick={() => setCordon(true)}><Ban />cordon… (스케줄 중지)</ActionButton>}
         <ActionButton verb="create" group="" resource="pods/eviction" className="btn danger" dryRunOk onClick={() => setDrain(true)}><LogOut />drain…</ActionButton>
         <button className="btn" onClick={() => setLogs(true)}><FileText />노드 로그 (SSH 없이)</button>
       </div>
@@ -102,6 +103,8 @@ export function NodeSummary({ o, run, refresh }: P) {
       <div><div className="small muted">Taints</div><div className="chips">{(o.spec?.taints ?? []).map((t: any) => <span key={t.key + t.effect} className="chip">{t.key}{t.value ? '=' + t.value : ''}:{t.effect}</span>)}{!(o.spec?.taints ?? []).length && <span className="muted small">없음</span>}</div></div>
       <Conds list={conds} />
       <Learn refs={['k8s-nodes', 'k8s-node-pressure', 'k8s-drain']}>kubelet은 노드 상태를 <b>conditions</b>로 보고하고, <b>kube-node-lease</b>의 Lease를 주기적으로 갱신해 살아 있음을 알립니다. Lease 갱신이 멈추면 노드 컨트롤러가 Ready를 Unknown으로 바꿉니다. allocatable은 capacity에서 시스템 예약분을 뺀, Pod에 쓸 수 있는 양입니다.</Learn>
+      {cordon && <Modal title={`노드 ${o.metadata.name} cordon 확인`} onClose={() => setCordon(false)} footer={<><button className="btn" onClick={() => setCordon(false)}>취소</button><BusyButton className="btn primary" onClick={async () => { await run.exec('/action/cordon', { name: o.metadata.name, on: true }, 'cordon'); setCordon(false); refresh(); }}>cordon 실행</BusyButton></>}>
+        <p>이제부터 이 노드에는 <b>새 Pod가 배치되지 않습니다</b>. 지금 돌고 있는 Pod는 그대로입니다. 남은 노드의 자리가 모자라면 새 Pod가 Pending으로 남을 수 있습니다. 되돌리려면 uncordon을 누르세요.</p></Modal>}
       {drain && <DrainModal node={o.metadata.name} run={run} onClose={() => { setDrain(false); refresh(); }} />}
       {logs && <NodeLogs node={o.metadata.name} onClose={() => setLogs(false)} />}
     </div>

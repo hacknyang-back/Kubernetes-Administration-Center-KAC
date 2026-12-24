@@ -1,26 +1,43 @@
-import { Component, lazy, Suspense, useEffect, useLayoutEffect, useState, type ComponentType, type ReactNode } from 'react';
-import { Menu, X, LayoutDashboard, Stethoscope, Activity, Server, FolderTree, Boxes, Layers, Copy, Cpu, Timer, Clock, Network, Share2, Globe, Shield, Waypoints, Database, HardDrive, Archive, FileCog, KeyRound, UserCog, Lock, ScrollText, FileCode2, History, Settings as SettingsIcon, Moon, Sun, ShieldAlert, ShieldCheck, GraduationCap, Wrench, Gauge, School, Map as MapIcon } from 'lucide-react';
+import { Component, useEffect, useLayoutEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react';
+import { ShieldAlert, ShieldCheck, GraduationCap, Wrench } from 'lucide-react';
 import { AppProvider, useApp } from './lib/state.tsx';
 import { post } from './lib/api.ts';
 import { clearState } from './lib/progress.ts';
-import { KacLogo, CubeMascot } from './components/Cube.tsx';
+import { CubeMascot, CubeSay } from './components/Cube.tsx';
+import { HnShell } from './lib/hn-react.tsx';
+import { CUBE, FAMILIES, labelOf, NAV, placeOf } from './lib/nav.ts';
+import { Palette } from './components/Palette.tsx';
+import { Guide, guideDone } from './components/Guide.tsx';
+import { MapPage } from './pages/MapPage.tsx';
 import { Toasts, Modal, Cmd, Loading } from './components/ui.tsx';
-import { Overview } from './pages/Overview.tsx';
-import { ResourceList } from './pages/ResourceList.tsx';
-import { ResourceDetail } from './pages/ResourceDetail.tsx';
-import { Diagnose } from './pages/Diagnose.tsx';
-import { Events } from './pages/Events.tsx';
-import { Access } from './pages/Access.tsx';
-import { Audit } from './pages/Audit.tsx';
-import { SettingsPage } from './pages/Settings.tsx';
-import { Usage } from './pages/Usage.tsx';
-// heavier pages (simulator, SVG overlays, YAML parser) load on demand
-const named = <K extends string>(f: () => Promise<Record<K, any>>, k: K) => lazy<ComponentType<any>>(() => f().then((m) => ({ default: m[k] })));
+// The first screen comes at once; every other page is its own file. The small ones are fetched while the browser is idle, so they also open when KAC
+// has gone away; the large ones (lessons, network, graph) come when they are opened.
+const later: (() => Promise<unknown>)[] = [];
+function named<K extends string>(load: () => Promise<Record<K, any>>, k: K, soon = false): ComponentType<any> {
+  let Page: ComponentType<any> | null = null; const get = () => load().then((m) => { Page = m[k]; }); if (soon) later.push(get);
+  return function Later(props: any) {
+    const [failed, setFailed] = useState(false), [, draw] = useState(0);
+    useEffect(() => { if (Page) return; let here = true; get().then(() => here && draw(1), () => here && setFailed(true)); return () => { here = false; }; }, []);
+    if (Page) return <Page {...props} />;
+    // a browser may remember that a file failed, so the way out is a new start of the page, once KAC answers again
+    return <div className="page">{failed ? <div className="alert err" role="alert"><div><div className="ttl">이 화면의 파일을 받지 못했습니다 · Page file not loaded</div><div className="small">KAC 서버에 연결할 수 없거나 KAC가 새 버전으로 바뀌었습니다. KAC를 실행한 터미널을 확인하세요.</div><button className="btn sm" style={{ marginTop: 6 }} onClick={() => fetch('/', { cache: 'no-store' }).then(() => location.reload(), () => {})}>다시 불러오기</button></div></div> : <Loading />}</div>;
+  };
+}
+const Overview = named(() => import('./pages/Overview.tsx'), 'Overview', true);
+const ResourceList = named(() => import('./pages/ResourceList.tsx'), 'ResourceList', true);
+const ResourceDetail = named(() => import('./pages/ResourceDetail.tsx'), 'ResourceDetail', true);
+const Diagnose = named(() => import('./pages/Diagnose.tsx'), 'Diagnose', true);
+const Events = named(() => import('./pages/Events.tsx'), 'Events', true);
+const Access = named(() => import('./pages/Access.tsx'), 'Access', true);
+const Audit = named(() => import('./pages/Audit.tsx'), 'Audit', true);
+const SettingsPage = named(() => import('./pages/Settings.tsx'), 'SettingsPage', true);
+const Usage = named(() => import('./pages/Usage.tsx'), 'Usage', true);
 const Learn = named(() => import('./pages/Learn.tsx'), 'Learn');
-const Topology = named(() => import('./pages/Topology.tsx'), 'Topology');
+const RepairShop = named(() => import('./pages/Repair.tsx'), 'RepairShop');
+const CkaRoom = named(() => import('./pages/Cka.tsx'), 'CkaRoom');
 const NetworkPage = named(() => import('./pages/Network.tsx'), 'NetworkPage');
 const GraphPage = named(() => import('./pages/GraphPage.tsx'), 'GraphPage');
-const Apply = named(() => import('./pages/Apply.tsx'), 'Apply');
+const Apply = named(() => import('./pages/Apply.tsx'), 'Apply', true);
 
 export type Route = { path: string[]; q: URLSearchParams };
 export const go = (h: string) => { location.hash = h; };
@@ -31,49 +48,46 @@ function useRoute(): Route {
   return r;
 }
 
-type NavItem = [string, string, ComponentType<any>] | [string, string, ComponentType<any>, string];
-const NAV: [string, NavItem[]][] = [
-  ['학습', [['learn', 'Cube 배움터', School], ['topology', '클러스터 토폴로지', MapIcon]]],
-  ['개요', [['overview', '클러스터 개요', LayoutDashboard], ['diagnose', '진단 센터', Stethoscope], ['events', '이벤트 타임라인', Activity], ['usage', '리소스 사용량', Gauge]]],
-  ['클러스터', [['r/core/v1/nodes', '노드', Server], ['r/core/v1/namespaces', '네임스페이스', FolderTree]]],
-  ['워크로드', [['r/apps/v1/deployments', 'Deployment', Layers], ['r/apps/v1/statefulsets', 'StatefulSet', Database], ['r/apps/v1/daemonsets', 'DaemonSet', Cpu], ['r/batch/v1/jobs', 'Job', Timer], ['r/batch/v1/cronjobs', 'CronJob', Clock], ['r/core/v1/pods', 'Pod', Boxes], ['r/apps/v1/replicasets', 'ReplicaSet', Copy]]],
-  ['네트워크', [['network', '네트워크 3계층', Network], ['r/core/v1/services', 'Service', Share2], ['r/discovery.k8s.io/v1/endpointslices', 'EndpointSlice', Waypoints], ['r/networking.k8s.io/v1/ingresses', 'Ingress', Globe], ['r/gateway.networking.k8s.io/v1/gateways', 'Gateway API', Globe], ['r/networking.k8s.io/v1/networkpolicies', 'NetworkPolicy', Shield]]],
-  ['스토리지', [['r/core/v1/persistentvolumeclaims', 'PVC', HardDrive], ['r/core/v1/persistentvolumes', 'PV', Archive], ['r/storage.k8s.io/v1/storageclasses', 'StorageClass', Database]]],
-  ['구성·보안', [['r/core/v1/configmaps', 'ConfigMap', FileCog], ['r/core/v1/secrets', 'Secret', KeyRound], ['r/core/v1/serviceaccounts', 'ServiceAccount', UserCog], ['r/rbac.authorization.k8s.io/v1/rolebindings', 'RBAC 바인딩', Lock], ['access', '권한 조회', ShieldCheck], ['r/core/v1/resourcequotas', 'Quota · LimitRange', Gauge]]],
-  ['도구', [['graph', '관계도 탐색', Share2], ['apply', 'YAML 적용', FileCode2], ['audit', 'KAC 감사 기록', History], ['settings', '설정', SettingsIcon]]],
-];
+// the frame draws again when one of these is a new object: they never are
+const BRAND = { name: 'KAC', family: 'HackNyang', href: '#/map', mascot: { src: '/favicon.svg', alt: '', fit: 'contain' as const } };
+const LOOK_PICKER = { system: true };
+const useMedia = (query: string) => { const [on, setOn] = useState(() => matchMedia(query).matches); useEffect(() => { const m = matchMedia(query), f = () => setOn(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, [query]); return on; };
 
 function Shell() {
   const app = useApp(); const route = useRoute();
   const { session } = app;
-  const [modeAsk, setModeAsk] = useState(false);
-  const [navOpen, setNavOpen] = useState(false);
-  const here = route.path.join('/');
+  const [modeAsk, setModeAsk] = useState(false); const [finding, setFinding] = useState(false); const [guide, setGuide] = useState(() => !guideDone());
+  const search = useMemo(() => ({ label: '바로가기', shortcut: 'k', onOpen: () => setFinding(true) }), []);
+  const narrow = useMedia('(max-width: 1180px)'); // the choices of cluster and namespace then stand above the page, not in the bar
+  const here = route.path.join('/'), place = placeOf(route.path);
   const [wasUp, setWasUp] = useState(''); useEffect(() => { if (session?.connected) setWasUp(session.config.id ?? ''); }, [session]);
   const down = !!session && !session.connected && wasUp === session.config.id; // it answered before: keep the page and what was typed
   const ghost = !!app.ns && !app.nsRefused && app.namespaces.length > 0 && !app.namespaces.includes(app.ns); // remembered from another cluster, or deleted since
-  useEffect(() => setNavOpen(false), [here]); // close the drawer after navigating
-  useEffect(() => { if (!navOpen) return; const f = (e: KeyboardEvent) => { if (e.key === 'Escape') { setNavOpen(false); document.querySelector<HTMLElement>('.navtoggle')?.focus(); } }; addEventListener('keydown', f); return () => removeEventListener('keydown', f); }, [navOpen]);
+  useEffect(() => { const h = setTimeout(() => later.splice(0).forEach((get) => { get().catch(() => {}); }), 1500); return () => clearTimeout(h); }, []);
   // before the page's own effects: a lesson then replaces it with its own title
   useLayoutEffect(() => {
-    const item = NAV.flatMap(([, items]) => items).find(([to]) => here === to || here.startsWith(`${to}/`));
-    document.title = `${route.path[0] === 'o' ? `${route.path[5]} — ${route.path[3]}` : item?.[1] ?? (here || '클러스터 개요')} · KAC`;
+    const kind = Object.values(FAMILIES).flat().find(([to]) => to === here)?.[1];
+    document.title = `${route.path[0] === 'o' ? `${route.path[5]} — ${route.path[3]}` : kind ?? labelOf(place) ?? here} · KAC`;
+    document.getElementById('hn-main')?.scrollTo(0, 0);
   }, [here]);
 
-  if (app.authError) return <Gate title="KAC 접속 토큰이 필요합니다"><p>KAC 서버를 시작한 터미널에 출력된 <b>접속 주소(토큰 포함)</b>로 여세요.</p><Cmd cmd="npm start   # 또는 npm run sample (샘플 데이터)" /></Gate>;
+  if (app.authError) return <Gate title="KAC 접속 토큰이 필요합니다"><p>KAC 서버를 시작한 터미널에 출력된 <b>접속 주소(토큰 포함)</b>로 여세요. KAC를 다시 켜면 예전 로그인은 끝납니다.</p><Cmd cmd="npm start   # 또는 npm run sample (샘플 데이터)" /></Gate>;
   if (!session && app.loadError) return <Gate title="KAC 서버에 연결하지 못했습니다"><p>{app.loadError}</p><p><button className="btn" onClick={app.reload}>다시 시도</button></p></Gate>;
   if (!session) return <Gate title="KAC 서버에 연결하는 중…" />;
 
   const page = (() => {
     const [a, ...rest] = route.path;
     if (a === 'learn') return <Learn path={rest} />; // the sandbox works without a cluster
+    if (a === 'cka') return <CkaRoom path={rest} />;
+    if (a === 'repair') return <RepairShop path={rest} />;
     if (!session.connected && !down && !['settings', 'audit'].includes(a)) return <NotConnected />;
-    switch (a ?? 'overview') {
+    switch (a ?? 'map') {
+      case 'map': return <MapPage q={route.q} />;
       case 'overview': return <Overview />;
       case 'r': return <ResourceList gvr={rest.join('/')} q={route.q} />;
       case 'o': return <ResourceDetail gvr={rest.slice(0, 3).join('/')} ns={rest[3] === '_' ? '' : rest[3]} name={rest[4]} />;
       case 'network': return <NetworkPage q={route.q} />;
-      case 'topology': return <Topology q={route.q} />;
+      case 'topology': return <MapPage q={route.q} tracing />;
       case 'graph': return <GraphPage q={route.q} />;
       case 'diagnose': return <Diagnose />;
       case 'events': return <Events />;
@@ -86,44 +100,44 @@ function Shell() {
     }
   })();
 
+  const scope = <div className="scope">
+    {session.config.contexts.length > 0 && (
+      <select className="input" aria-label="kubeconfig context" value={session.config.current ?? ''} onChange={async (e) => { const r = await post('/context', { context: e.target.value }).catch((x) => ({ ok: false, error: x.message })); if (!r.ok) app.toast({ kind: 'err', title: '클러스터를 바꾸지 못했습니다 — 지금 연결을 유지합니다 · Cluster not switched', body: r.error }); app.reload(); }}>
+        {session.config.contexts.map((c) => <option key={c.name} value={c.name}>⎈ {c.name}</option>)}
+      </select>
+    )}
+    {app.nsRefused ? <NsInput key={session.config.id} /> : <select className="input" aria-label="네임스페이스" value={app.ns} onChange={(e) => app.setNs(e.target.value)}>
+      <option value="">모든 네임스페이스</option>
+      {app.ns && !app.namespaces.includes(app.ns) && <option value={app.ns}>{app.ns}{app.namespaces.length > 0 && ' (목록에 없음 · not found)'}</option>}
+      {app.namespaces.map((n) => <option key={n} value={n}>{n}</option>)}
+    </select>}
+    <button className={`btn mode ${session.mode === 'admin' ? 'admin' : ''}`} onClick={() => (session.mode === 'admin' ? app.setMode('read') : setModeAsk(true))} title="읽기 전용 / 관리 모드 전환">
+      {session.mode === 'admin' ? <><ShieldAlert size={15} />관리 모드</> : <><ShieldCheck size={15} />읽기 전용</>}
+    </button>
+  </div>;
+  const practice = ['learn', 'cka', 'repair'].includes(route.path[0]); // nothing on these pages comes from the connected cluster
+  const status = <>
+    {session.sample && !practice && <span className="badge h-warn">샘플 데이터</span>}{session.mode === 'admin' && <span className="badge h-warn">관리 모드</span>}
+    <span className="ver" title={session.config.server ?? ''}>{practice ? '연습용 화면 · 연결된 클러스터와 상관없음' : session.version?.gitVersion ? `Kubernetes ${session.version.gitVersion}` : '클러스터 미연결'}{session.user && !practice ? ` · ${session.user.username}` : ''}</span><span className="spacer" />
+    <button className="linkbtn" onClick={() => setGuide(true)}>길잡이</button>
+    <button className="linkbtn" onClick={() => app.setDensity(app.density === 'learn' ? 'ops' : 'learn')} title="설명 밀도: 입문(설명 표시) / 운영(설명 접기)">{app.density === 'learn' ? <><GraduationCap size={14} />설명 끄기</> : <><Wrench size={14} />설명 켜기</>}</button>
+  </>;
+  const family = place && FAMILIES[place], say = place && place !== 'map' && CUBE[place];
+
   return (
-    <div className="shell" style={{ gridTemplateRows: `52px ${session.sample || session.mode === 'admin' || app.stale || down || ghost ? 'auto' : '0px'} 1fr` }}>
-      <header className="header">
-        <button className="hbtn navtoggle" onClick={() => setNavOpen(!navOpen)} aria-label={navOpen ? '메뉴 닫기' : '메뉴 열기'} aria-expanded={navOpen} aria-controls="kac-nav">{navOpen ? <X size={16} /> : <Menu size={16} />}</button>
-        <a className="brand" href="#/overview"><KacLogo /><div><b>HackNyang <span>KAC</span></b><small>Kubernetes Administration Center</small></div></a>
-        <span className="hmeta" title={session.config.server ?? ''}>{session.version?.gitVersion ?? '미연결'}{session.user ? ` · ${session.user.username}` : ''}</span>
-        <div className="grow" />
-        {session.config.contexts.length > 0 && (
-          <select aria-label="kubeconfig context" value={session.config.current ?? ''} onChange={async (e) => { const r = await post('/context', { context: e.target.value }).catch((x) => ({ ok: false, error: x.message })); if (!r.ok) app.toast({ kind: 'err', title: '클러스터를 바꾸지 못했습니다 — 지금 연결을 유지합니다 · Cluster not switched', body: r.error }); app.reload(); }}>
-            {session.config.contexts.map((c) => <option key={c.name} value={c.name}>⎈ {c.name}</option>)}
-          </select>
-        )}
-        {app.nsRefused ? <NsInput key={session.config.id} /> : <select aria-label="네임스페이스" value={app.ns} onChange={(e) => app.setNs(e.target.value)}>
-          <option value="">모든 네임스페이스</option>
-          {app.ns && !app.namespaces.includes(app.ns) && <option value={app.ns}>{app.ns}{app.namespaces.length > 0 && ' (목록에 없음 · not found)'}</option>}
-          {app.namespaces.map((n) => <option key={n} value={n}>{n}</option>)}
-        </select>}
-        <button className={`hbtn ${session.mode === 'admin' ? 'admin' : ''}`} onClick={() => (session.mode === 'admin' ? app.setMode('read') : setModeAsk(true))} title="읽기 전용 / 관리 모드 전환">
-          {session.mode === 'admin' ? <><ShieldAlert size={15} />관리 모드</> : <><ShieldCheck size={15} />읽기 전용</>}
-        </button>
-        <button className="hbtn" onClick={() => app.setDensity(app.density === 'learn' ? 'ops' : 'learn')} title="설명 밀도: 입문(설명 표시) / 운영(설명 접기)">{app.density === 'learn' ? <><GraduationCap size={15} />입문</> : <><Wrench size={15} />운영</>}</button>
-        <button className="hbtn" onClick={() => app.setTheme(app.theme === 'dark' ? 'light' : 'dark')} aria-label="테마 전환">{app.theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}</button>
-      </header>
-      <div style={{ gridColumn: '1 / 3' }}>
-        {app.stale && <div className="banner admin" role="alert"><b>다른 클러스터로 바뀌었습니다 · Cluster changed</b> 다른 탭에서 연결을 바꿔, 이 화면({session.config.current})의 값은 더 갱신되지 않고 작업도 실행되지 않습니다. <button className="btn sm" onClick={app.reload}>다시 불러오기</button></div>}
-        {down && <div className="banner admin" role="alert"><b>클러스터가 응답하지 않습니다 · Cluster not responding</b> 화면의 값은 마지막으로 읽은 것입니다. {session.error} <button className="btn sm" onClick={app.reload}>다시 시도</button></div>}
-        {ghost && <div className="banner admin" role="status"><b>네임스페이스 {app.ns}이(가) 이 클러스터에 없습니다</b> (namespace not found) 그래서 목록과 진단이 비어 보입니다. <button className="btn sm" onClick={() => app.setNs('')}>모든 네임스페이스 보기</button></div>}
-        {session.sample && <div className="banner sample" role="status"><b>샘플 데이터</b> 실제 클러스터가 아닌 KAC 내장 가짜 API 서버(Control Plane 1 + Worker 3 예시)입니다. 화면의 모든 값은 예시이며 실클러스터 검증이 아닙니다.</div>}
-        {session.mode === 'admin' && <div className="banner admin" role="status"><ShieldAlert size={15} /><b>관리 모드</b> 변경 작업이 실제 클러스터({session.config.current})에 적용됩니다. 모든 변경은 감사 기록에 남습니다.</div>}
-      </div>
-      {navOpen && <div className="nav-scrim" onClick={() => setNavOpen(false)} aria-hidden />}
-      <nav id="kac-nav" className={`sidebar nav ${navOpen ? 'open' : ''}`} aria-label="메뉴">
-        {NAV.map(([h, items]) => (
-          <div key={h}><h6>{h}</h6>{items.map(([to, label, I]) => <a key={to} href={'#/' + to} className={here === to || (here.startsWith(to + '/') && to !== 'r') || (to === 'learn' && here.startsWith('learn')) ? 'active' : ''}><I />{label}</a>)}</div>
-        ))}
-      </nav>
+    <HnShell brand={BRAND} nav={NAV} active={place} navigate={go} lang="ko" search={search} storagePrefix="kac" lookPicker={LOOK_PICKER} actions={narrow ? undefined : scope} status={status}>
+      {narrow && scope}
+      {app.stale && <div className="banner admin" role="alert"><b>다른 클러스터로 바뀌었습니다 · Cluster changed</b> 다른 탭에서 연결을 바꿔, 이 화면({session.config.current})의 값은 더 갱신되지 않고 작업도 실행되지 않습니다. <button className="btn sm" onClick={app.reload}>다시 불러오기</button></div>}
+      {down && <div className="banner admin" role="alert"><b>클러스터가 응답하지 않습니다 · Cluster not responding</b> 화면의 값은 마지막으로 읽은 것입니다. {session.error} <button className="btn sm" onClick={app.reload}>다시 시도</button></div>}
+      {ghost && <div className="banner admin" role="status"><b>네임스페이스 {app.ns}이(가) 이 클러스터에 없습니다</b> (namespace not found) 그래서 목록과 진단이 비어 보입니다. <button className="btn sm" onClick={() => app.setNs('')}>모든 네임스페이스 보기</button></div>}
+      {session.sample && !practice && <div className="banner sample" role="status"><b>샘플 데이터</b> 실제 클러스터가 아닌 예시 값입니다. <span className="long">KAC 내장 가짜 API 서버(Control Plane 1 + Worker 3)이며 실클러스터 검증이 아닙니다.</span></div>}
+      {session.mode === 'admin' && <div className="banner admin" role="status"><ShieldAlert size={15} /><b>관리 모드</b> 변경 작업이 실제 클러스터({session.config.current})에 적용됩니다. 모든 변경은 감사 기록에 남습니다.</div>}
+      {family && route.path[0] !== 'o' && <nav className="tabs fam" aria-label={`${labelOf(place)} 안에서`}>{family.map(([to, label]) => <a key={to} href={`#/${to}`} aria-current={here === to ? 'page' : undefined}>{label}</a>)}</nav>}
+      {say && route.path[0] !== 'o' && !(place === 'learn' && route.path.length > 1) && <CubeSay text={say} />}
       {/* one screen, one object on one cluster: a new key drops everything the previous screen held */}
-      <main className="main"><Suspense fallback={<div className="page"><Loading /></div>}><Boundary key={`${session.config.id}|${here}`} lesson={route.path[0] === 'learn' && route.path.length === 2 ? route.path[1] : undefined}>{page}</Boundary></Suspense></main>
+      <Boundary key={`${session.config.id}|${here}`} lesson={route.path[0] === 'learn' && route.path.length === 2 ? route.path[1] : undefined}>{page}</Boundary>
+      {finding && <Palette onClose={() => setFinding(false)} onGuide={() => setGuide(true)} />}
+      {guide && session.connected && <Guide onClose={() => setGuide(false)} />}
       {modeAsk && (
         <Modal title="관리 모드로 전환" onClose={() => setModeAsk(false)} footer={<><button className="btn" onClick={() => setModeAsk(false)}>취소</button><button className="btn primary" onClick={async () => { try { await app.setMode('admin'); } catch (e: any) { app.toast({ kind: 'err', title: '관리 모드로 바꾸지 못했습니다 · Admin mode not enabled', body: e.message }); } setModeAsk(false); }}>관리 모드 켜기</button></>}>
           <p>관리 모드에서는 생성·수정·삭제·스케일·drain 같은 <b>변경 작업</b>이 context <b className="mono">{session.config.current}</b> 클러스터에 실제로 적용됩니다.</p>
@@ -131,7 +145,7 @@ function Shell() {
         </Modal>
       )}
       <Toasts />
-    </div>
+    </HnShell>
   );
 }
 
@@ -158,7 +172,7 @@ class Boundary extends Component<{ lesson?: string; children: ReactNode }, { err
 }
 
 function Gate({ title, children }: { title: string; children?: any }) {
-  return <div style={{ display: 'grid', placeItems: 'center', height: '100vh', background: 'var(--navy)', color: '#fff' }}><div style={{ maxWidth: 520, textAlign: 'center' }}><CubeMascot size={120} /><h1 style={{ margin: '12px 0' }}>{title}</h1><div style={{ color: '#C9D2DE', textAlign: 'left' }}>{children}</div></div></div>;
+  return <div style={{ display: 'grid', placeItems: 'center', height: '100vh', background: 'var(--navy)', color: '#fff', padding: 20 }}><div style={{ maxWidth: 520, textAlign: 'center' }}><CubeMascot size={120} /><h1 style={{ margin: '12px 0' }}>{title}</h1><div style={{ color: '#C9D2DE', textAlign: 'left' }}>{children}</div></div></div>;
 }
 
 function NotConnected() {

@@ -4,9 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <!-- look before the first paint; the same values are given to HN.initLook() in main.tsx -->
+    <script src="/hn/dist/hn-boot.js" data-hn-prefix="kac" data-hn-skins="/hn/dist/skins/{}.css"></script>
+    <link rel="stylesheet" href="/hn/dist/hn-foundation.css" />
     <title>HackNyang KAC — Kubernetes Administration Center</title>
   </head>
-  <body>
+  <body class="hn">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

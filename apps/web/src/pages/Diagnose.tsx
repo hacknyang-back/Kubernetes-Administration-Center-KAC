@@ -1,8 +1,8 @@
-import { lessonForRule } from '../../../../packages/core/lessons.ts';
+import { lessonForRule } from '../../../../packages/core/lesson-links.ts';
 import { School } from 'lucide-react';
 import { RefreshCw, ExternalLink } from 'lucide-react';
 import { useApp, useFetch } from '../lib/state.tsx';
-import { Card, ErrorBox, Loading, Health, Cmd, Refs, Empty, Learn, Unread, fmtTime } from '../components/ui.tsx';
+import { Card, ErrorBox, Loading, More, Health, Cmd, Refs, Empty, Learn, Unread, fmtTime } from '../components/ui.tsx';
 import { CubeMascot } from '../components/Cube.tsx';
 import { KINDS } from '../../../../packages/core/kinds.ts';
 
@@ -53,7 +53,7 @@ export function Diagnose() {
             </div>
           </div></div>
           <Unread lists={data.unavailable} />
-          {f.map((x: any, i: number) => <FindingCard key={i} f={x} />)}
+          <More items={f} step={25} what="문제">{(some) => some.map((x: any, i: number) => <FindingCard key={i} f={x} />)}</More>
           {!f.length && <Card><Empty title="진단 규칙에 걸린 항목이 없습니다" mood={partial ? 'calm' : 'happy'}>문제가 있는데 보이지 않으면 범위(네임스페이스)와 권한을 확인하세요.</Empty></Card>}
           <Learn refs={['k8s-debug-pods', 'k8s-debug-service', 'k8s-debug-running-pod', 'k8s-debug-cluster']}>진단 규칙: Pod Pending(스케줄러 메시지 해석), ImagePullBackOff, CrashLoopBackOff(exit code 의미), OOMKilled, CreateContainerConfigError, Readiness 실패로 엔드포인트 제외, selector 불일치, 롤아웃 정체, replicas 미충족, PVC Pending(WaitForFirstConsumer는 정상), Node NotReady·압박 조건, NetworkPolicy 전면 차단, 노드에 들어갈 수 없는 requests.</Learn>
         </div>

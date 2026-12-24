@@ -185,7 +185,7 @@ describe('HorizontalPodAutoscaler', () => {
   it('documents every simplification', () => { expect(SIMPLIFICATIONS.length).toBeGreaterThan(6); });
 });
 
-import { lessonForRule, lessonsForKind } from '../../packages/core/lessons.ts';
+import { LESSON_TITLES, lessonForRule, lessonsForKind } from '../../packages/core/lesson-links.ts';
 describe('lesson links', () => {
   it('picks the taints lesson for taint/selector scheduling failures', () => {
     expect(lessonForRule('pod-unschedulable', '0/4 nodes are available: 1 Insufficient cpu')!.id).toBe('scheduling');

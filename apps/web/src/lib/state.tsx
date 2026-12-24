@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { signed } from './key.ts';
 import { api, post, ApiError, clusterParam, showCluster, whenStale } from './api.ts';
 
 export type Session = { connected: boolean; sample: boolean; mode: 'read' | 'admin'; config: { id: string | null; source: string | null; current: string | null; server: string | null; contexts: { name: string; cluster: string; namespace: string | null }[]; error: string | null }; version: any; user: { username: string; groups?: string[] } | null; error: string | null };
@@ -7,7 +8,7 @@ type Rule = { verbs: string[]; apiGroups?: string[]; resources?: string[]; resou
 type Ctx = {
   session: Session | null; reload: () => Promise<void>; authError: boolean; loadError: string | null; stale: boolean;
   ns: string; setNs: (n: string) => void; namespaces: string[]; nsRefused: boolean; setObjNs: (n: string) => void;
-  theme: string; setTheme: (t: string) => void; density: 'learn' | 'ops'; setDensity: (d: 'learn' | 'ops') => void;
+  density: 'learn' | 'ops'; setDensity: (d: 'learn' | 'ops') => void;
   setMode: (m: 'read' | 'admin') => Promise<void>;
   can: (verb: string, group: string, resource: string) => boolean | null; rulesNs: string; rulesIncomplete: boolean;
   toast: (t: Toast) => void; toasts: Toast[];
@@ -26,7 +27,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [ns, setNsState] = useState(ls('ns', ''));
   const [namespaces, setNamespaces] = useState<string[]>([]); const [nsRefused, setNsRefused] = useState(false);
   const [objNs, setObjNs] = useState(''); // namespace of the object on screen: its buttons are judged there, not in the selected namespace
-  const [theme, setThemeState] = useState(ls('theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
   const [density, setDensityState] = useState<'learn' | 'ops'>(ls('density', 'learn') as any);
   const [rules, setRules] = useState<{ rules: Rule[]; ns: string; incomplete: boolean } | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -41,7 +41,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     catch (e: any) { if (e instanceof ApiError && e.status === 401) setAuthError(true); else setLoadError(e.message); }
   }, []);
   useEffect(() => { whenStale(() => setStale(true)); reload(); }, [reload]);
-  useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('kac.theme', theme); }, [theme]);
   useEffect(() => { document.documentElement.dataset.density = density; localStorage.setItem('kac.density', density); }, [density]);
   useEffect(() => {
     setNamespaces([]); setNsRefused(false);
@@ -69,11 +68,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [rules]);
 
   const value = useMemo<Ctx>(() => ({
-    session, reload, authError, loadError, stale, ns, namespaces, nsRefused, setObjNs, theme, density, toast, toasts, can, rulesNs: rules?.ns ?? '', rulesIncomplete: !!rules?.incomplete,
+    session, reload, authError, loadError, stale, ns, namespaces, nsRefused, setObjNs, density, toast, toasts, can, rulesNs: rules?.ns ?? '', rulesIncomplete: !!rules?.incomplete,
     setNs: (n) => { setNsState(n); localStorage.setItem('kac.ns', n); },
-    setTheme: setThemeState, setDensity: setDensityState,
+    setDensity: setDensityState,
     setMode: async (m) => { const r = await post('/mode', { mode: m }); if (r?.closed) toast({ kind: 'info', title: `포트 포워딩 ${r.closed}개를 닫았습니다 · port-forwards closed`, body: '읽기 전용 모드에서는 포워딩을 열어 두지 않습니다.' }); await reload(); },
-  }), [session, reload, authError, loadError, stale, ns, namespaces, nsRefused, theme, density, toast, toasts, can, rules]);
+  }), [session, reload, authError, loadError, stale, ns, namespaces, nsRefused, density, toast, toasts, can, rules]);
   return <C.Provider value={value}>{children}</C.Provider>;
 }
 
@@ -96,11 +95,11 @@ export function useFetch<T = any>(path: string | null, deps: any[] = [], watch?:
   const [failed, setFailed] = useState<{ path: string; error: ApiError } | null>(null);
   const [loading, setLoading] = useState(false);
   const [tick, setTick] = useState(0);
-  const [live, setLive] = useState(false); const busy = useRef(false);
+  const [live, setLive] = useState(false); const busy = useRef(false); const took = useRef(0);
   useEffect(() => {
     if (!path) return;
-    const ac = new AbortController(); setLoading(true); busy.current = true;
-    api<T>(path, { signal: ac.signal }).then((d) => { setGot({ path, data: d, at: new Date().toISOString() }); setFailed(null); }).catch((e) => { if (e.name !== 'AbortError') { e.retry = () => setTick((x) => x + 1); setFailed({ path, error: e }); } }).finally(() => { if (!ac.signal.aborted) { setLoading(false); busy.current = false; } });
+    const ac = new AbortController(); setLoading(true); busy.current = true; const asked = Date.now();
+    api<T>(path, { signal: ac.signal }).then((d) => { setGot({ path, data: d, at: new Date().toISOString() }); setFailed(null); }).catch((e) => { if (e.name !== 'AbortError') { e.retry = () => setTick((x) => x + 1); setFailed({ path, error: e }); } }).finally(() => { if (!ac.signal.aborted) { setLoading(false); busy.current = false; took.current = Date.now() - asked; } });
     return () => ac.abort();
   }, [path, tick, ...deps]);
   const visible = useVisible(); const synced = useRef('');
@@ -109,9 +108,9 @@ export function useFetch<T = any>(path: string | null, deps: any[] = [], watch?:
     if (!watch || !visible) return missed(); // a hidden tab gives its connection back: a browser opens only six per server
     let es: EventSource, soon: any, again: any, since = 0;
     const refresh = () => { if (busy.current) { soon = setTimeout(refresh, 200); return; } since = 0; setTick((x) => x + 1); }; // never cancel a slow answer by asking again
-    const changed = () => { since ||= Date.now(); clearTimeout(soon); soon = setTimeout(refresh, Math.max(0, Math.min(400, since + 2000 - Date.now()))); }; // changes that keep coming: every 2 s at the latest
+    const changed = () => { since ||= Date.now(); clearTimeout(soon); soon = setTimeout(refresh, Math.max(0, Math.min(400 + 2 * took.current, since + Math.max(2000, 5 * took.current) - Date.now()))); }; // changes that keep coming: every 2 s at the latest, or a fifth of the time when one answer takes long
     const connect = () => {
-      es = new EventSource(`/api/watch?gvr=${encodeURIComponent(watch.gvr)}${watch.namespace ? `&namespace=${encodeURIComponent(watch.namespace)}` : ''}${clusterParam()}`);
+      es = new EventSource(signed(`/api/watch?gvr=${encodeURIComponent(watch.gvr)}${watch.namespace ? `&namespace=${encodeURIComponent(watch.namespace)}` : ''}${clusterParam()}`));
       es.onmessage = (m) => {
         const ev = JSON.parse(m.data);
         if (ev.type === 'ERROR') missed();
@@ -120,7 +119,7 @@ export function useFetch<T = any>(path: string | null, deps: any[] = [], watch?:
         if (ev.type === 'RESYNC' && synced.current !== key) { synced.current = key; return; }
         changed();
       };
-      es.onerror = () => { missed(); setLive(false); if (es.readyState === EventSource.CLOSED) again = setTimeout(connect, 5000); }; // the browser itself retries only a lost connection, not an error answer
+      es.onerror = () => { missed(); setLive(false); const refused = es.readyState === EventSource.CLOSED; es.close(); clearTimeout(again); again = setTimeout(connect, refused ? 5000 : 2000); }; // not left to the browser: it would ask again with the old proof
     };
     connect();
     return () => { es.close(); clearTimeout(soon); clearTimeout(again); setLive(false); };

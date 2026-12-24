@@ -14,9 +14,10 @@ async function sample(host?: string) {
   const url = await new Promise<string>((ok, no) => { let out = ''; p.stdout.on('data', (d) => { out += d; const m = /http:\/\/\S+\/auth\?token=\S+/.exec(out); if (m) ok(m[0]); }); p.once('exit', () => no(new Error(`KAC did not start: ${out}`))); });
   return { url, base: new URL(url).origin, stop: () => new Promise((r) => { p.once('exit', r); p.kill(); }) };
 }
-let fail = 0; const browser = await chromium.launch(); const context = () => browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' });
+let fail = 0; const browser = await chromium.launch({ executablePath: process.env.KAC_CHROMIUM || undefined }); 
+const context = async () => { const c = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' }); await c.addInitScript(() => localStorage.setItem('kac.guide', 'done')); return c; }; // the guide for someone new would lie over the page
 const check = async (label: string, fn: () => Promise<boolean>) => { const ok = await fn().catch((e) => { console.log(`  (${String(e).split('\n').slice(0, 3).join(' ')})`); return false; }); if (!ok) fail++; console.log(`${ok ? '✓' : '✗'} ${label}`); };
-const signedIn = async (p: Page) => { await p.locator('.header').waitFor(); await p.getByText('준비 상태 점검').first().waitFor(); };
+const signedIn = async (p: Page) => { await p.locator('.hn-topbar').waitFor(); await p.locator('.cmap [data-anchor^="node:"]').first().waitFor(); };
 
 let kac = await sample(); const ctx = await context(); ctx.setDefaultTimeout(8000); const page = await ctx.newPage();
 const pod = `${kac.base}/#/o/core/v1/pods/kac-demo/web-6d4cf56db6-k7x2p`;
@@ -33,7 +34,7 @@ await check('0-3 the Pod list is live, and a followed log grows', async () => {
   await log.filter({ hasText: /heartbeat[\s\S]*heartbeat/ }).waitFor(); return true;
 });
 await check('0-4 without kac.key KAC asks for the token; the printed address signs in again', async () => {
-  await page.evaluate(() => localStorage.removeItem('kac.key')); await page.reload(); await page.getByText('KAC 접속 토큰이 필요합니다').waitFor(); if (await page.locator('.header').count()) return false;
+  await page.evaluate(() => localStorage.removeItem('kac.key')); await page.reload(); await page.getByText('KAC 접속 토큰이 필요합니다').waitFor(); if (await page.locator('.hn-topbar').count()) return false;
   await page.goto(kac.url); await signedIn(page); return true;
 });
 await check('0-6 back to read-only: the port-forward is closed, said, gone from the list, and its link is dead', async () => {

@@ -78,7 +78,7 @@ export function healthOf(status: string, ready: number, total: number, phase?: s
   if (ERR.test(status)) return 'err';
   if (status === 'Completed' || phase === 'Succeeded') return 'idle';
   if (status === 'Running' && ready === total) return 'ok';
-  if (status === 'Terminating') return 'info';
+  if (['Terminating', 'ContainerCreating', 'PodInitializing'].includes(status)) return 'info'; // on its way; what holds it up is said by the diagnosis
   return 'warn';
 }
 

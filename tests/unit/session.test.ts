@@ -1,8 +1,10 @@
 // The sign-in: the cookie is not the access token, it ends on the server too, and alone it opens nothing.
-import { it, expect, beforeAll, afterAll } from 'vitest';
+import { it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { digest, hmac, makeProof } from '../../packages/core/proof.ts';
 
 let app: any, TOKEN = ''; const host = '127.0.0.1:8003';
 beforeAll(async () => {
@@ -10,8 +12,8 @@ beforeAll(async () => {
   TOKEN = (await import('../../apps/server/lib/store.ts')).TOKEN; app = await (await import('../../apps/server/main.ts')).build();
 });
 afterAll(() => app.close());
-const signIn = async () => { const h = (await app.inject({ url: `/auth?token=${TOKEN}`, headers: { host } })).headers; return { set: h['set-cookie'] as string, cookie: (h['set-cookie'] as string).split(';')[0], key: String(h.location).replace('/#k=', '') }; };
-const status = async (cookie: string, key?: string, url = '/api/audit') => (await app.inject({ url, headers: { host, cookie, ...(key === undefined ? {} : { 'x-kac-key': key }) } })).statusCode;
+const signIn = async () => { const h = (await app.inject({ url: `/auth?token=${TOKEN}`, headers: { host } })).headers; return { set: h['set-cookie'] as string, cookie: (h['set-cookie'] as string).split(';')[0], key: String(h.location).replace('/#k=', '').split('.')[0] }; };
+const status = async (cookie: string, key?: string, url = '/api/audit') => (await app.inject({ url, headers: { host, cookie, ...(key === undefined ? {} : { 'x-kac-proof': makeProof(key, Date.now(), 'GET', host, url) }) } })).statusCode;
 
 it('neither the cookie nor the key holds the token or can be turned into a new sign-in', async () => {
   const s = await signIn(); expect(s.set).toMatch(/HttpOnly; SameSite=Strict; Path=\/; Max-Age=43200$/); expect(await status(s.cookie, s.key)).toBe(200);
@@ -20,7 +22,9 @@ it('neither the cookie nor the key holds the token or can be turned into a new s
 it("the cookie alone, which every port of KAC's address receives, opens nothing", async () => {
   const s = await signIn(); for (const key of [undefined, '', 'x', s.key.replace(/.$/, (c) => (c === '0' ? '1' : '0'))]) expect(await status(s.cookie, key)).toBe(401);
   expect(await status('', s.key)).toBe(401); // nor does the key
-  expect(await status(s.cookie, undefined, `/api/audit?key=${s.key}`)).toBe(200); // EventSource cannot send a header
+  expect(await status(s.cookie, undefined, `/api/audit?proof=${makeProof(s.key, Date.now(), 'GET', host, '/api/audit')}`)).toBe(200); // EventSource cannot send a header
+  expect(await status(s.cookie, (await signIn()).key)).toBe(401); // nor the key of another sign-in
+  for (const h of [{ 'x-kac-key': s.key }, { 'x-kac-proof': s.key }]) expect((await app.inject({ url: '/api/audit', headers: { host, cookie: s.cookie, ...h } })).statusCode).toBe(401); // the key itself is no proof
 });
 it('a cookie of the same name from another program on this address does not lock the user out', async () => {
   const s = await signIn(); for (const other of ['abc', '1.2.3', 'f'.repeat(48)]) { expect(await status(`kac_token=${other}; ${s.cookie}`, s.key)).toBe(200); expect(await status(`kac_token=${other}`, s.key)).toBe(401); }
@@ -35,13 +39,40 @@ it('a changed end time, another signature or another token is refused', async ()
   for (const bad of [`${+end + 9999}.${id}.${sig}`, `${end}.${'0'.repeat(16)}.${sig}`, `${end}.${id}.${'0'.repeat(64)}`, `${end}.${id}`, `${end}.${id}.${sig}.1`, '', '..']) expect(await status(`kac_token=${bad}`, key)).toBe(401);
   expect(validSession('b'.repeat(48), `${end}.${id}.${sig}`)).toBe(false);
 });
-it('the page takes the key out of the address, keeps it for its own origin and sends it with every request', async () => {
-  const kept: Record<string, string> = {}; const g = globalThis as any; const old = { localStorage: g.localStorage, fetch: g.fetch }; const sent: any[] = []; const past: string[] = [];
+it('a login ends when KAC stops: what was gathered on the address meanwhile is worth nothing', async () => {
+  const one = await import('../../apps/server/lib/session.ts'); vi.resetModules(); const again = await import('../../apps/server/lib/session.ts');
+  const s = one.newSession(TOKEN); expect(one.validSession(TOKEN, s)).toBe(true); expect(again.validSession(TOKEN, s)).toBe(false); expect(again.pageKey(TOKEN, s)).not.toBe(one.pageKey(TOKEN, s));
+});
+it('own SHA-256 and HMAC agree with node on every length and on text that is not ASCII', () => {
+  for (let n = 0; n < 200; n++) { const t = randomBytes(n).toString('latin1') + '가🙂', k = randomBytes(n % 90).toString('hex'); expect(digest(t)).toBe(createHash('sha256').update(t).digest('hex')); expect(hmac(k, t)).toBe(createHmac('sha256', k).update(t).digest('hex')); }
+});
+it('what a program on the address of a stopped KAC hears opens nothing else: one request, one address, two minutes', async () => {
+  const s = await signIn(), at = Date.now(); const send = async (method: string, url: string, proof: string, payload?: string, h = host) => (await app.inject({ method, url, payload, headers: { host: h, cookie: s.cookie, 'x-kac-proof': proof, 'x-kac-request': '1', 'content-type': 'application/json' } })).statusCode;
+  const heard = makeProof(s.key, at, 'GET', host, '/api/audit'); expect(heard).not.toContain(s.key); expect(await send('GET', '/api/audit', heard)).toBe(200);
+  expect(await send('GET', '/api/session', heard)).toBe(401); expect(await send('GET', '/api/audit?x=1', heard)).toBe(401); expect(await send('POST', '/api/mode', heard, '{"mode":"admin"}')).toBe(401);
+  expect(await send('GET', '/api/audit', makeProof(s.key, at, 'GET', '127.0.0.1:8013', '/api/audit'))).toBe(401); // passed on from another port
+  for (const off of [-121_000, 121_000]) expect(await send('GET', '/api/audit', makeProof(s.key, at + off, 'GET', host, '/api/audit'))).toBe(401);
+  const read = makeProof(s.key, at, 'POST', host, '/api/mode', '{"mode":"read"}'); expect(await send('POST', '/api/mode', read, '{"mode":"admin"}')).toBe(401); expect(await send('POST', '/api/mode', read)).toBe(401); // the content is signed too
+  expect((await app.inject({ url: '/api/session', headers: { host, cookie: `kac_token=${TOKEN}` } })).json().mode).toBe('read'); expect(await send('POST', '/api/mode', read, '{"mode":"read"}')).toBe(200);
+});
+it('a browser that still holds the access token as its cookie has to sign in again; a script may use it', async () => {
+  const get = async (h: object) => (await app.inject({ url: '/api/audit', headers: { host, cookie: `kac_token=${TOKEN}`, ...h } })).statusCode; expect(await get({})).toBe(200); expect(await get({ 'sec-fetch-site': 'same-origin' })).toBe(401);
+});
+it('the page takes the key out of the address, keeps it for its own origin and never sends it', async () => {
+  const kept: Record<string, string> = {}; const g = globalThis as any; const old = { localStorage: g.localStorage, fetch: g.fetch, location: g.location }; g.location = { host }; const sent: any[] = []; const past: string[] = [];
   Object.defineProperty(g, 'localStorage', { configurable: true, value: { getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => { kept[k] = v; } } }); g.fetch = async (u: string, o: any) => { sent.push([u, o.headers]); return new Response('{}'); };
   try {
-    const { takeKey } = await import('../../apps/web/src/lib/key.ts'); const { api, clusterParam } = await import('../../apps/web/src/lib/api.ts'); const { key } = await signIn();
+    const { signed, takeKey } = await import('../../apps/web/src/lib/key.ts'); const { api, clusterParam } = await import('../../apps/web/src/lib/api.ts'); const { key } = await signIn();
     const history = { replaceState: (_s: any, _t: string, u: string) => { past.push(u); } } as any;
-    takeKey({ hash: '#/overview' }, history); expect(past).toEqual([]); takeKey({ hash: `#k=${key}` }, history); expect(past).toEqual(['/']); expect(Object.values(kept)).toEqual([key]);
-    await api('/audit'); expect(sent[0][1]['X-KAC-Key']).toBe(key); expect(clusterParam()).toBe(`&key=${key}`);
-  } finally { g.fetch = old.fetch; Object.defineProperty(g, 'localStorage', { configurable: true, value: old.localStorage }); }
+    takeKey({ hash: '#/overview' }, history); expect(past).toEqual([]); takeKey({ hash: `#k=${key}.${Date.now() + 3600_000}` }, history); expect(past).toEqual(['/']); expect(Object.values(kept)[0]).toMatch(new RegExp(`^${key}\\.\\d+$`));
+    await api('/audit'); const proof = sent[0][1]['X-KAC-Proof']; expect(JSON.stringify(sent)).not.toContain(key); expect(+proof.split('.')[0]).toBeGreaterThan(Date.now() + 3500_000); // KAC's clock, learned at the sign-in
+    expect(proof).toBe(makeProof(key, +proof.split('.')[0], 'GET', host, '/api/audit')); expect(clusterParam()).toBe(''); expect(signed('/api/watch?gvr=a')).toMatch(/^\/api\/watch\?gvr=a&proof=\d{13}\.[a-f0-9]{64}\.[a-f0-9]{64}$/); expect(signed('/api/watch?gvr=a')).not.toContain(key);
+  } finally { g.fetch = old.fetch; g.location = old.location; Object.defineProperty(g, 'localStorage', { configurable: true, value: old.localStorage }); }
+});
+
+it('what another program left on this address does not stay: cached pages, a worker, scripts from elsewhere', async () => {
+  const get = (url: string, more = {}) => app.inject({ url, headers: { host, ...more } });
+  expect((await get(`/auth?token=${TOKEN}`)).headers['clear-site-data']).toBe('"cache"'); // not "storage": learning progress is kept there
+  const worker = await get('/sw.js', { 'service-worker': 'script' }); expect(worker.headers['content-type']).toContain('javascript'); expect(worker.body).toContain('unregister()'); expect(worker.body).not.toContain('fetch');
+  const csp = String((await get('/')).headers['content-security-policy']); expect(csp).toContain("script-src 'self';"); expect(csp).toContain("connect-src 'self'"); expect(csp).not.toMatch(/script-src[^;]*unsafe/);
 });

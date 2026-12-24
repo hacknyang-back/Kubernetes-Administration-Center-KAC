@@ -36,3 +36,8 @@ export function CubeMascot({ size = 96, mood = 'calm' }: { size?: number; mood?:
     </svg>
   );
 }
+
+/** Cube's one line of guidance on a screen; the 운영 density hides it like every other explanation. */
+export function CubeSay({ mood = 'calm', text }: { mood?: 'calm' | 'alert' | 'happy'; text: string }) {
+  return <div className="cube-say learn-only"><span aria-hidden><CubeMascot size={44} mood={mood} /></span><p>{text}</p></div>;
+}

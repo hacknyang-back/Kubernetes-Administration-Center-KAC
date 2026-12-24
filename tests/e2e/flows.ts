@@ -1,6 +1,6 @@
 // Flows without a page reload (a reload would hide left-over state) that also need control of the servers:
 // moving between objects, two tabs and two clusters. Starts its own fake API servers and KAC — run `npm run build` first.
-// Usage: node tests/e2e/flows.ts [objects|clusters|failures|unread|access|live|changes|keyboard|lessons]   (one part; default all. E2E_PORT=8013 to change the port)
+// Usage: node tests/e2e/flows.ts [shell|objects|clusters|failures|unread|access|live|changes|keyboard|lessons]   (one part; default all. E2E_PORT=8013 to change the port, E2E_DESIGN=ember|classic|arena|dense)
 import { chromium, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -12,7 +12,7 @@ const root = resolve(import.meta.dirname, '../..'); const port = process.env.E2E
 const data = mkdtempSync(join(tmpdir(), 'kac-flows-')); const kc = join(data, 'kc');
 const seen: Record<string, string[]> = { a: [], b: [], edit: [] };
 let down = false; let rule: (m: string, p: string) => number | void | Promise<number | void> = () => {};
-const fakes: Record<string, { port: number; close: () => void }> = {
+const fakes: Record<string, Awaited<ReturnType<typeof startFake>>> = {
   a: await startFake(0, { intercept: (m, p) => { seen.a.push(`${m} ${p}`); } }),
   b: await startFake(0, { intercept: (m, p) => { seen.b.push(`${m} ${p}`); } }),
   nopolicy: await startFake(0, { intercept: (_m, p) => (p.endsWith('/networkpolicies') ? 403 : undefined) }),
@@ -34,8 +34,11 @@ const up = async () => {
   throw new Error('KAC did not start');
 };
 await up(); let fail = 0;
-const browser = await chromium.launch(); const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' });
-const open = async () => { const p = await ctx.newPage(); p.setDefaultTimeout(8000); await p.goto(`${base}/auth?token=${readFileSync(join(data, 'token'), 'utf8').trim()}`); await p.waitForSelector('.header'); return p; };
+const browser = await chromium.launch({ executablePath: process.env.KAC_CHROMIUM || undefined }); const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' });
+await ctx.addInitScript((d) => { localStorage.setItem('kac.guide', 'done'); localStorage.setItem('kac.design', d); }, process.env.E2E_DESIGN || 'ember');
+const open = async () => { const p = await ctx.newPage(); p.setDefaultTimeout(8000); await p.goto(`${base}/auth?token=${readFileSync(join(data, 'token'), 'utf8').trim()}`); await p.waitForSelector('.hn-topbar'); return p; };
+/** KAC starts again: every login has ended, one new login in any tab lets all tabs go on. */
+const back = async () => { await up(); await (await open()).close(); };
 const page = await open();
 const go = (hash: string, p: Page = page) => p.evaluate((h) => { location.hash = h; }, hash);
 const context = (name: string, p: Page = page) => p.getByLabel('kubeconfig context').selectOption(name);
@@ -45,12 +48,51 @@ const check = async (label: string, fn: () => Promise<boolean>) => { const ok = 
 /** Every part starts as it does when it is run alone: KAC restarted (cluster a, read-only) and no remembered namespace. What an earlier part chose must not decide a later one. */
 const part = async (name: string) => {
   if (process.argv[2] && process.argv[2] !== name) return false;
-  kac.kill(); await new Promise((r) => kac.once('exit', r)); await up();
-  await page.evaluate(() => localStorage.removeItem('kac.ns')); await page.goto('about:blank'); await page.goto(base); await page.waitForSelector('.header');
+  kac.kill(); await new Promise((r) => kac.once('exit', r)); await back(); // a login does not outlive KAC
+  await page.evaluate(() => localStorage.removeItem('kac.ns')); await page.goto('about:blank'); await page.goto(base); await page.waitForSelector('.hn-topbar');
   return true;
 };
 const pod = (n: string) => `#/o/core/v1/pods/kac-demo/${n}`;
 
+// ── the frame: map, go-to window, guide, looks
+if (await part('shell')) {
+await check('the first screen is the living map; the arrow keys walk over it and Enter opens what is there', async () => {
+  await go(''); await page.locator('.cmap [data-anchor^="node:"]').first().waitFor(); const at = () => page.evaluate(() => document.activeElement?.getAttribute('data-anchor') ?? '');
+  await page.locator('[data-anchor="node:worker-1"]').click(); await page.locator('.card h3', { hasText: 'worker-1' }).waitFor(); await page.locator('[data-anchor="node:worker-1"]').focus(); await page.keyboard.press('ArrowDown'); const pod = await at(); await page.keyboard.press('Enter');
+  await page.getByText('Pod IP').first().waitFor(); return pod.startsWith('pod:') && await page.locator('.cmap [tabindex="0"]').count() === 1;
+});
+await check('a problem of the diagnosis points at its place on the map and offers a lesson', async () => {
+  await page.keyboard.press('Escape'); await go('#/map'); await page.locator('.todo button', { hasText: 'CrashLoopBackOff' }).first().click(); await page.getByText('무엇이 문제인가요').waitFor();
+  return await page.locator('.mp.on').count() === 1 && await page.getByRole('link', { name: '연습해 보기' }).first().isVisible();
+});
+await check('Ctrl+K: a few letters lead to an object, a kind and a lesson; Escape gives the page back', async () => {
+  const find = async (text: string, want: string) => { await page.keyboard.press('Control+k'); await page.getByRole('combobox', { name: '어디로 갈까요?' }).fill(text); await page.getByRole('option', { name: want }).first().waitFor(); await page.keyboard.press('Enter'); await page.waitForTimeout(400); return page.evaluate(() => location.hash); };
+  const a = await find('web-6d4cf56db6-k7x2p', 'web-6d4cf56db6-k7x2p'), b = await find('cronjob', 'CronJob'), c = await find('자가 치유', 'Pod가 죽으면');
+  await page.keyboard.press('Control+k'); await page.locator('.palette').waitFor(); await page.keyboard.press('Escape'); await page.locator('.palette').waitFor({ state: 'detached' });
+  if (!(a === `${pod('web-6d4cf56db6-k7x2p')}` && b === '#/r/batch/v1/cronjobs' && c === '#/learn/self-healing')) { console.log(a, b, c); return false; } return true;
+});
+await check('someone new gets the guide once; it ends in the first lesson', async () => {
+  const c = await browser.newContext({ locale: 'ko-KR', viewport: { width: 1280, height: 800 } }), p = await c.newPage(); p.setDefaultTimeout(8000); await p.goto(`${base}/auth?token=${readFileSync(join(data, 'token'), 'utf8').trim()}`);
+  await p.getByRole('button', { name: '시작', exact: true }).click(); for (let i = 0; i < 3; i++) await p.getByRole('button', { name: '다음' }).click(); await p.getByRole('button', { name: '첫 레슨 시작' }).click(); await p.waitForURL(/self-healing/);
+  await p.reload(); await p.waitForSelector('.hn-topbar'); await p.waitForTimeout(600); const again = await p.locator('.guide').count(); await c.close(); return again === 0;
+});
+await check('four designs and two brightnesses: chosen in the frame, kept after a reload', async () => {
+  const p = await open(); for (const [name, d, skin] of [['아레나', 'ember', 'arena'], ['클래식', 'classic', undefined], ['한 화면', 'classic', 'dense'], ['엠버', 'ember', undefined]] as const) {
+    await go('#/settings', p); await p.getByRole('button', { name, exact: true }).click(); await p.waitForTimeout(500); const got = await p.evaluate(() => [document.documentElement.dataset.design, document.documentElement.dataset.skin]); if (got[0] !== d || got[1] !== skin) { console.log(name, got); return false; } }
+  await p.getByRole('button', { name: '어둡게', exact: true }).click(); const dark = await p.evaluate(() => `${document.documentElement.dataset.theme}${localStorage.getItem('kac.theme')}`); await p.getByRole('button', { name: '밝게', exact: true }).click(); await p.close(); return dark === 'darkdark';
+});
+await check('a long list draws only what is in sight, keeps its heads and finds any row', async () => {
+  const c = fakes.a, p = await open(); const n = 1500; c.touch('configmaps', 'web-config', () => {}); for (let i = 0; i < n; i++) c.add('configmaps', { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: `many-${String(i).padStart(4, '0')}`, namespace: 'default', uid: `many-${i}`, creationTimestamp: '2026-12-06T07:00:00Z' }, data: {} });
+  await p.evaluate(() => localStorage.setItem('kac.ns', 'default')); await p.reload(); await go('#/r/core/v1/configmaps', p); await p.getByRole('link', { name: 'many-0000' }).waitFor(); const rows = () => p.locator('.listbox tbody tr.click').count();
+  const first = await rows(), box = p.locator('.listbox'); await box.focus(); await p.keyboard.press('End'); await p.getByRole('link', { name: 'many-1499' }).waitFor(); const head = await p.locator('.listbox th').first().isVisible();
+  const last = await rows(); await p.getByLabel('이름 검색').fill('many-07'); await p.getByRole('link', { name: 'many-0777' }).waitFor({ state: 'attached' }); const found = await rows(); c.drop('configmaps', (o: any) => o.metadata.name.startsWith('many-')); await p.evaluate(() => localStorage.setItem('kac.ns', '')); await p.close();
+  if (!(first < 80 && last < 80 && head && found === 100)) console.log(first, last, head, found); return first < 80 && last < 80 && head && found === 100;
+});
+await check('YAML: the kind of the list is offered, and a template does not swallow what was typed', async () => {
+  await go('#/r/batch/v1/cronjobs'); await page.getByRole('link', { name: 'YAML로 만들기' }).click(); const box = page.getByLabel('YAML', { exact: true }); await box.waitFor(); const kind = (await box.inputValue()).includes('kind: CronJob');
+  await box.fill('mine: 1'); await page.getByLabel('템플릿').selectOption('ConfigMap'); const swapped = (await box.inputValue()).includes('kind: ConfigMap'); await page.getByRole('button', { name: '쓰던 내용으로 되돌리기' }).click(); return kind && swapped && await box.inputValue() === 'mine: 1';
+});
+}
 // ── one screen, one object
 if (await part('objects')) {
 await admin();
@@ -106,20 +148,22 @@ await check('two tabs: tab 1 still shows A after tab 2 switched to B — it cann
 if (await part('failures')) {
 await check('lab: YAML with a mistake is refused with the field name', async () => {
   await go('#/learn/rbac'); await page.getByLabel('RBAC YAML').fill('kind: RoleBinding\nmetadata: { name: x, namespace: dev }\nsubjects: { kind: User, name: a }\n'); await page.locator('section', { hasText: '직접 작성' }).getByRole('button', { name: '적용' }).last().click();
-  await page.getByText('적용하지 않음 (not applied) — subjects').waitFor(); return await page.locator('.header').count() === 1;
+  await page.getByText('적용하지 않음 (not applied) — subjects').waitFor(); return await page.locator('.hn-topbar').count() === 1;
 });
 await check('a saved lesson that cannot be drawn: the menu stays, and only that save is cleared', async () => {
   await page.waitForTimeout(600); await go('#/overview'); // the lab saves with a delay
   await page.evaluate(() => { const k = 'kac.learn.save.v4.rbac'; const s = JSON.parse(localStorage.getItem(k)!); s.st.rolebindings = [{ metadata: { name: 'x', namespace: 'dev' } }]; localStorage.setItem(k, JSON.stringify(s)); localStorage.setItem('kac.learn.save.v4.hpa', '{"keep":1}'); });
-  await go('#/learn/rbac'); await page.getByText('이 화면을 그리지 못했습니다').waitFor(); const menu = await page.locator('#kac-nav').isVisible(); await page.getByRole('button', { name: '다시 시도' }).waitFor();
+  await go('#/learn/rbac'); await page.getByText('이 화면을 그리지 못했습니다').waitFor(); const menu = await page.locator('.hn-side .hn-nav').isVisible(); await page.getByRole('button', { name: '다시 시도' }).waitFor();
   await page.getByRole('button', { name: '이 실습 저장 지우기' }).click(); await page.getByText('요청 — 허용될까?').waitFor();
   const other = await page.evaluate(() => { const v = localStorage.getItem('kac.learn.save.v4.hpa'); localStorage.removeItem('kac.learn.save.v4.hpa'); return v; }); return menu && other === '{"keep":1}';
 });
 await check('KAC goes away and comes back: edited text, menu and last values survive, retry works', async () => {
   await go('#/o/core/v1/configmaps/kac-demo/web-config'); await page.getByRole('button', { name: '편집' }).click(); await page.getByLabel('YAML 편집').fill('my: edit');
   kac.kill(); await new Promise((r) => kac.once('exit', r)); await page.getByRole('button', { name: '새로고침' }).click(); await page.getByText('마지막 조회').waitFor();
-  const kept = await page.getByLabel('YAML 편집').inputValue() === 'my: edit' && await page.locator('#kac-nav').isVisible();
-  await go('#/events'); await page.getByText('KAC 서버에 연결할 수 없습니다').waitFor(); await up(); await page.getByRole('button', { name: '다시 시도' }).click(); await page.getByText('FailedScheduling').first().waitFor(); return kept;
+  const kept = await page.getByLabel('YAML 편집').inputValue() === 'my: edit' && await page.locator('.hn-side .hn-nav').isVisible();
+  await go('#/events'); await page.getByText('KAC 서버에 연결할 수 없습니다').waitFor(); 
+  // the live channel comes back within two seconds and then reads the page again by itself: held off here, so that the button is what is tried
+  await page.route('**/api/watch*', (r) => r.abort()); await back(); await page.getByRole('button', { name: '다시 시도' }).click(); await page.getByText('FailedScheduling').first().waitFor(); await page.unroute('**/api/watch*'); return kept;
 });
 await check('an object that was deleted is called deleted, its last content stays readable', async () => {
   await go('#/o/core/v1/configmaps/kac-demo/web-config'); await page.locator('h1', { hasText: 'web-config' }).waitFor();
@@ -128,7 +172,7 @@ await check('an object that was deleted is called deleted, its last content stay
 });
 await check('the first connection fails: reason and retry instead of an endless wait', async () => {
   const p = await ctx.newPage(); p.setDefaultTimeout(8000); await p.route('**/api/session', (r) => r.abort()); await p.goto(base); await p.getByText('KAC 서버에 연결하지 못했습니다').waitFor();
-  await p.unroute('**/api/session'); await p.getByRole('button', { name: '다시 시도' }).click(); await p.waitForSelector('.header'); await p.close(); return true;
+  await p.unroute('**/api/session'); await p.getByRole('button', { name: '다시 시도' }).click(); await p.waitForSelector('.hn-topbar'); await p.close(); return true;
 });
 }
 
@@ -189,7 +233,7 @@ await check('namespace-only account: network, topology, trace, matrix and simula
 if (await part('lessons')) {
 const show = () => page.getByRole('button', { name: '보여 주기' }).click();
 await check('a lesson that cannot move on says why, and one undo frees it', async () => {
-  await go('#/learn/self-healing'); await page.getByLabel('이미지').selectOption('nginx:1.28-typo'); await show(); await page.waitForTimeout(6000);
+  await go('#/learn/self-healing'); await page.getByRole('button', { name: '더 많은 조작' }).click(); await page.getByLabel('이미지').selectOption('nginx:1.28-typo'); await show(); await page.waitForTimeout(6000);
   const hint = page.getByText('아직 이 단계가 끝나지 않았습니다.'); if (await hint.count()) return false;
   for (let k = 0; k < 3; k++) await show();
   await hint.waitFor(); await page.getByText(/이미지 nginx:1.28-typo/).first().waitFor();
@@ -226,9 +270,74 @@ await check('quiz options are in another order for each attempt, and the right o
   await page.locator('.quiz-q').first().locator('.quiz-o').first().click(); return seen.size > 1 && await page.locator('.quiz-q').first().locator('.quiz-o.right').count() === 1;
 });
 await check('HPA panel prints the calculation it used', async () => {
-  await page.evaluate(() => localStorage.removeItem('kac.learn.save.v4.sandbox')); await page.reload(); await page.getByRole('button', { name: /HPA 만들기/ }).click(); await page.getByRole('button', { name: '1200', exact: true }).click();
+  await page.evaluate(() => localStorage.removeItem('kac.learn.save.v4.sandbox')); await go('#/learn/sandbox'); await page.reload(); await page.getByRole('button', { name: /HPA 만들기/ }).click(); await page.getByRole('button', { name: '1200', exact: true }).click();
   await page.getByRole('button', { name: /재생/ }).first().click(); await page.getByText(/^desired = ceil\(.*준비 중인/).waitFor(); return true;
 });
+}
+
+// ── the practice bench: terminal, editor, map
+if (await part('cka')) {
+const type = async (t: string) => { await page.getByLabel('명령 입력').fill(t); await page.keyboard.press('Enter'); };
+await check('a CKA problem: marked by the cluster, part marks, what is there instead, and full marks', async () => {
+  await go('#/cka/p/nodeport'); await page.getByRole('button', { name: '채점하기' }).click(); await page.locator('.cka-result', { hasText: '0점' }).getByText('Service tuner가 없습니다').waitFor();
+  await type('echo tuner.radio.svc.cluster.local > dns.txt'); await page.getByRole('button', { name: '채점하기' }).click(); await page.locator('.cka-result', { hasText: '33점' }).waitFor();
+  await type('kubectl expose deploy tuner -n radio --type=NodePort --port=8080 --target-port=80'); await type(`kubectl patch svc tuner -n radio --type=json -p '[{"op":"replace","path":"/spec/ports/0/nodePort","value":30080}]'`); await type('kubectl get pods -n radio -o custom-columns=IP:.status.podIP --no-headers > ips.txt');
+  await page.getByRole('button', { name: '채점하기' }).click(); await page.locator('.cka-result', { hasText: '100점' }).waitFor(); await go('#/cka'); await page.locator('.lesson-card', { hasText: '밖에 문을 내고' }).getByText('최고 100점').waitFor(); return true;
+});
+await check('a command the bench does not know is called unsupported, not wrong', async () => {
+  await go('#/cka/p/crd'); await type('kubectl debug node/worker-1 -it --image=busybox:1.37'); await page.getByRole('button', { name: '채점하기' }).click(); await page.locator('.cka-result').getByText('연습장이 지원하지 않은 것').waitFor(); return true;
+});
+await check('a timed paper: answers survive a change of problem and a reload, the end marks it by domain', async () => {
+  await go('#/cka'); await page.getByRole('button', { name: /짧은 모의시험/ }).click(); await page.getByRole('timer').waitFor(); if (await page.locator('.exam-nums button').count() !== 7) throw new Error('7 problems expected');
+  if (await page.getByRole('button', { name: /채점하기|풀이/ }).count()) throw new Error('answers can be seen during the exam');
+  await type('echo mine > mine.txt'); await page.getByRole('button', { name: '다시 볼 문제' }).click(); await page.getByRole('button', { name: /^3번/ }).click(); await page.getByRole('heading', { name: /^3\. / }).waitFor(); await page.getByRole('button', { name: '1번, 풀던 문제, 다시 볼 문제' }).click(); await type('cat mine.txt'); await page.locator('.bterm pre.out', { hasText: /^mine$/ }).waitFor();
+  await page.reload(); await page.getByRole('timer').waitFor(); await page.locator('.bterm pre.out', { hasText: /^mine$/ }).waitFor(); page.once('dialog', (d) => d.accept()); await page.getByRole('button', { name: '시험 끝내기' }).click(); await page.getByRole('heading', { name: '짧은 모의시험 결과' }).waitFor({ timeout: 40000 }); return await page.locator('.area').count() === 5 && await page.locator('.exam-item').count() === 7;
+});
+await check('when the time is over the paper is marked by itself', async () => {
+  await go('#/cka'); await page.getByRole('button', { name: /짧은 모의시험/ }).click(); await page.getByRole('timer').waitFor(); await page.evaluate(() => { const e = JSON.parse(localStorage.getItem('kac.learn.cka.exam')!); e.end = Date.now() - 1000; localStorage.setItem('kac.learn.cka.exam', JSON.stringify(e)); }); await page.reload(); await page.getByRole('heading', { name: '짧은 모의시험 결과' }).waitFor({ timeout: 40000 }); return true;
+});
+}
+if (await part('repair')) {
+const type = async (t: string) => { await page.getByLabel('명령 입력').fill(t); await page.keyboard.press('Enter'); };
+await check('the repair shop: a guess, a repair, a grade, and the look back', async () => {
+  await go('#/repair'); await page.locator('.case-card').first().waitFor(); if (await page.locator('.case-card').count() !== 20) throw new Error('20 cases expected'); await page.locator('.case-card', { hasText: '점검은 끝났는데' }).click(); await page.locator('.cmap [data-anchor^="node:"]').first().waitFor();
+  if (await page.getByText('되돌아보기', { exact: true }).count() > 1) throw new Error('the answer is shown before the repair'); if (await page.locator('.guess button').first().isEnabled()) throw new Error('a guess is taken before anything was looked at'); await type('kubectl get nodes');
+  await page.locator('.guess').getByRole('button', { name: 'nodeSelector가 틀렸다' }).click(); await page.getByText('증거와 맞지 않습니다').waitFor(); await page.locator('.guess').getByRole('button', { name: '노드가 cordon된 채로 남아 있다' }).click();
+  await type('kubectl uncordon worker-1 worker-2'); await page.locator('.heal-card .big-mark').waitFor({ timeout: 40000 }); await page.getByRole('heading', { name: '다시 안 생기게 하려면' }).waitFor(); await page.waitForTimeout(900); return await page.locator('.heal-card').evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight / 2; });
+});
+await check('a case is kept over a reload, another round has other names, the board keeps the best grade', async () => {
+  await page.reload(); await page.locator('.heal-card').waitFor(); const was = await page.locator('.page-head code').first().innerText(); await page.getByRole('button', { name: '다른 판으로 한 번 더' }).click(); await page.locator('.guess').waitFor();
+  if (await page.locator('.page-head code').first().innerText() === was) throw new Error('the same place again'); await page.getByRole('button', { name: /힌트 보기/ }).click(); await page.getByText('힌트 1', { exact: true }).waitFor(); await go('#/repair'); return await page.locator('.case-card', { hasText: '점검은 끝났는데' }).locator('.mark').innerText() === 'S';
+});
+}
+if (await part('bench')) {
+await check('a value with a typo is named, not accepted; starting again leaves the clock running', async () => {
+  await go('#/learn/configmap'); await page.getByLabel('명령 입력').fill('kubectl create configmap hello --from-literal=GREETING=anyeong'); await page.keyboard.press('Enter'); await page.locator('.near', { hasText: 'anyeong' }).waitFor(); if (await page.locator('.steps li.done').count()) throw new Error('the step was accepted');
+  page.once('dialog', (d) => d.accept()); await page.getByRole('button', { name: '처음부터' }).first().click(); await page.locator('.near').waitFor({ state: 'detached' }); return await page.getByText('시간이 멈춰 있어요').count() === 0;
+});
+const type = async (t: string) => { await page.getByLabel('명령 입력').fill(t); await page.keyboard.press('Enter'); };
+await check('terminal: what is typed changes the cluster, the map and the step', async () => {
+  await go('#/learn/configmap'); await type('kubectl create configmap hello --from-literal=GREETING=annyeong'); await page.getByText('configmap/hello created').waitFor(); await page.getByText('2. 두 가지 방법으로').locator('xpath=ancestor::li[contains(@class,"cur")]').waitFor();
+  await type('k apply -f hello.yaml'); await page.locator('.cmap [data-anchor^="pod:default/hello-"]').first().waitFor(); await page.getByText('3. 앱이 받은 값 보기').locator('xpath=ancestor::li[contains(@class,"cur")]').waitFor({ timeout: 20000 }); return true;
+});
+await check('a Pod on the map shows what kubectl would say about it', async () => {
+  await page.locator('.cmap [data-anchor^="pod:default/hello-"]').first().click(); await page.locator('.bench-out', { hasText: 'Service Account' }).waitFor(); await page.getByRole('tab', { name: '로그' }).click(); await page.locator('.bench-out', { hasText: 'env=annyeong' }).waitFor(); return true;
+});
+await check('a here-document takes several lines, ↑ brings the last command back', async () => {
+  const box = page.getByLabel('명령 입력'); await box.click(); await page.keyboard.type("cat <<EOF > a.txt"); await page.keyboard.press('Enter'); await page.keyboard.type('cube'); await page.keyboard.press('Enter'); await page.keyboard.type('EOF'); await page.keyboard.press('Enter');
+  await type('cat a.txt'); await page.locator('.bterm pre.out', { hasText: /^cube$/ }).waitFor(); await box.press('ArrowUp'); return await box.inputValue() === 'cat a.txt';
+});
+await check('a file is opened, changed, saved and applied', async () => {
+  await page.locator('.cmap [aria-pressed="true"]').first().click(); await page.getByRole('button', { name: /hello\.yaml/ }).click(); const ed = page.locator('.bench-ed'); await ed.fill((await ed.inputValue()).replace('replicas: 1', 'replicas: 2')); await ed.press('Control+s'); await ed.waitFor({ state: 'detached' });
+  await type('k apply -f hello.yaml'); await page.getByText('deployment.apps/hello configured').waitFor(); await page.locator('.cmap [data-anchor^="pod:default/hello-"]').nth(1).waitFor(); return true;
+});
+await check('what the bench does not build says so', async () => { await type('kubectl port-forward deploy/hello 8080:80'); await page.getByText('틀린 명령이라는 뜻은 아닙니다').waitFor(); return true; });
+await check('leaving and coming back keeps the cluster and the terminal', async () => { await go('#/learn'); await go('#/learn/configmap'); await page.locator('.cmap [data-anchor^="pod:default/hello-"]').nth(1).waitFor(); return await page.getByText('configmap/hello created').count() === 1; });
+await check('presentation mode: only the lesson, large; Esc ends it', async () => {
+  await page.getByRole('button', { name: '발표 모드' }).click(); await page.locator('.hn-topbar').waitFor({ state: 'hidden' }); const big = await page.evaluate(() => getComputedStyle(document.querySelector('.page')!).zoom); const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  await page.keyboard.press('Escape'); await page.locator('.hn-topbar').waitFor(); return +big > 1.2 && over <= 0;
+});
+await check('progress is exported as a table', async () => { await go('#/learn'); const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /CSV/ }).click()]); const text = (await import('node:fs')).readFileSync((await d.path())!, 'utf8'); return d.suggestedFilename().endsWith('.csv') && text.split('\r\n').length > 30 && text.includes('ConfigMap'); });
 }
 
 // ── "실시간" is what the connection really is
@@ -238,7 +347,7 @@ const row = (n: string, p: Page = page) => p.locator('table').getByRole('link', 
 const pods = '#/r/core/v1/pods'; const POD = '/api/v1/namespaces/kac-demo/pods/';
 await check('KAC restarts while a list is open: a row deleted meanwhile disappears within 5 seconds', async () => {
   await go(pods); await row('mem-hog').waitFor(); await badge('실시간').waitFor();
-  kac.kill(); await new Promise((r) => kac.once('exit', r)); await badge('정지').waitFor(); await api('DELETE', POD + 'mem-hog'); await up();
+  kac.kill(); await new Promise((r) => kac.once('exit', r)); await badge('정지').waitFor(); await api('DELETE', POD + 'mem-hog'); await back();
   await row('mem-hog').waitFor({ state: 'detached', timeout: 5000 }); await badge('실시간').waitFor(); return true;
 });
 await check('changes that never pause: the list is still read again every 2 seconds', async () => {
@@ -252,7 +361,8 @@ await check('a detail page asks the API server at most 60 times, and at most 100
   const changes = n(); if (open > 60 || changes > 100) console.log(`  (open ${open}, 10 changes ${changes})`); return open <= 60 && changes <= 100;
 });
 await check('graph search: typing a name asks once, after the last letter; Enter asks at once', async () => {
-  await go('#/graph?ns=kac-demo'); const box = page.getByPlaceholder('예: Deployment/kac-demo/web'); await box.waitFor(); await page.waitForTimeout(800); let asks = 0; const count = (r: any) => { if (r.url().includes('/api/graph')) asks++; }; page.on('request', count);
+  const first = page.waitForResponse((r) => r.url().includes('/api/graph')); await go('#/graph?ns=kac-demo'); const box = page.getByPlaceholder('예: Deployment/kac-demo/web'); await box.waitFor(); await first; await page.waitForTimeout(800); // the page's own first question is not counted
+  let asks = 0; const count = (r: any) => { if (r.url().includes('/api/graph')) asks++; }; page.on('request', count);
   await box.pressSequentially('Deployment/kac-demo/web', { delay: 60 }); const typing = asks; await page.waitForTimeout(900); const after = asks; await box.press('End'); await box.press('Backspace'); await box.press('Enter'); await page.waitForTimeout(100); const enter = asks; page.off('request', count);
   if (typing || after !== 1 || enter !== 2) console.log(`  (${typing}, ${after}, ${enter})`); return typing === 0 && after === 1 && enter === 2;
 });
@@ -262,7 +372,7 @@ await check('a tab opened in the background, and a list that failed first: up to
   await context('flaky'); await page.waitForTimeout(800); await go('#/audit'); down = true; await go(pods); await page.locator('.alert.err').first().waitFor(); down = false; await row('db-0').waitFor({ timeout: 12_000 }); await context('a'); await page.waitForTimeout(800); return true;
 });
 await check('KAC itself is off: the hint names KAC, not the cluster', async () => {
-  await go('#/audit'); await page.waitForTimeout(500); kac.kill(); await new Promise((r) => kac.once('exit', r)); await go('#/events'); await page.getByText('KAC를 실행한 터미널을 확인하세요').waitFor(); const wrong = await page.getByText('VPN').count(); await up(); return wrong === 0;
+  await go('#/audit'); await page.waitForTimeout(500); kac.kill(); await new Promise((r) => kac.once('exit', r)); await go('#/events'); await page.getByText('KAC를 실행한 터미널을 확인하세요').waitFor(); const wrong = await page.getByText('VPN').count(); await back(); return wrong === 0;
 });
 await check('a remembered namespace that this cluster does not have is said on every page, one click shows all', async () => {
   await page.evaluate(() => localStorage.setItem('kac.ns', 'team-old')); await page.reload(); await go('#/diagnose'); const note = page.getByRole('status').filter({ hasText: 'team-old' }); await note.waitFor(); await note.getByRole('button').click();
@@ -340,8 +450,8 @@ await check('every page has its own title', async () => {
   for (const h of all) { await go(h); await page.waitForTimeout(500); t.add(await page.title()); } if (t.size !== all.length) console.log([...t]); return t.size === all.length;
 });
 await check('phone: links of the closed menu are not Tab stops, Escape closes the open one', async () => {
-  const p = await open(); await p.setViewportSize({ width: 390, height: 800 }); await p.waitForTimeout(400); for (let i = 0; i < 15; i++) { await key('Tab', 1, p); if (await inside('#kac-nav', p)) return false; }
-  const b = p.getByRole('button', { name: '메뉴 열기' }); await b.focus(); await key('Enter', 1, p); await p.locator('#kac-nav a').first().waitFor(); await p.waitForTimeout(300); await key('Escape', 1, p); await b.waitFor(); await p.waitForTimeout(400); if (!(await at('.navtoggle', p))) return false; const hidden = await p.locator('#kac-nav a').first().isHidden(); await p.close(); return hidden;
+  const p = await open(); await p.setViewportSize({ width: 390, height: 800 }); await p.waitForTimeout(400); for (let i = 0; i < 15; i++) { await key('Tab', 1, p); if (await inside('.hn-side .hn-nav', p)) return false; }
+  const b = p.getByRole('button', { name: '메뉴 열기' }); await b.focus(); await key('Enter', 1, p); await p.locator('.hn-side .hn-nsec-l a').first().waitFor(); await p.waitForTimeout(300); await key('Escape', 1, p); await b.waitFor(); await p.waitForTimeout(400); if (!(await at('.hn-menu-btn', p))) return false; const hidden = await p.locator('.hn-side .hn-nsec-l a').first().isHidden(); await p.close(); return hidden;
 });
 await check('reduced motion: the dot of the request flow stands still', async () => {
   const p = await open(); const dots = async () => { await go('#/audit', p); await go('#/learn/flow/service', p); await p.waitForTimeout(500); if (!(await p.locator('.packet').count())) { await go((await p.evaluate(() => { location.hash = '#/learn'; return ''; })) || '#/learn', p); await p.locator('a[href^="#/learn/flow/"]').first().click(); } await p.locator('.packet').first().waitFor({ state: 'attached' }); return p.locator('.packet animateMotion').count(); };
