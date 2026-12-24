@@ -214,7 +214,7 @@ function admitPod(w: World, o: any, k: KKind) {
 export type By = { by?: string; ns?: string; dry?: boolean };
 /** A warning the API server sends along, e.g. for a Deployment whose Pods the namespace will refuse. */
 export function warnings(w: World, o: any): string[] {
-  const sp = o.kind === 'Pod' ? null : o.spec?.jobTemplate?.spec?.template?.spec ?? o.spec?.template?.spec; if (!sp || !o.metadata.namespace) return []; const lab = get(w, 'namespaces', null, o.metadata.namespace)?.metadata.labels ?? {};
+  const sp = o.kind === 'Pod' ? o.spec : o.spec?.jobTemplate?.spec?.template?.spec ?? o.spec?.template?.spec; if (!sp || !o.metadata.namespace) return []; const lab = get(w, 'namespaces', null, o.metadata.namespace)?.metadata.labels ?? {};
   const level = lab['pod-security.kubernetes.io/warn'] ?? lab['pod-security.kubernetes.io/enforce'], no = podSecurity(level, sp); return no.length ? [`would violate PodSecurity "${level}:latest": ${no.join(', ')}`] : [];
 }
 export function create(w: World, input: any, opt: By = {}): any {

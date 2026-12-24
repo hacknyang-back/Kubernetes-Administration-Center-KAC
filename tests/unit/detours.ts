@@ -10,8 +10,11 @@ import { Player } from './lesson-player.ts';
 const pol = (id: string) => ({ type: 'apply', policy: structuredClone(POLICY_LIBRARY.find((x) => x.id === id)!.policy) });
 const rb = (id: string) => ({ type: 'apply', obj: structuredClone(RBAC_LIBRARY.find((x) => x.id === id)!.obj) });
 
+/** A terminal offers everything, so these are the slips people make: the wrong place, the wrong Namespace, deleting too much, a typo, clearing the screen, something the bench does not build. */
+const SLIPS = ['clear', 'kubectl get podz', 'ssh worker-1', 'kubectl config set-context --current --namespace=kube-system', 'kubectl delete pods --all', 'kubectl delete deploy,sts,ds,job --all', 'kubectl scale deploy --all --replicas=0', 'kubectl port-forward svc/web 8080:80'];
 /** Every single action the lesson screen offers at this moment. */
 function offered(engine: string, st: any): any[] {
+  if (engine === 'kube') return SLIPS.map((line) => ({ type: 'cmd', line }));
   if (engine === 'netpol') return POLICY_LIBRARY.flatMap((l) => [pol(l.id), { type: 'delete', namespace: 'shop', name: l.policy.metadata.name }]);
   if (engine === 'rbac') return RBAC_LIBRARY.flatMap((l) => [rb(l.id), { type: 'delete', kind: l.obj.kind, namespace: l.obj.metadata.namespace, name: l.obj.metadata.name }]);
   if (engine === 'storage') return [
@@ -30,7 +33,7 @@ function offered(engine: string, st: any): any[] {
   ];
 }
 export const detours = (pick: (lesson: string) => boolean) => describe('one detour at any step: the hints still finish the lesson, or the player says what is missing', () => {
-  for (const l of LESSONS.filter((x) => pick(x.id))) it(l.id, { timeout: 40000 }, () => {
+  for (const l of LESSONS.filter((x) => pick(x.id))) it(l.id, { timeout: l.engine === 'kube' ? 120_000 : 40_000 }, () => {
     const p = new Player(l.id); const silent: string[] = []; let tried = 0, stuck = 0, opened = -1;
     for (let k = 0; k < 400 && !p.finished; k++) {
       if (p.i !== opened) {

@@ -84,6 +84,10 @@ describe('the terminal', () => {
   it('apply removes what the file no longer has and keeps what others set', () => {
     w.files['/home/student/d.yaml'] = 'apiVersion: v1\nkind: ConfigMap\nmetadata: { name: c, labels: { a: "1", b: "2" } }\ndata: { x: "1", y: "2" }\n'; expect(sh('k apply -f d.yaml')).toBe('configmap/c created\n'); sh('k label cm c mine=yes'); w.files['/home/student/d.yaml'] = 'apiVersion: v1\nkind: ConfigMap\nmetadata: { name: c, labels: { a: "1" } }\ndata: { x: "3" }\n'; expect(sh('k apply -f d.yaml')).toBe('configmap/c configured\n'); const c = get(w, 'configmaps', 'default', 'c'); expect(c.data).toEqual({ x: '3' }); expect(c.metadata.labels).toEqual({ a: '1', mine: 'yes' }); expect(sh('k apply -f d.yaml')).toBe('configmap/c unchanged\n');
   });
+  it('kubectl run --overrides changes the Pod, and a bare Pod is warned about too', () => {
+    sh(`kubectl run a --image=nginx --overrides='{"spec":{"automountServiceAccountToken":false}}'`); const p = get(w, 'pods', 'default', 'a'); expect(p.spec.automountServiceAccountToken).toBe(false); expect(p.spec.containers[0].image).toBe('nginx');
+    expect(sh(`kubectl run b --image=nginx --overrides='{bad'`)).toContain('Invalid JSON'); sh('kubectl label ns default pod-security.kubernetes.io/warn=restricted'); expect(sh('kubectl run c --image=nginx')).toMatch(/Warning: would violate PodSecurity "restricted[\s\S]*pod\/c created/);
+  });
   it('a mistyped field, a missing apiVersion and broken YAML are named', () => {
     const say = (t: string) => sh(`cat <<'EOF' | kubectl apply -f -\n${t}\nEOF`); expect(say('apiVersion: v1\nkind: Pod\nmetadata: {name: a}\nspec:\n  containers:\n  - name: a\n    img: nginx')).toContain('unknown field "spec.containers[0].img"'); expect(say('kind: Pod\nmetadata: {name: a}')).toContain('apiVersion not set'); expect(say('a: b: c')).toContain('error parsing'); expect(say('apiVersion: apps/v1\nkind: Pod\nmetadata: {name: a}')).toContain('no matches for kind "Pod" in version "apps/v1"');
   });

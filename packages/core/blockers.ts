@@ -3,7 +3,10 @@ import { depPods, readyCount, type SimState, type Preset } from './sim.ts';
 import { evaluateFlows, type NetpolLab } from './netpol-lab.ts';
 import { PROBES, probeResult, type RbacLab } from './rbac.ts';
 import type { StorageState } from './storage-sim.ts';
-import type { EngineId } from './lessons.ts';
+import type { EngineId, LessonPreset } from './lessons.ts';
+import type { Bench } from './kube/bench.ts';
+import { diagnose } from './diagnose.ts';
+import { normalizeEvent } from './events.ts';
 
 function cluster(st: SimState, preset: Preset): string[] {
   const d = st.deployments[0], o: string[] = [], want = preset.replicas ?? 3; const pods = depPods(st), pending = pods.find((p) => !p.node);
@@ -39,9 +42,18 @@ function storage(st: StorageState): string[] {
   ];
 }
 
+function kube({ w, missing }: Bench, home = 'default'): string[] {
+  const at = w.at === 'desk' ? [] : [w.at.startsWith('pod:') ? '지금 컨테이너 안에 있습니다. exit로 나오세요' : `지금 노드 ${w.at}에 접속해 있습니다. exit로 나오면 책상으로 돌아옵니다`];
+  const found = diagnose({ s: w.s, events: w.events.map(normalizeEvent) }).filter((f) => f.severity !== 'info').slice(0, 4).map((f) => `${f.resource.kind} ${f.resource.name}: ${f.title}`);
+  const gone = [...new Map(w.did.filter((d) => d.verb === 'delete').map((d) => [`${d.kind}/${d.ns ?? ''}/${d.name}`, d])).values()].filter((d) => !Object.values(w.s).some((l) => l.some((o) => o.kind === d.kind && o.metadata.name === d.name && o.metadata.namespace === d.ns))).slice(-3).map((d) => `${d.kind} ${d.name}을(를) 지웠습니다`);
+  const none = (w.s.deployments ?? []).filter((d) => d.spec.replicas === 0).map((d) => `Deployment ${d.metadata.name}의 replicas가 0입니다`);
+  return [...at, ...(w.ns !== home ? [`kubectl의 기본 Namespace가 ${w.ns}입니다 (이 수업은 ${home})`] : []), ...gone, ...none, ...found, ...(missing.length ? [`이 연습장이 지원하지 않는 것을 썼습니다: ${missing.at(-1)}`] : [])];
+}
+
 export function blockers(engine: EngineId, st: any, preset: Preset = {}): string[] {
   if (engine === 'cluster') return cluster(st, preset);
   if (engine === 'storage') return storage(st);
+  if (engine === 'kube') return kube(st, (preset as LessonPreset).scene?.ns);
   const say = (label: string, allowed: boolean) => `${label}: 지금은 ${allowed ? '허용' : '거부'} (목표: ${allowed ? '거부' : '허용'})`;
   if (engine === 'netpol') return evaluateFlows(st as NetpolLab).filter((f) => f.allowed !== (f.want === 'allow')).map((f) => say(f.label, f.allowed));
   return PROBES.map((p) => ({ p, allowed: probeResult(st as RbacLab, p.id).allowed })).filter((x) => x.allowed !== (x.p.want === 'allow')).map(({ p, allowed }) => say(`${p.who} ${p.req.verb} ${p.req.resource}${p.req.subresource ? '/' + p.req.subresource : ''}${p.req.namespace ? ` (${p.req.namespace})` : ''}`, allowed));

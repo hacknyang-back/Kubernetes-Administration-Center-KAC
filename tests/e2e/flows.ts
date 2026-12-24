@@ -273,6 +273,33 @@ await check('HPA panel prints the calculation it used', async () => {
 });
 }
 
+// ── the practice bench: terminal, editor, map
+if (await part('bench')) {
+const type = async (t: string) => { await page.getByLabel('명령 입력').fill(t); await page.keyboard.press('Enter'); };
+await check('terminal: what is typed changes the cluster, the map and the step', async () => {
+  await go('#/learn/configmap'); await type('kubectl create configmap hello --from-literal=GREETING=annyeong'); await page.getByText('configmap/hello created').waitFor(); await page.getByText('2. 두 가지 방법으로').locator('xpath=ancestor::li[contains(@class,"cur")]').waitFor();
+  await type('k apply -f hello.yaml'); await page.locator('.cmap [data-anchor^="pod:default/hello-"]').first().waitFor(); await page.getByText('3. 앱이 받은 값 보기').locator('xpath=ancestor::li[contains(@class,"cur")]').waitFor({ timeout: 20000 }); return true;
+});
+await check('a Pod on the map shows what kubectl would say about it', async () => {
+  await page.locator('.cmap [data-anchor^="pod:default/hello-"]').first().click(); await page.locator('.bench-out', { hasText: 'Service Account' }).waitFor(); await page.getByRole('tab', { name: '로그' }).click(); await page.locator('.bench-out', { hasText: 'env=annyeong' }).waitFor(); return true;
+});
+await check('a here-document takes several lines, ↑ brings the last command back', async () => {
+  const box = page.getByLabel('명령 입력'); await box.click(); await page.keyboard.type("cat <<EOF > a.txt"); await page.keyboard.press('Enter'); await page.keyboard.type('cube'); await page.keyboard.press('Enter'); await page.keyboard.type('EOF'); await page.keyboard.press('Enter');
+  await type('cat a.txt'); await page.locator('.bterm pre.out', { hasText: /^cube$/ }).waitFor(); await box.press('ArrowUp'); return await box.inputValue() === 'cat a.txt';
+});
+await check('a file is opened, changed, saved and applied', async () => {
+  await page.locator('.cmap [aria-pressed="true"]').first().click(); await page.getByRole('button', { name: /hello\.yaml/ }).click(); const ed = page.locator('.bench-ed'); await ed.fill((await ed.inputValue()).replace('replicas: 1', 'replicas: 2')); await ed.press('Control+s'); await ed.waitFor({ state: 'detached' });
+  await type('k apply -f hello.yaml'); await page.getByText('deployment.apps/hello configured').waitFor(); await page.locator('.cmap [data-anchor^="pod:default/hello-"]').nth(1).waitFor(); return true;
+});
+await check('what the bench does not build says so', async () => { await type('kubectl port-forward deploy/hello 8080:80'); await page.getByText('틀린 명령이라는 뜻은 아닙니다').waitFor(); return true; });
+await check('leaving and coming back keeps the cluster and the terminal', async () => { await go('#/learn'); await go('#/learn/configmap'); await page.locator('.cmap [data-anchor^="pod:default/hello-"]').nth(1).waitFor(); return await page.getByText('configmap/hello created').count() === 1; });
+await check('presentation mode: only the lesson, large; Esc ends it', async () => {
+  await page.getByRole('button', { name: '발표 모드' }).click(); await page.locator('.hn-topbar').waitFor({ state: 'hidden' }); const big = await page.evaluate(() => getComputedStyle(document.querySelector('.page')!).zoom); const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  await page.keyboard.press('Escape'); await page.locator('.hn-topbar').waitFor(); return +big > 1.2 && over <= 0;
+});
+await check('progress is exported as a table', async () => { await go('#/learn'); const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /CSV/ }).click()]); const text = (await import('node:fs')).readFileSync((await d.path())!, 'utf8'); return d.suggestedFilename().endsWith('.csv') && text.split('\r\n').length > 30 && text.includes('ConfigMap'); });
+}
+
 // ── "실시간" is what the connection really is
 if (await part('live')) {
 const api = (method: string, path: string, body?: any) => fetch(`http://127.0.0.1:${fakes.a.port}${path}`, { method, headers: { 'content-type': 'application/merge-patch+json' }, body: body && JSON.stringify(body) });

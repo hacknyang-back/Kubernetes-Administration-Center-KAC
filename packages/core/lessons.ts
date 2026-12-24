@@ -3,10 +3,14 @@
 import { type SimState, type SimAction, type Preset, readyCount, depPods, isLive, pdbStatus } from './sim.ts';
 import { flowAllowed, hasPolicy, POLICY_LIBRARY, type NetpolLab } from './netpol-lab.ts';
 import { probeResult, RBAC_LIBRARY, type RbacLab } from './rbac.ts';
+import { KUBE_LESSONS, KUBE_QUIZ } from './lessons-kube.ts';
+import type { Scene } from './kube/boot.ts';
 import { pvcOf, pvOf, type StorageState } from './storage-sim.ts';
 
 /** Which interactive engine a lesson runs on (see engines.ts). */
-export type EngineId = 'cluster' | 'netpol' | 'rbac' | 'storage';
+export type EngineId = 'cluster' | 'netpol' | 'rbac' | 'storage' | 'kube';
+/** `scene` is the start of a lesson on the practice cluster (kube/bench.ts); the rest belongs to the older sandboxes. */
+export type LessonPreset = Preset & { scene?: Scene };
 /** `selected` = what the student clicked (pod / flow / probe), used by "look at this" steps. */
 export type UiCtx = { selectedPod: string | null; selected?: string | null };
 export type LessonStep = {
@@ -17,8 +21,8 @@ export type LessonStep = {
   /** what "보여 주기" performs (also used by tests to prove the lesson is completable) */
   solve?: (st: any) => any | { select: string } | null;
 };
-export type Track = '컨트롤 루프' | '스케줄링' | '네트워크' | '스토리지' | '보안' | '운영';
-export type Lesson = { id: string; title: string; summary: string; level: '입문' | '기초' | '운영'; minutes: number; engine?: EngineId; track: Track; preset: Preset; concepts: string[]; refs: string[]; steps: LessonStep[]; real?: { label: string; href: string }[]; caveats?: string[] };
+export type Track = '구성' | '컨트롤 루프' | '스케줄링' | '네트워크' | '스토리지' | '보안' | '운영';
+export type Lesson = { id: string; title: string; summary: string; level: '입문' | '기초' | '운영'; minutes: number; engine?: EngineId; track: Track; preset: LessonPreset; concepts: string[]; refs: string[]; steps: LessonStep[]; real?: { label: string; href: string }[]; caveats?: string[]; /** commands offered as buttons under the terminal */ chips?: string[]; /** common misunderstandings: [what people think, what is so] */ myths?: [string, string][]; /** the lesson on one page */ card?: string[] };
 
 const userDid = (st: SimState, reason: string) => st.log.some((e) => e.actor === 'user' && e.reason === reason);
 /** the rollback that answers the broken image, not an earlier one */
@@ -42,7 +46,7 @@ const converge: LessonStep = {
   done: (st) => allReady(st), solve: () => null,
 };
 
-export const LESSONS: Lesson[] = [
+const FIRST: Lesson[] = [
   {
     id: 'self-healing', track: '컨트롤 루프', real: [{ label: 'Deployment 목록', href: '#/r/apps/v1/deployments' }, { label: '이벤트 타임라인', href: '#/events' }], title: 'Pod가 죽으면? — 원하는 상태와 자가 치유', level: '입문', minutes: 5, preset: {},
     summary: 'Pod를 지워도 다시 생기는 이유를 컨트롤러 루프로 이해합니다.', concepts: ['Deployment', 'ReplicaSet', 'Controller', 'Reconcile'], refs: ['k8s-deployment', 'k8s-controller'],
@@ -329,7 +333,21 @@ const rlib = (id: string) => structuredClone(RBAC_LIBRARY.find((p) => p.id === i
 
 // ── 이해 확인: 레슨을 끝낸 뒤 "왜"를 묻는 문제. 정답 근거는 레슨 본문과 refs의 공식 문서.
 export type Quiz = { q: string; options: string[]; answer: number; why: string };
+/** The way through all lessons, from the first Pod to running a cluster: a lesson comes after what it builds on. */
+export const PATH: { title: string; text: string; ids: string[] }[] = [
+  { title: '1. 첫걸음', text: '원하는 상태를 적으면 클러스터가 맞춰 갑니다.', ids: ['self-healing', 'service', 'rolling-update', 'configmap', 'secret'] },
+  { title: '2. 튼튼한 앱', text: '앱이 살았는지, 준비됐는지, 얼마나 쓰는지 알려 줍니다.', ids: ['probes', 'qos', 'init-sidecar', 'logs', 'hpa'] },
+  { title: '3. 알맞은 일꾼', text: 'Deployment가 맞지 않는 일에는 다른 컨트롤러가 있습니다.', ids: ['job', 'daemonset', 'storage', 'statefulset', 'snapshot'] },
+  { title: '4. 자리 정하기', text: '스케줄러가 노드를 고르는 규칙을 다룹니다.', ids: ['scheduling', 'taints-affinity', 'spread', 'priority'] },
+  { title: '5. 길 찾기', text: '이름으로 찾고, 밖에서 들어오고, 막을 것은 막습니다.', ids: ['dns', 'ingress', 'gateway', 'netpol'] },
+  { title: '6. 지키기', text: '누가 무엇을 얼마나 할 수 있는지 정합니다.', ids: ['rbac', 'serviceaccount', 'pod-security', 'quota'] },
+  { title: '7. 운영하기', text: '노드를 돌보고, 같은 앱을 여러 환경에 배포합니다.', ids: ['node-failure', 'drain', 'pdb', 'kustomize', 'helm'] },
+];
+const ALL = [...FIRST, ...KUBE_LESSONS];
+export const LESSONS: Lesson[] = PATH.flatMap((c) => c.ids).flatMap((id) => ALL.find((l) => l.id === id) ?? []);
+
 export const QUIZ: Record<string, Quiz[]> = {
+  ...KUBE_QUIZ,
   'self-healing': [
     { q: 'Deployment(replicas: 3)의 Pod 하나를 kubectl delete로 지웠습니다. 새 Pod를 만드는 것은?', options: ['kubelet', 'ReplicaSet 컨트롤러', 'Scheduler', 'API Server'], answer: 1, why: 'ReplicaSet 컨트롤러가 실제 Pod 수(2)와 원하는 수(3)의 차이를 보고 Pod 객체를 만듭니다. Scheduler는 노드를 고르고, kubelet은 컨테이너를 실행할 뿐입니다.' },
     { q: 'API Server가 직접 하는 일은?', options: ['Pod를 노드에 배치한다', '요청을 검증하고 etcd에 저장한 뒤 watch로 알린다', '컨테이너 이미지를 내려받는다', 'replicas를 맞춘다'], answer: 1, why: 'API Server는 인증·인가·admission을 거쳐 객체를 저장하고 변경을 watch로 전달합니다. 실제 동작은 각 컨트롤러와 kubelet이 합니다.' },

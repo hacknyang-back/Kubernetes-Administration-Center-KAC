@@ -8,8 +8,8 @@
 |---|---|
 | 0.3 새 얼굴 | 끝남 (2026-12-24). 공통 틀 HSF 1.3.0, 디자인 넷과 밝기 둘, 살아 있는 지도, 네 묶음 메뉴, Ctrl+K, 3분 길잡이 ([ADR 0007](docs/adr/0007-shell-and-living-map.md)) |
 | 0.4 튼튼하고 가볍게 | 끝남 (2026-12-24). Pod 5,000개, 첫 묶음 120kB, 오래 켜 두기 측정, “남은 것”, 보안 3차 ([ADR 0008](docs/adr/0008-large-clusters-and-small-start.md), [성능 기록](docs/PERFORMANCE.md)) |
-| 0.5 배움터 두 배 | **다음에 할 것.** 새 시뮬레이터 엔진(객체 저장소 + kubectl)을 먼저 만들고 그 위에 레슨을 쓴다 |
-| 0.6 고장 수리소 | 아직 |
+| 0.5 배움터 두 배 | 끝남 (2026-12-24). 연습용 클러스터 엔진(`packages/core/kube/`), 레슨 32개, 발표 모드, CSV 내보내기 ([ADR 0009](docs/adr/0009-practice-cluster.md)) |
+| 0.6 고장 수리소 | **다음에 할 것.** 사건은 `kube/bench.ts`의 상태 위에서 돌고, 화면은 `components/Bench.tsx`를 다시 쓴다(`tell={false}`) |
 | 0.7 CKA 연습장 | 아직 |
 | 마지막 검증과 발행 | 아직 |
 

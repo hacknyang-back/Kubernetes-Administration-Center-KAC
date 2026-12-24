@@ -8,7 +8,13 @@ export type LogEv = { id: string; ev: 'start' | 'resume' | 'step' | 'complete' |
 export type Saved = { st: any; stepIdx: number; selected: string | null; savedAt: string };
 
 const read = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : d; } catch { return d; } };
-const write = (k: string, v: any) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* quota or private mode: progress just isn't kept */ } };
+const write = (k: string, v: any) => {
+  const text = JSON.stringify(v);
+  for (;;) try { localStorage.setItem(k, text); return; } catch { // full: the exercise that was left alone longest makes room. In private mode there is none, and progress just isn't kept
+    const old = Object.keys(localStorage).filter((x) => x.startsWith(SAVE('')) && x !== k).map((x) => [read<Saved | null>(x, null)?.savedAt ?? '', x]).sort()[0];
+    if (!old) return; localStorage.removeItem(old[1]);
+  }
+};
 
 export const readDone = () => read<Record<string, boolean>>(DONE, {});
 export const markDone = (id: string) => write(DONE, { ...readDone(), [id]: true });
@@ -27,9 +33,10 @@ export function summary(id: string) {
   const quiz = evs.filter((e) => e.ev === 'quiz').map((e) => e.detail ?? '');
   return { done: !!readDone()[id], last: evs.at(-1)?.at ?? null, completedAt: evs.filter((e) => e.ev === 'complete').at(-1)?.at ?? null, quiz: quiz.at(-1) ?? null, saved: loadState(id) };
 }
+/** Which exercises have a saved state. Reading the states themselves would parse megabytes. */
+export const savedIds = () => { try { return Object.keys(localStorage).filter((k) => k.startsWith(SAVE(''))).map((k) => k.slice(SAVE('').length)); } catch { return []; } };
 export function exportAll() {
-  const saves = Object.keys(localStorage).filter((k) => k.startsWith('kac.learn.save.v4.')).map((k) => k.slice('kac.learn.save.v4.'.length));
-  return { app: 'HackNyang KAC Cube 배움터', exportedAt: new Date().toISOString(), done: readDone(), log: readLog(), inProgress: saves };
+  return { app: 'HackNyang KAC Cube 배움터', exportedAt: new Date().toISOString(), done: readDone(), log: readLog(), inProgress: savedIds() };
 }
 export function resetAll() {
   for (const k of Object.keys(localStorage)) if (k.startsWith('kac.learn.')) localStorage.removeItem(k);
