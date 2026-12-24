@@ -2,6 +2,36 @@
 
 기준일 2026-12-24 · 발행한 버전 0.7.0 ([CHANGELOG](CHANGELOG.md))
 
+## 이어받기 (다른 컴퓨터에서 이어 할 때)
+
+이 부분만 읽고 이어 갈 수 있게 적는다.
+
+**끝난 것**: 0.3부터 0.7까지의 기능, 독립 검토 셋과 수정, 마지막 검증([검증 기록](docs/VERIFICATION.md)의 11차), 기록, 화면 그림.
+
+**발행했는지 보는 법**: `gh release view v0.7.0`이 나오면 발행까지 끝난 것이다. 나오지 않으면 아래의 “발행 순서”에서 이어 간다.
+
+**새 컴퓨터에서 준비할 것**
+1. Git, Node.js 22.18 이상(26.15에서 확인), npm. 발행하려면 `gh auth login`.
+2. `git clone https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC.git`. 발행 전이면 `git switch feat/renewal`.
+3. `npm ci && npm run build`
+4. 브라우저 시험용 Chromium: `npx playwright install chromium`. 이미 있으면 `KAC_CHROMIUM=실행 파일 경로`로 알려 준다.
+5. 접속 토큰(`data/token`)과 감사 기록은 저장소에 없다. KAC를 처음 켤 때 새로 만들어진다. 배움터 진행 기록은 브라우저에 있어 옮겨 가지 않는다.
+
+**시험 명령** (시간이 걸리므로 한 번에 하나씩)
+- `npm run typecheck`, `npm test`, `npm run contrast`, `npm run check-refs`, `npm audit`
+- 동선: `E2E_DESIGN=ember node tests/e2e/flows.ts shell`처럼 구간마다. 구간 이름은 `flows.ts`의 `part('…')`에 있다. 디자인은 ember, classic, arena, dense. 디자인마다 모두 75개.
+- 화면: `KAC_PORT=8023 npm run sample`을 켜 두고 `E2E_DESIGN=ember E2E_OUT=임시폴더 node tests/e2e/screens.ts --base http://127.0.0.1:8023`. 디자인마다 88개.
+- 로그인: `node tests/e2e/login.ts`. 6개.
+
+**발행 순서** (모든 시험이 통과했을 때만)
+1. `git fetch origin`. main이 움직였으면 `feat/renewal`에 병합하고(rebase와 강제 push는 하지 않는다) 시험을 다시 돌린다.
+2. 새 폴더에 `feat/renewal`을 clone해 `npm ci`, 빌드, 로그인 시험이 되는지 본다.
+3. PR을 만들어 merge commit으로 main에 병합하고, main의 그 커밋에 `v0.7.0` 태그를 붙인다.
+4. 태그에서 `kac-v0.7.0-source.tar.gz`, `kac-v0.7.0-files.sha256`, `SHA256SUMS`를 만들어 v0.2.1과 같은 모양으로 릴리스한다. 실제 클러스터에서 확인하지 않았다는 말을 넣는다.
+5. 공개된 태그를 새 폴더에 받아 켜지는지 확인하고, 올린 파일의 체크섬을 맞춰 본다.
+
+**발행한 뒤 다음 할 일**: 아래 로드맵의 “다음: 1.0”.
+
 이어서 하는 법: `npm ci && npm run build`, `KAC_PORT=8023 npm run sample`. 동선 시험은 부분마다 따로 돌린다(`node tests/e2e/flows.ts shell` 등, 설치된 Chromium은 `KAC_CHROMIUM=경로`). 0.4의 "전" 값은 커밋 `086258e`에서 잰다.
 
 ## 지금 상태

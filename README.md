@@ -113,7 +113,7 @@ npm run sample  # 샘플 모드 실행
 
 <table>
 <tr>
-<td width="50%"><img src="docs/screenshots/lesson-terminal.png" alt="지도와 터미널, 편집기가 함께 있는 Probe 레슨"></td>
+<td width="50%"><img src="docs/screenshots/lesson-terminal.png" alt="지도와 터미널, 고른 Pod의 자세한 내용이 함께 있는 Probe 레슨"></td>
 <td width="50%"><img src="docs/screenshots/lesson-rolling-update.png" alt="롤링 업데이트 레슨을 한 단계씩 진행하는 화면"></td>
 </tr>
 <tr>
