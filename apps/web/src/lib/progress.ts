@@ -37,6 +37,9 @@ export function summary(id: string) {
 const BEST = 'kac.learn.best';
 export const readBest = () => read<Record<string, string>>(BEST, {});
 export const keepBest = (id: string, mark: string, better: (now: string, was: string) => boolean) => { const all = readBest(); if (!all[id] || better(mark, all[id])) write(BEST, { ...all, [id]: mark }); };
+/** One small record of its own, e.g. the exam that is being sat. */
+export const readSaved = <T,>(name: string, d: T): T => read<T>(`kac.learn.${name}`, d);
+export const writeSaved = (name: string, v: unknown) => write(`kac.learn.${name}`, v);
 /** Which exercises have a saved state. Reading the states themselves would parse megabytes. */
 export const savedIds = () => { try { return Object.keys(localStorage).filter((k) => k.startsWith(SAVE(''))).map((k) => k.slice(SAVE('').length)); } catch { return []; } };
 export function exportAll() {

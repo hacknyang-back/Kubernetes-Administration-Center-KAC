@@ -39,6 +39,8 @@ type End = { pod: any; port: number } | { err: 'refused' | 'timeout' } | { api: 
 const fake = (ip: string) => ({ metadata: { namespace: '\u0000outside', labels: {} }, spec: {}, status: { podIP: ip } });
 /** Outside addresses have no Pod: only ipBlock peers can name them. */
 const ipOnly = (l: any[]) => l.map((p) => ({ ...p, spec: { ...p.spec, ...Object.fromEntries(['ingress', 'egress'].map((d) => [d, (p.spec[d] ?? []).map((r: any) => { const k = d === 'ingress' ? 'from' : 'to'; return r[k]?.length ? { ...r, [k]: [...r[k].filter((x: any) => x.ipBlock), { ipBlock: { cidr: '255.255.255.255/32' } }] } : r; })])) } }));
+/** The API server is on a node, not in a Pod: an egress policy can only let a Pod reach it by its address. */
+const api = (w: World, from: From): End => ('pod' in from && !from.pod.spec.hostNetwork && !evaluateTraffic(ipOnly(list(w, 'networkpolicies')), nsLabels(w), from.pod, fake(nodeIp(w, 'cp-1') ?? ''), 6443).allowed ? { err: 'timeout' } : up(w, 'kube-apiserver') ? { api: true } : { err: 'refused' });
 function toPod(w: World, from: From, pod: any, port: number, proto = 'TCP'): End {
   const all = list(w, 'networkpolicies'), v = 'pod' in from ? (from.pod === pod ? true : evaluateTraffic(all, nsLabels(w), from.pod, pod, port, proto).allowed) : 'outside' in from ? evaluateTraffic(ipOnly(all), nsLabels(w), fake('203.0.113.9'), pod, port, proto).allowed : true;
   if (!v || !get(w, 'nodes', null, pod.spec.nodeName) || !w.hosts[pod.spec.nodeName]?.runtime) return { err: 'timeout' }; return listening(w, pod, port) ? { pod, port } : { err: 'refused' };
@@ -46,7 +48,7 @@ function toPod(w: World, from: From, pod: any, port: number, proto = 'TCP'): End
 const portNumber = (tp: any, pod: any, port: number): number | null => (tp === undefined ? port : typeof tp === 'number' ? tp : /^\d+$/.test(tp) ? +tp : ([...(pod.spec.containers ?? []), ...(pod.spec.initContainers ?? [])].flatMap((c: any) => c.ports ?? []).find((p: any) => p.name === tp)?.containerPort ?? null));
 function toService(w: World, from: From, svc: any, sp: any): End {
   if (!proxied(w, from)) return { err: 'timeout' }; const eps = slicesOf(w, svc).flatMap((s) => (s.endpoints ?? []).filter((e: any) => e.conditions?.ready !== false).map((e: any) => ({ e, s }))); if (!eps.length) return { err: 'refused' };
-  if (svc.metadata.namespace === 'default' && svc.metadata.name === 'kubernetes') return up(w, 'kube-apiserver') ? { api: true } : { err: 'refused' };
+  if (svc.metadata.namespace === 'default' && svc.metadata.name === 'kubernetes') return api(w, from);
   const { e, s } = eps[(w.hits[`rr:${svc.metadata.uid}`] = (w.hits[`rr:${svc.metadata.uid}`] ?? -1) + 1) % eps.length], pod = list(w, 'pods').find((p) => p.status?.podIP === e.addresses[0]); if (!pod) return { err: 'timeout' };
   const n = portNumber(sp.targetPort, pod, sp.port) ?? s.ports?.[0]?.port; return n ? toPod(w, from, pod, n, sp.protocol) : { err: 'refused' };
 }
@@ -56,7 +58,7 @@ export function connect(w: World, from: From, ip: string, port: number): End {
     const sp = (s.spec.ports ?? []).find((p: any) => p.port === port); return sp ? toService(w, from, s, sp) : { err: 'timeout' };
   }
   const gw = list(w, 'gateways').find((g) => (g.status?.addresses ?? []).some((a: any) => a.value === ip)); if (gw) { const t = list(w, 'pods').find((p) => ready(p) && appOf(p.spec.containers[0].image)?.app.name === 'traefik'); return t && gw.spec.listeners.some((l: any) => l.port === port) ? { pod: t, port: 8000 } : { err: 'refused' }; }
-  const node = list(w, 'nodes').find((n) => nodeIp(w, n.metadata.name) === ip); if (node) { if (port === 6443) return up(w, 'kube-apiserver') && node.metadata.name === 'cp-1' ? { api: true } : { err: 'refused' }; for (const s of list(w, 'services')) { const sp = (s.spec.ports ?? []).find((p: any) => p.nodePort === port); if (sp) return toService(w, from, s, sp); } const p = list(w, 'pods').find((x) => x.spec.hostNetwork && x.spec.nodeName === node.metadata.name && listening(w, x, port)); return p ? { pod: p, port } : { err: 'refused' }; }
+  const node = list(w, 'nodes').find((n) => nodeIp(w, n.metadata.name) === ip); if (node) { if (port === 6443) return node.metadata.name === 'cp-1' ? api(w, from) : { err: 'refused' }; for (const s of list(w, 'services')) { const sp = (s.spec.ports ?? []).find((p: any) => p.nodePort === port); if (sp) return toService(w, from, s, sp); } const p = list(w, 'pods').find((x) => x.spec.hostNetwork && x.spec.nodeName === node.metadata.name && listening(w, x, port)); return p ? { pod: p, port } : { err: 'refused' }; }
   const pod = list(w, 'pods').find((p) => p.status?.podIP === ip && !p.spec.hostNetwork); if (pod) return 'outside' in from ? { err: 'timeout' } : toPod(w, from, pod, port); return { err: 'timeout' };
 }
 const WHY = { refused: 'Connection refused', timeout: 'Connection timed out', reset: 'Connection reset by peer', dns: 'Could not resolve host' };

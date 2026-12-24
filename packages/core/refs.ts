@@ -84,6 +84,11 @@ export const REFS: Record<string, { title: string; url: string }> = {
   'k8s-csi': { title: 'Volumes — CSI', url: 'https://kubernetes.io/docs/concepts/storage/volumes/#csi' },
   'k8s-volume-expansion': { title: 'Expanding Persistent Volumes Claims', url: 'https://kubernetes.io/docs/concepts/storage/persistent-volumes/#expanding-persistent-volumes-claims' },
   'k8s-kubeadm-create': { title: 'Creating a cluster with kubeadm', url: 'https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/create-cluster-kubeadm/' },
+  'k8s-kubeadm-upgrade': { title: 'Upgrading kubeadm clusters', url: 'https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/' },
+  'k8s-kubeadm-join': { title: 'Adding Linux worker nodes', url: 'https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/adding-linux-nodes/' },
+  'k8s-crd': { title: 'Extend the Kubernetes API with CustomResourceDefinitions', url: 'https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/' },
+  'cncf-cka': { title: 'CNCF — CKA', url: 'https://www.cncf.io/training/certification/cka/' }, 'cncf-curriculum': { title: 'CNCF — 공개 커리큘럼', url: 'https://github.com/cncf/curriculum' },
+  'lf-cka-faq': { title: 'Linux Foundation — CKA FAQ', url: 'https://docs.linuxfoundation.org/tc-docs/certification/faq-cka-ckad-cks' },
   'k8s-ingress-nginx-retirement': { title: 'Ingress NGINX Retirement', url: 'https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/' },
   'k8s-endpoints-deprecation': { title: 'Endpoints API deprecation', url: 'https://kubernetes.io/blog/2025/04/24/endpoints-deprecation/' },
 };

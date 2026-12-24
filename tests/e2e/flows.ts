@@ -274,6 +274,27 @@ await check('HPA panel prints the calculation it used', async () => {
 }
 
 // ── the practice bench: terminal, editor, map
+if (await part('cka')) {
+const type = async (t: string) => { await page.getByLabel('명령 입력').fill(t); await page.keyboard.press('Enter'); };
+await check('a CKA problem: marked by the cluster, part marks, what is there instead, and full marks', async () => {
+  await go('#/cka/p/nodeport'); await page.getByRole('button', { name: '채점하기' }).click(); await page.locator('.cka-result', { hasText: '0점' }).getByText('Service tuner가 없습니다').waitFor();
+  await type('echo tuner.radio.svc.cluster.local > dns.txt'); await page.getByRole('button', { name: '채점하기' }).click(); await page.locator('.cka-result', { hasText: '33점' }).waitFor();
+  await type('kubectl expose deploy tuner -n radio --type=NodePort --port=8080 --target-port=80'); await type(`kubectl patch svc tuner -n radio --type=json -p '[{"op":"replace","path":"/spec/ports/0/nodePort","value":30080}]'`); await type('kubectl get pods -n radio -o custom-columns=IP:.status.podIP --no-headers > ips.txt');
+  await page.getByRole('button', { name: '채점하기' }).click(); await page.locator('.cka-result', { hasText: '100점' }).waitFor(); await go('#/cka'); await page.locator('.lesson-card', { hasText: '밖에 문을 내고' }).getByText('최고 100점').waitFor(); return true;
+});
+await check('a command the bench does not know is called unsupported, not wrong', async () => {
+  await go('#/cka/p/crd'); await type('kubectl debug node/worker-1 -it --image=busybox:1.37'); await page.getByRole('button', { name: '채점하기' }).click(); await page.locator('.cka-result').getByText('연습장이 지원하지 않은 것').waitFor(); return true;
+});
+await check('a timed paper: answers survive a change of problem and a reload, the end marks it by domain', async () => {
+  await go('#/cka'); await page.getByRole('button', { name: /짧은 모의시험/ }).click(); await page.getByRole('timer').waitFor(); if (await page.locator('.exam-nums button').count() !== 7) throw new Error('7 problems expected');
+  if (await page.getByRole('button', { name: /채점하기|풀이/ }).count()) throw new Error('answers can be seen during the exam');
+  await type('echo mine > mine.txt'); await page.getByRole('button', { name: '다시 볼 문제' }).click(); await page.getByRole('button', { name: /^3번/ }).click(); await page.getByRole('heading', { name: /^3\. / }).waitFor(); await page.getByRole('button', { name: '1번, 풀던 문제, 다시 볼 문제' }).click(); await type('cat mine.txt'); await page.locator('.bterm pre.out', { hasText: /^mine$/ }).waitFor();
+  await page.reload(); await page.getByRole('timer').waitFor(); await page.locator('.bterm pre.out', { hasText: /^mine$/ }).waitFor(); page.once('dialog', (d) => d.accept()); await page.getByRole('button', { name: '시험 끝내기' }).click(); await page.getByRole('heading', { name: '짧은 모의시험 결과' }).waitFor({ timeout: 40000 }); return await page.locator('.area').count() === 5 && await page.locator('.exam-item').count() === 7;
+});
+await check('when the time is over the paper is marked by itself', async () => {
+  await go('#/cka'); await page.getByRole('button', { name: /짧은 모의시험/ }).click(); await page.getByRole('timer').waitFor(); await page.evaluate(() => { const e = JSON.parse(localStorage.getItem('kac.learn.cka.exam')!); e.end = Date.now() - 1000; localStorage.setItem('kac.learn.cka.exam', JSON.stringify(e)); }); await page.reload(); await page.getByRole('heading', { name: '짧은 모의시험 결과' }).waitFor({ timeout: 40000 }); return true;
+});
+}
 if (await part('repair')) {
 const type = async (t: string) => { await page.getByLabel('명령 입력').fill(t); await page.keyboard.press('Enter'); };
 await check('the repair shop: a guess, a repair, a grade, and the look back', async () => {

@@ -34,6 +34,7 @@ const SettingsPage = named(() => import('./pages/Settings.tsx'), 'SettingsPage',
 const Usage = named(() => import('./pages/Usage.tsx'), 'Usage', true);
 const Learn = named(() => import('./pages/Learn.tsx'), 'Learn');
 const RepairShop = named(() => import('./pages/Repair.tsx'), 'RepairShop');
+const CkaRoom = named(() => import('./pages/Cka.tsx'), 'CkaRoom');
 const NetworkPage = named(() => import('./pages/Network.tsx'), 'NetworkPage');
 const GraphPage = named(() => import('./pages/GraphPage.tsx'), 'GraphPage');
 const Apply = named(() => import('./pages/Apply.tsx'), 'Apply', true);
@@ -77,6 +78,7 @@ function Shell() {
   const page = (() => {
     const [a, ...rest] = route.path;
     if (a === 'learn') return <Learn path={rest} />; // the sandbox works without a cluster
+    if (a === 'cka') return <CkaRoom path={rest} />;
     if (a === 'repair') return <RepairShop path={rest} />;
     if (!session.connected && !down && !['settings', 'audit'].includes(a)) return <NotConnected />;
     switch (a ?? 'map') {
