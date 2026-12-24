@@ -294,7 +294,8 @@ await check('a detail page asks the API server at most 60 times, and at most 100
   const changes = n(); if (open > 60 || changes > 100) console.log(`  (open ${open}, 10 changes ${changes})`); return open <= 60 && changes <= 100;
 });
 await check('graph search: typing a name asks once, after the last letter; Enter asks at once', async () => {
-  await go('#/graph?ns=kac-demo'); const box = page.getByPlaceholder('예: Deployment/kac-demo/web'); await box.waitFor(); await page.waitForTimeout(800); let asks = 0; const count = (r: any) => { if (r.url().includes('/api/graph')) asks++; }; page.on('request', count);
+  const first = page.waitForResponse((r) => r.url().includes('/api/graph')); await go('#/graph?ns=kac-demo'); const box = page.getByPlaceholder('예: Deployment/kac-demo/web'); await box.waitFor(); await first; await page.waitForTimeout(800); // the page's own first question is not counted
+  let asks = 0; const count = (r: any) => { if (r.url().includes('/api/graph')) asks++; }; page.on('request', count);
   await box.pressSequentially('Deployment/kac-demo/web', { delay: 60 }); const typing = asks; await page.waitForTimeout(900); const after = asks; await box.press('End'); await box.press('Backspace'); await box.press('Enter'); await page.waitForTimeout(100); const enter = asks; page.off('request', count);
   if (typing || after !== 1 || enter !== 2) console.log(`  (${typing}, ${after}, ${enter})`); return typing === 0 && after === 1 && enter === 2;
 });
