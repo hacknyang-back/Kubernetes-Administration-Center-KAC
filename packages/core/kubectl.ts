@@ -1,9 +1,13 @@
 // Equivalent kubectl commands for every KAC action + a command to verify the result.
-// These lines are copied into a terminal. RBAC object names may hold spaces, ';' or '$(…)' (only '/' and '%' are refused:
-// https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#path-segment-names), so whatever a shell would read is quoted.
-const sh = (v: unknown) => { const x = String(v); return /^[\w@%+=:,./-]+$/.test(x) ? x : `'${x.replaceAll("'", `'\\''`)}'`; };
+import { sh } from './shell.ts';
 const n = (ns?: string | null) => (ns ? ` -n ${sh(ns)}` : '');
 const kindArg = (kind: string) => kind.toLowerCase();
+
+/** The command that does what KAC's one-shot exec did: KAC passes the words on without a shell, so none of them may mean something to the reader's shell. */
+export const execLine = (a: { namespace: string; name: string; container: string; argv: string[] }) => `kubectl exec ${sh(a.name)}${n(a.namespace)} -c ${sh(a.container)} -- ${a.argv.map(sh).join(' ')}`;
+
+/** kubectl opens 127.0.0.1 unless told otherwise, and that is KAC's own address: the Pod's page would be sent KAC's cookie, because cookies ignore ports. */
+export const portForwardLine = (a: { namespace: string; name: string; port: string | number; kacHost?: string }) => `kubectl port-forward --address ${a.kacHost === '127.0.0.2' ? '127.0.0.3' : '127.0.0.2'} ${sh(`pod/${a.name}`)}${n(a.namespace)} ${sh(`:${a.port}`)}`;
 
 export type Cmd = { run: string[]; verify: string[] };
 

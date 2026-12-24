@@ -1,3 +1,4 @@
+import { kacKey } from './key.ts';
 // Fetch wrapper. Errors keep the category from the server (unauthenticated / forbidden / not_found /
 // conflict / invalid / network / timeout / not_served / read_only / confirm_required) so the UI can say why.
 export class ApiError extends Error {
@@ -12,15 +13,15 @@ export class ApiError extends Error {
 let shown = ''; let onStale = () => {};
 export const showCluster = (id: string | null) => { shown = id ?? ''; };
 export const whenStale = (f: () => void) => { onStale = f; };
-/** For URLs that cannot carry a header (EventSource). */
-export const clusterParam = () => (shown ? `&cluster=${shown}` : '');
+/** What the headers say, for URLs that cannot carry one (EventSource). */
+export const clusterParam = () => `${shown ? `&cluster=${shown}` : ''}&key=${kacKey()}`;
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: any; signal?: AbortSignal } = {}): Promise<T> {
   let res: Response;
   try {
     res = await fetch('/api' + path, {
       method: opts.method ?? 'GET', signal: opts.signal, credentials: 'same-origin',
-      headers: { ...(shown ? { 'X-KAC-Cluster': shown } : {}), ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(opts.method && opts.method !== 'GET' ? { 'X-KAC-Request': '1' } : {}) },
+      headers: { 'X-KAC-Key': kacKey(), ...(shown ? { 'X-KAC-Cluster': shown } : {}), ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(opts.method && opts.method !== 'GET' ? { 'X-KAC-Request': '1' } : {}) },
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
   } catch (e: any) {

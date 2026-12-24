@@ -72,7 +72,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     session, reload, authError, loadError, stale, ns, namespaces, nsRefused, setObjNs, theme, density, toast, toasts, can, rulesNs: rules?.ns ?? '', rulesIncomplete: !!rules?.incomplete,
     setNs: (n) => { setNsState(n); localStorage.setItem('kac.ns', n); },
     setTheme: setThemeState, setDensity: setDensityState,
-    setMode: async (m) => { await post('/mode', { mode: m }); await reload(); },
+    setMode: async (m) => { const r = await post('/mode', { mode: m }); if (r?.closed) toast({ kind: 'info', title: `포트 포워딩 ${r.closed}개를 닫았습니다 · port-forwards closed`, body: '읽기 전용 모드에서는 포워딩을 열어 두지 않습니다.' }); await reload(); },
   }), [session, reload, authError, loadError, stale, ns, namespaces, nsRefused, theme, density, toast, toasts, can, rules]);
   return <C.Provider value={value}>{children}</C.Provider>;
 }

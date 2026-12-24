@@ -24,3 +24,12 @@ it("a forwarded port does not answer on 127.0.0.1, the address that holds KAC's 
   expect(['127.0.0.2', '[::1]']).toContain(f.localHost);
   expect(await answers(f.localHost.replace(/[[\]]/g, ''), f.localPort)).toBe(true);
 });
+it('two requests at the same moment open one port, and stopping it closes the port', async () => {
+  const both = await Promise.all([stream.startForward('kac-demo', 'db-0', 5433), stream.startForward('kac-demo', 'db-0', 5433)]);
+  expect(both[0].localPort).toBe(both[1].localPort); stream.stopForward(both[0].id);
+  for (const f of both) expect(await answers(f.localHost.replace(/[[\]]/g, ''), f.localPort)).toBe(false);
+});
+it('no more than 10 at once, also when they are asked for at the same moment', async () => {
+  stream.stopAllForwards(); const r = await Promise.allSettled(Array.from({ length: 14 }, (_, i) => stream.startForward('kac-demo', 'db-0', 6000 + i)));
+  expect(r.filter((x) => x.status === 'fulfilled')).toHaveLength(10); expect(stream.listForwards()).toHaveLength(10); stream.stopAllForwards();
+});

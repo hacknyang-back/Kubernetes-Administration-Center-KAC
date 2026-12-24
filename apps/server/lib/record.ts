@@ -27,6 +27,14 @@ export function commandShape(argv: string[]): string {
 /** The parts of an API server's or webhook's message that never hold a value. */
 const PHRASES = [/expected [a-z]+(?=, got)/, /Invalid value/, /Required value/, /Unsupported value/, /Duplicate value/, /Too long/, /Too many/, /Forbidden/, /field is immutable/, /already exists/, /not found/, /object has been modified/, /exceeded quota/,
   /violates PodSecurity "[a-z]+:[\w.]+"/, /admission webhook "[\w.-]{1,120}" denied the request/, /cannot [a-z]+ resource "[a-z]+(?:\/[a-z]+)?"/, /conflicts? with "[\w.-]{1,60}"/];
+/** Sentences of the API server itself. A webhook writes what it likes into a warning, also the value it warns about. */
+const WARNINGS = [/would violate PodSecurity "[a-z]+:[\w.]+"/, /(?:[a-z0-9.-]{1,80}\/)?v\d+(?:(?:alpha|beta)\d+)? [A-Z][A-Za-z]{1,60} is deprecated in v1\.\d+\+(?:, unavailable in v1\.\d+\+)?/, /unknown field/, /duplicate field/];
+/** Warnings of a change that worked: the known part of known ones, and how many others there were. */
+export function warningsKept(all: unknown, secret: boolean): string[] | undefined {
+  if (!Array.isArray(all) || !all.length) return undefined;
+  const known = secret ? [] : all.flatMap((w) => WARNINGS.flatMap((p) => p.exec(String(w))?.[0] ?? []).slice(0, 1)), rest = all.length - known.length;
+  return [...known, ...(rest ? [`경고 ${rest}개 (내용은 기록하지 않음 · warnings not logged)`] : [])];
+}
 const reasonOf = (e: any) => [e?.reason, e?.code].find((x) => typeof x === 'string' && /^[A-Za-z_]{1,40}$/.test(x)) ?? 'error';
 const fieldsOf = (e: any): string[] => (Array.isArray(e?.details?.causes) ? e.details.causes : [])
   .map((c: any) => String(c?.field ?? '').replace(/\[(?!\d+\])[^\]]*\]/g, '[…]')).filter((f: string) => /^[A-Za-z][\w.\[\]…-]{0,160}$/.test(f)).slice(0, 5); // a key in brackets is typed text too

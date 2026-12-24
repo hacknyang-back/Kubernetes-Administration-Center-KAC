@@ -131,7 +131,9 @@ function Timeline({ gvr, ns, name, rv, again }: { gvr: string; ns: string; name:
 function YamlSection({ o, kind, gvr, ns, run, onApplied }: any) {
   const clean = () => { const c = structuredClone(o); delete c.metadata.managedFields; delete c.status; c.apiVersion = o.apiVersion ?? (gvr.startsWith('core/') ? 'v1' : gvr.split('/').slice(0, 2).join('/')); c.kind = kind; return c; };
   const [edit, setEdit] = useState(false); const [text, setText] = useState(''); const [preview, setPreview] = useState<any>(null); const [parseErr, setParseErr] = useState('');
-  const start = () => { const c = clean(); delete c.metadata.resourceVersion; delete c.metadata.uid; delete c.metadata.creationTimestamp; delete c.metadata.generation; setText(YAML.stringify(c)); setEdit(true); setPreview(null); };
+  const start = () => { const c = clean(); delete c.metadata.resourceVersion; delete c.metadata.uid; delete c.metadata.creationTimestamp; delete c.metadata.generation;
+    const note = 'kubectl.kubernetes.io/last-applied-configuration'; if (kind === 'Secret' && c.metadata.annotations?.[note]) delete c.metadata.annotations[note]; // masked, and kubectl's own: leaving it out does not change it
+    setText(YAML.stringify(c)); setEdit(true); setPreview(null); };
   const validate = () => { try { YAML.parseAllDocuments(text).forEach((d) => { if (d.errors.length) throw d.errors[0]; }); setParseErr(''); return true; } catch (e: any) { setParseErr(e.message); return false; } };
   return (
     <Card actions={!edit ? <ActionButton verb="patch" group={gvr.split('/')[0] === 'core' ? '' : gvr.split('/')[0]} resource={gvr.split('/')[2]} dryRunOk className="btn sm" onClick={start}><Pencil />편집</ActionButton> : null}>

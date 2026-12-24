@@ -108,7 +108,8 @@ export type Req = { method?: string; path: string; query?: Record<string, any>; 
 
 // A path is built from names that arrive with the request. `..`, `?` or `#` in one of them would silently point the call at
 // another API path (unmasked Secrets, a namespace without its typed confirmation), so such a path is never sent.
-const BAD_PATH = /[?#\\\s]|(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i;
+// An encoded slash or percent sign counts too: the API server decodes the path before it splits it, and no name may hold either.
+const BAD_PATH = /[?#\\\s]|%2f|%25|(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i;
 function buildUrl(path: string, query?: Record<string, any>) {
   if (BAD_PATH.test(path)) throw new KubeError(400, 'bad_path', '이름이나 네임스페이스에 쓸 수 없는 문자가 있습니다. (invalid name in the request)');
   const kc = kubeConfig();
@@ -127,7 +128,8 @@ export function credentials(): Promise<any> {
   const kc = kubeConfig()!; let run = login.get(), timer: NodeJS.Timeout;
   if (!run) {
     const opts: any = { headers: {} }, forget = login.set, giveUp = setTimeout(() => forget(null), LOGIN.againMs).unref();
-    run = kc.applyToHTTPSOptions(opts).then(() => opts, (e: any) => { throw new KubeError(0, 'config', `자격 증명/TLS 설정 오류: ${e.message}`); }) // e.g. exec plugin failed
+    run = kc.applyToHTTPSOptions(opts).then(() => opts, (e: any) => { // a login tool that does not answer in JSON: the parser quotes what it printed, which may be a token
+      throw new KubeError(0, 'config', `자격 증명/TLS 설정 오류: ${e instanceof SyntaxError ? '로그인 도구가 JSON이 아닌 답을 출력했습니다 (the login tool did not print JSON)' : e.message}`); }) // e.g. exec plugin failed
       .finally(() => { clearTimeout(giveUp); forget(null); });
     login.set(run);
   }

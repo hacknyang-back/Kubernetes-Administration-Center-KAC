@@ -57,7 +57,7 @@ describe('KAC access control', () => {
   it.each([':8003', ':9000', ''])('localhost%s is sent to 127.0.0.1 without a token cookie, so port-forward links on localhost never carry it', async (port) => {
     const r = await app.inject({ method: 'GET', url: `/auth?token=${TOKEN}`, headers: { host: `localhost${port}` } });
     expect(r.statusCode).toBe(302); expect(r.headers.location).toBe(`http://127.0.0.1${port}/auth?token=${TOKEN}`);
-    expect((await app.inject({ method: 'GET', url: `/auth?token=${TOKEN}`, headers: { host: `127.0.0.1${port}` } })).headers.location).toBe('/');
+    expect((await app.inject({ method: 'GET', url: `/auth?token=${TOKEN}`, headers: { host: `127.0.0.1${port}` } })).headers.location).toMatch(/^\/#k=[a-f0-9]{64}$/);
     expect(r.headers['set-cookie']).toBe('kac_token=; Path=/; Max-Age=0'); // also clears one set before this rule
   });
   it('a wrong token is refused, also when its characters take more bytes than letters', async () => {
