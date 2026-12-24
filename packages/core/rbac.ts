@@ -5,6 +5,7 @@
 
 import { rbacProblem } from './manifest.ts';
 import { KINDS } from './kinds.ts';
+import { sh } from './shell.ts';
 
 export type Subject = { kind: 'User' | 'Group' | 'ServiceAccount'; name: string; namespace?: string };
 export type Request = { user: string; groups?: string[]; verb: string; group: string; resource: string; subresource?: string; namespace?: string; name?: string };
@@ -65,10 +66,9 @@ export const canI = (r: Request) => {
   // --as adds (un)authenticated always, but the groups of a ServiceAccount only when no --as-group is given
   const groups = (r.groups ?? []).filter((g) => !/^system:(un)?authenticated$/.test(g)); const own = /^system:serviceaccount:([^:]+):/.exec(r.user)?.[1];
   const asGroups = own && groups.every((g) => g === 'system:serviceaccounts' || g === `system:serviceaccounts:${own}`) ? [] : groups;
-  const sh = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`);
   const res = sh(`${r.resource}${r.group ? '.' + r.group : ''}${r.name ? '/' + r.name : ''}`) + (r.subresource ? ` --subresource=${sh(r.subresource)}` : '');
   const everywhere = KINDS.find((k) => k.group === r.group && k.resource === r.resource)?.namespaced === false ? '' : ' -A'; // without it kubectl asks about the namespace of the context
-  return `kubectl auth can-i ${sh(r.verb)} ${res}${r.namespace ? ` -n ${r.namespace}` : everywhere}${r.user ? ` --as=${sh(r.user)}` : ''}${asGroups.map((g) => ` --as-group=${sh(g)}`).join('')}`;
+  return `kubectl auth can-i ${sh(r.verb)} ${res}${r.namespace ? ` -n ${sh(r.namespace)}` : everywhere}${r.user ? ` --as=${sh(r.user)}` : ''}${asGroups.map((g) => ` --as-group=${sh(g)}`).join('')}`;
 };
 
 /** Subject → binding → role graph for a namespace (plus cluster bindings), for the lab and real clusters. */

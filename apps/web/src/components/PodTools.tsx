@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { TerminalSquare, Radar, Cable, Play, Square, ExternalLink } from 'lucide-react';
 import { post } from '../lib/api.ts';
 import { useApp, useFetch } from '../lib/state.tsx';
+import { execLine, portForwardLine } from '../../../../packages/core/kubectl.ts';
 import { Cmd, ErrorBox, Health, Src, ConfirmName, BusyButton } from './ui.tsx';
 
 /** Split a command line like a shell would for plain words and '…' / "…" quotes (no expansion). */
@@ -56,7 +57,7 @@ function useGuarded() {
     catch (e: any) { if (e.code === 'confirm_required') { setTyped(''); setNeed({ name, where: `대상: ${e.target} · 클러스터 ${e.context}.`, retry: (confirm) => call(path, { ...body, confirm }, name, onOk, onErr) }); } else onErr(e); }
     setBusy(false); // also while the typed name is asked for: cancelling leaves nothing running
   };
-  const ui = need && <div className="stack" style={{ gap: 6 }}><ConfirmName name={need.name} value={typed} onChange={setTyped} note={`kube-system의 Pod 안에서 실행합니다. ${need.where}`} /><div className="row"><button className="btn danger sm" disabled={typed !== need.name} onClick={() => need.retry(typed)}>확인하고 실행</button><button className="btn sm" onClick={() => setNeed(null)}>취소</button></div></div>;
+  const ui = need && <div className="stack" style={{ gap: 6 }}><ConfirmName name={need.name} value={typed} onChange={setTyped} note={`kube-system의 Pod를 대상으로 합니다. ${need.where}`} /><div className="row"><button className="btn danger sm" disabled={typed !== need.name} onClick={() => need.retry(typed)}>확인하고 실행</button><button className="btn sm" onClick={() => setNeed(null)}>취소</button></div></div>;
   return { call, ui, busy };
 }
 
@@ -78,7 +79,7 @@ function ExecPanel({ ns, name, c, enabled }: { ns: string; name: string; c: stri
         {res.exitCode === 127 && <div className="small muted">명령을 찾을 수 없습니다. 최소 이미지(distroless 등)에는 셸·도구가 없을 수 있습니다 — <code>kubectl debug</code>의 임시 컨테이너가 대안입니다.</div>}
         {res.message && res.exitCode !== 0 && <div className="small muted">{res.message}</div>}
       </div>}
-      <Cmd cmd={`kubectl exec ${name} -n ${ns} -c ${c} -- ${argv.map((a) => (/[\s'"$|&;]/.test(a) ? `'${a.replace(/'/g, `'\\''`)}'` : a)).join(' ')}`} />
+      <Cmd cmd={execLine({ namespace: ns, name, container: c, argv })} />
       <div className="small muted">출력에는 환경 변수 속 비밀 값이 그대로 보일 수 있습니다. KAC는 출력을 저장하지 않습니다.</div>
     </div>
   );
@@ -116,24 +117,26 @@ function NetPanel({ ns, name, c, enabled }: { ns: string; name: string; c: strin
 function PfPanel({ o, enabled }: { o: any; enabled: boolean }) {
   const ports: { port: number; name?: string }[] = (o.spec?.containers ?? []).flatMap((c: any) => (c.ports ?? []).filter((p: any) => (p.protocol ?? 'TCP') === 'TCP').map((p: any) => ({ port: p.containerPort, name: p.name })));
   const [port, setPort] = useState(String(ports[0]?.port ?? 80));
-  const list = useFetch<any>('/portforwards', []);
+  const list = useFetch<any>('/portforwards', [enabled]); // back in read-only mode they are closed
   const [err, setErr] = useState<any>(null);
   const mine = (list.data?.forwards ?? []).filter((f: any) => f.namespace === o.metadata.namespace && f.pod === o.metadata.name);
-  const start = async () => { setErr(null); try { await post('/portforward', { namespace: o.metadata.namespace, name: o.metadata.name, port: +port }); list.refresh(); } catch (e) { setErr(e); } };
+  const g = useGuarded();
+  const start = async () => { setErr(null); await g.call('/portforward', { namespace: o.metadata.namespace, name: o.metadata.name, port: +port }, o.metadata.name, () => list.refresh(), setErr); };
   const stop = async (id: string) => { await post('/portforward/stop', { id }).catch(setErr); list.refresh(); };
   return (
     <div className="stack" style={{ gap: 6 }}>
-      <div className="small">KAC 서버가 있는 컴퓨터의 루프백 주소(<code>127.0.0.2</code>, 없으면 <code>[::1]</code>)에 임시 포트를 열고, 그 포트로 들어온 연결을 Pod의 포트로 전달합니다 <Src s="observed" />. 브라우저가 KAC와 같은 컴퓨터에 있을 때 바로 열 수 있습니다.</div>
+      <div className="small">KAC 서버가 있는 컴퓨터의 루프백 주소(<code>127.0.0.2</code>처럼 KAC가 쓰지 않는 주소)에 임시 포트를 열고, 그 포트로 들어온 연결을 Pod의 포트로 전달합니다 <Src s="observed" />. 브라우저가 KAC와 같은 컴퓨터에 있을 때 바로 열 수 있습니다.</div>
       <div className="row">
         {ports.length > 0 && <select className="input sm" value="" onChange={(e) => e.target.value && setPort(e.target.value)} aria-label="컨테이너 포트"><option value="">선언된 포트…</option>{ports.map((p) => <option key={p.port} value={p.port}>{p.port}{p.name ? ` (${p.name})` : ''}</option>)}</select>}
         <input className="input mono" style={{ width: 90 }} value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} aria-label="Pod 포트" />
         <BusyButton className="btn primary sm" disabled={!enabled || !port} onClick={start}><Cable />포워딩 시작</BusyButton>
       </div>
-      <ErrorBox error={err} what="포트 포워딩" />
+      {g.ui}<ErrorBox error={err} what="포트 포워딩" />
       {/* never 127.0.0.1: cookies ignore ports, so on KAC's own address the Pod's page would receive its token (see startForward) */}
       {mine.map((f: any) => <div key={f.id} className="row pf-row"><Health h="ok">열림</Health><a className="mono" href={`http://${f.localHost}:${f.localPort}/`} target="_blank" rel="noreferrer">{f.localHost}:{f.localPort}<ExternalLink size={12} /></a><span className="small muted">→ Pod :{f.port} · 연결 {f.connections}회</span><span className="grow" /><button className="btn sm" onClick={() => stop(f.id)}><Square />중지</button></div>)}
-      <Cmd cmd={`kubectl port-forward pod/${o.metadata.name} -n ${o.metadata.namespace} :${port}`} />
-      <div className="small muted">KAC를 다시 시작하거나 클러스터 연결을 바꾸면 모든 포워딩이 닫힙니다. 최대 10개.</div>
+      <Cmd cmd={portForwardLine({ namespace: o.metadata.namespace, name: o.metadata.name, port, kacHost: location.hostname })} />
+      <div className="small muted"><code>--address</code>를 빼면 KAC와 같은 주소에 열립니다. 쿠키는 포트를 가리지 않아 Pod의 페이지가 KAC의 쿠키를 받게 됩니다. macOS에는 <code>127.0.0.2</code>가 없으니 <code>::1</code>을 쓰세요.</div>
+      <div className="small muted">KAC를 다시 시작하거나, 읽기 전용 모드로 돌아가거나, 클러스터 연결을 바꾸면 모든 포워딩이 닫힙니다. 최대 10개.</div>
     </div>
   );
 }
