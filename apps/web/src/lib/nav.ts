@@ -11,7 +11,7 @@ export const ICONS: Record<string, string[]> = {
 
 export const NAV: HN.NavSection[] = [
   { id: 'study', label: '배우기', icon: 'school', items: [
-    { id: 'learn', label: '배움터', href: '#/learn', icon: 'school' }, { id: 'sandbox', label: '자유 실험실', href: '#/learn/sandbox', icon: 'flask' }, { id: 'flow', label: '요청의 여행', href: '#/learn/flow/pod', icon: 'route' }] },
+    { id: 'learn', label: '배움터', href: '#/learn', icon: 'school' }, { id: 'repair', label: '고장 수리소', href: '#/repair', icon: 'wrench' }, { id: 'sandbox', label: '자유 실험실', href: '#/learn/sandbox', icon: 'flask' }, { id: 'flow', label: '요청의 여행', href: '#/learn/flow/pod', icon: 'route' }] },
   { id: 'look', label: '둘러보기', icon: 'map', items: [
     { id: 'map', label: '클러스터 지도', href: '#/map', icon: 'map' }, { id: 'workloads', label: '워크로드', href: '#/r/apps/v1/deployments', icon: 'box' }, { id: 'network', label: '네트워크', href: '#/network', icon: 'net' },
     { id: 'storage', label: '스토리지', href: '#/r/core/v1/persistentvolumeclaims', icon: 'data' }, { id: 'config', label: '구성·보안', href: '#/r/core/v1/configmaps', icon: 'shield' }, { id: 'graph', label: '관계도', href: '#/graph', icon: 'graph' }] },
@@ -49,7 +49,7 @@ export const labelOf = (id: string | null) => NAV.flatMap((s) => s.items!).find(
 
 /** One line of guidance per screen. The map says its own, from what is on it. */
 export const CUBE: Record<string, string> = {
-  learn: '읽지만 말고 눌러 보세요. 여기서는 무엇을 망가뜨려도 괜찮아요.', sandbox: '정답이 없는 곳이에요. 노드를 꺼 보고, Pod를 지워 보고, 무슨 일이 생기는지 지켜보세요.', flow: '명령 하나가 어디를 거쳐 가는지 한 걸음씩 따라가 볼게요.',
+  learn: '읽지만 말고 눌러 보세요. 여기서는 무엇을 망가뜨려도 괜찮아요.', repair: '환자가 왔어요! 증상을 듣고, 증거를 모으고, 그다음에 고쳐요. 순서를 지키면 덜 헤매요.', sandbox: '정답이 없는 곳이에요. 노드를 꺼 보고, Pod를 지워 보고, 무슨 일이 생기는지 지켜보세요.', flow: '명령 하나가 어디를 거쳐 가는지 한 걸음씩 따라가 볼게요.',
   workloads: 'Deployment는 "이만큼 돌려 줘"라는 부탁이고, Pod는 그 부탁으로 생긴 실제 일꾼이에요.', network: 'Pod의 주소는 자주 바뀌어요. 그래서 바뀌지 않는 문, Service로 찾아가요.', storage: 'PVC는 "저장 공간 주세요"라는 신청서, PV는 실제 공간이에요. 둘이 짝을 맺어야 쓸 수 있어요.',
   config: '설정은 ConfigMap, 비밀은 Secret에 두어요. Secret의 값은 눌러야만 보이고, 본 것은 기록에 남아요.', graph: '무엇이 무엇을 만들고, 누가 누구를 고르는지 선으로 이어 봤어요.',
   diagnose: '증상이 아니라 근거부터 보세요. "확정 원인"은 클러스터가 직접 말해 준 것만 붙여요.', topology: '출발할 Pod와 찾아갈 Service를 고르면, 요청이 지나는 길을 보여 드려요.', events: '무슨 일이 있었는지 시간 순서로 남은 메모예요. 보통 한 시간이 지나면 사라져요.',

@@ -33,10 +33,14 @@ export function summary(id: string) {
   const quiz = evs.filter((e) => e.ev === 'quiz').map((e) => e.detail ?? '');
   return { done: !!readDone()[id], last: evs.at(-1)?.at ?? null, completedAt: evs.filter((e) => e.ev === 'complete').at(-1)?.at ?? null, quiz: quiz.at(-1) ?? null, saved: loadState(id) };
 }
+/** Best result of an exercise: a grade in the repair shop, points in the CKA room. */
+const BEST = 'kac.learn.best';
+export const readBest = () => read<Record<string, string>>(BEST, {});
+export const keepBest = (id: string, mark: string, better: (now: string, was: string) => boolean) => { const all = readBest(); if (!all[id] || better(mark, all[id])) write(BEST, { ...all, [id]: mark }); };
 /** Which exercises have a saved state. Reading the states themselves would parse megabytes. */
 export const savedIds = () => { try { return Object.keys(localStorage).filter((k) => k.startsWith(SAVE(''))).map((k) => k.slice(SAVE('').length)); } catch { return []; } };
 export function exportAll() {
-  return { app: 'HackNyang KAC Cube 배움터', exportedAt: new Date().toISOString(), done: readDone(), log: readLog(), inProgress: savedIds() };
+  return { app: 'HackNyang KAC Cube 배움터', exportedAt: new Date().toISOString(), done: readDone(), best: readBest(), log: readLog(), inProgress: savedIds() };
 }
 export function resetAll() {
   for (const k of Object.keys(localStorage)) if (k.startsWith('kac.learn.')) localStorage.removeItem(k);

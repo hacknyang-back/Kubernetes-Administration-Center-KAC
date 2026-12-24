@@ -9,8 +9,8 @@
 | 0.3 새 얼굴 | 끝남 (2026-12-24). 공통 틀 HSF 1.3.0, 디자인 넷과 밝기 둘, 살아 있는 지도, 네 묶음 메뉴, Ctrl+K, 3분 길잡이 ([ADR 0007](docs/adr/0007-shell-and-living-map.md)) |
 | 0.4 튼튼하고 가볍게 | 끝남 (2026-12-24). Pod 5,000개, 첫 묶음 120kB, 오래 켜 두기 측정, “남은 것”, 보안 3차 ([ADR 0008](docs/adr/0008-large-clusters-and-small-start.md), [성능 기록](docs/PERFORMANCE.md)) |
 | 0.5 배움터 두 배 | 끝남 (2026-12-24). 연습용 클러스터 엔진(`packages/core/kube/`), 레슨 32개, 발표 모드, CSV 내보내기 ([ADR 0009](docs/adr/0009-practice-cluster.md)) |
-| 0.6 고장 수리소 | **다음에 할 것.** 사건은 `kube/bench.ts`의 상태 위에서 돌고, 화면은 `components/Bench.tsx`를 다시 쓴다(`tell={false}`) |
-| 0.7 CKA 연습장 | 아직 |
+| 0.6 고장 수리소 | 끝남 (2026-12-24). 사건 20개(`packages/core/repair.ts`), 판 바꾸기, 등급, 되돌아보기 ([ADR 0010](docs/adr/0010-repair-shop.md)) |
+| 0.7 CKA 연습장 | **다음에 할 것.** 같은 엔진과 `components/Bench.tsx` 위에서 문제 22개쯤. 영역 비율은 CNCF 커리큘럼(저장 10, 문제 해결 30, 워크로드 15, 구성 25, 네트워크 20) |
 | 마지막 검증과 발행 | 아직 |
 
 이어서 하는 법: `npm ci && npm run build`, `KAC_PORT=8023 npm run sample`. 동선 시험은 부분마다 따로 돌린다(`node tests/e2e/flows.ts shell` 등, 설치된 Chromium은 `KAC_CHROMIUM=경로`). 0.4의 "전" 값은 커밋 `086258e`에서 잰다.

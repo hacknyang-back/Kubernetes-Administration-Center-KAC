@@ -9,7 +9,7 @@ export type Bench = { w: World; log: Line[]; edit: Doc | null; /** commands type
 export type BenchAct = { type: 'cmd'; line: string } | { type: 'save'; path: string; text: string } | { type: 'close' } | { type: 'open'; path: string } | { type: 'pass'; n: number };
 const KEEP = 200, LONG = 12_000; // shortcut: the terminal remembers 200 entries of 12,000 characters, raise it if a lesson prints more
 
-export const createBench = (p: { scene?: Scene } = {}): Bench => ({ w: createWorld(p.scene), log: [], edit: null, typed: [], missing: [] });
+export const createBench = (p: { scene?: Scene } = {}, w?: World): Bench => ({ w: w ?? createWorld(p.scene), log: [], edit: null, typed: [], missing: [] });
 export function benchAct(prev: Bench, a: BenchAct): Bench {
   const b: Bench = { ...prev, w: structuredClone(prev.w) }, add = (...l: Line[]) => { b.log = [...b.log, ...l.filter((x) => x.text || x.k === 'in')].slice(-KEEP); };
   if (a.type === 'cmd') {

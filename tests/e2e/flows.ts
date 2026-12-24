@@ -274,6 +274,19 @@ await check('HPA panel prints the calculation it used', async () => {
 }
 
 // ── the practice bench: terminal, editor, map
+if (await part('repair')) {
+const type = async (t: string) => { await page.getByLabel('명령 입력').fill(t); await page.keyboard.press('Enter'); };
+await check('the repair shop: a guess, a repair, a grade, and the look back', async () => {
+  await go('#/repair'); await page.locator('.case-card').first().waitFor(); if (await page.locator('.case-card').count() !== 20) throw new Error('20 cases expected'); await page.locator('.case-card', { hasText: '점검은 끝났는데' }).click(); await page.locator('.cmap [data-anchor^="node:"]').first().waitFor();
+  if (await page.getByText('되돌아보기', { exact: true }).count() > 1) throw new Error('the answer is shown before the repair');
+  await page.locator('.guess').getByRole('button', { name: 'nodeSelector가 틀렸다' }).click(); await page.getByText('증거와 맞지 않습니다').waitFor(); await page.locator('.guess').getByRole('button', { name: '노드가 cordon된 채로 남아 있다' }).click();
+  await type('kubectl uncordon worker-1 worker-2'); await page.locator('.heal-card .big-mark').waitFor({ timeout: 40000 }); await page.getByRole('heading', { name: '다시 안 생기게 하려면' }).waitFor(); await page.waitForTimeout(900); return await page.locator('.heal-card').evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight / 2; });
+});
+await check('a case is kept over a reload, another round has other names, the board keeps the best grade', async () => {
+  await page.reload(); await page.locator('.heal-card').waitFor(); const was = await page.locator('.page-head code').first().innerText(); await page.getByRole('button', { name: '다른 판으로 한 번 더' }).click(); await page.locator('.guess').waitFor();
+  if (await page.locator('.page-head code').first().innerText() === was) throw new Error('the same place again'); await page.getByRole('button', { name: /힌트 보기/ }).click(); await page.getByText('힌트 1', { exact: true }).waitFor(); await go('#/repair'); return await page.locator('.case-card', { hasText: '점검은 끝났는데' }).locator('.mark').innerText() === 'S';
+});
+}
 if (await part('bench')) {
 const type = async (t: string) => { await page.getByLabel('명령 입력').fill(t); await page.keyboard.press('Enter'); };
 await check('terminal: what is typed changes the cluster, the map and the step', async () => {
