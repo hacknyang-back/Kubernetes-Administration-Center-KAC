@@ -57,10 +57,12 @@ export function merge(live: any, next: any, last: any, kind: string, lists = tru
   }
   return out;
 }
+/** Names that lead out of an object, to what all objects of the page share. */
+export const OUTSIDE = new Set(['__proto__', 'constructor', 'prototype']);
 export function jsonPatch(o: any, ops: any[]): any {
   let doc = structuredClone(o);
   for (const p of ops) {
-    const keys = String(p.path).split('/').slice(1).map((k) => k.replace(/~1/g, '/').replace(/~0/g, '~')), last = keys.pop()!; let at = doc; for (const k of keys) { at = at?.[k]; if (at === undefined || at === null) throw new Error(`the server rejected our request due to an error in our request`); }
+    const keys = String(p.path).split('/').slice(1).map((k) => k.replace(/~1/g, '/').replace(/~0/g, '~')), last = keys.pop()!; if (OUTSIDE.has(last) || keys.some((k) => OUTSIDE.has(k))) throw new Error('the server rejected our request due to an error in our request'); let at = doc; for (const k of keys) { at = at?.[k]; if (at === undefined || at === null) throw new Error(`the server rejected our request due to an error in our request`); }
     if (p.op === 'add') { if (Array.isArray(at)) at.splice(last === '-' ? at.length : +last, 0, p.value); else at[last] = p.value; } else if (p.op === 'replace' || p.op === 'remove') { if (at[last] === undefined) throw new Error('the server rejected our request due to an error in our request'); if (p.op === 'replace') at[last] = p.value; else if (Array.isArray(at)) at.splice(+last, 1); else delete at[last]; } else if (p.op === 'test') { if (!sameValue(at[last], p.value)) throw new Error('the server rejected our request due to an error in our request'); } else throw new Unsupported(`JSON patch의 op "${p.op}"`);
   }
   return doc;

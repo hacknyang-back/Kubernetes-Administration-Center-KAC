@@ -21,6 +21,15 @@ describe('the CKA room', () => {
     for (const [d, [, w]] of Object.entries(DOMAINS)) expect(Math.abs(PROBLEMS.filter((p) => p.domain === (d as Domain)).length / 22 * 100 - w), d).toBeLessThan(5);
     for (const k of ['full', 'short'] as const) { const a = paper(k, 5); expect(a).toEqual(paper(k, 5)); expect(new Set(a).size).toBe(a.length); expect(a.length).toBe(Object.values(EXAMS[k].take).reduce((s, n) => s + n, 0)); expect(new Set([1, 2, 3, 4, 5].map((s) => paper(k, s).join())).size).toBeGreaterThan(3); expect(a.reduce((s, id) => s + problemOf(id)!.minutes, 0)).toBeLessThanOrEqual(EXAMS[k].minutes); }
   });
+  it('takes another right answer, and not a wrong one', () => {
+    const got = (id: string, lines: string[]) => mark(problemOf(id)!, answer(id, lines).w).share, sol = (id: string, a: string | RegExp, b: string) => problemOf(id)!.solve.map((l) => l.replace(a, b));
+    expect(got('config', sol('config', 'limits=memory=256Mi', 'limits=memory=200M'))).toBe(1); expect(got('hpa', sol('hpa', 'cpu=100m', 'cpu=0.1'))).toBe(1); expect(got('pv', sol('pv', 'storage: 2Gi', 'storage: 2048Mi'))).toBe(1); expect(got('class', sol('class', '3Gi', '3072Mi'))).toBe(1);
+    expect(got('netpol', sol('netpol', 'podSelector: { matchLabels: { app: vault } }', 'podSelector: { matchExpressions: [{ key: app, operator: In, values: [vault] }] }'))).toBe(1);
+    expect(got('ingress', [problemOf('ingress')!.other![0].replace('      - { path: /,', '  - host: mall.kac.local\n    http:\n      paths:\n      - { path: /,')])).toBe(1);
+    expect(got('place', sol('place', 'envFrom: [{ configMapRef: { name: show } }]', 'env: [{ name: TITLE, value: cube-night }]'))).toBeLessThan(1); expect(got('place', sol('place', 'image: nginx:1.27', 'image: httpd:2.4'))).toBeLessThan(1);
+    expect(got('pv', sol('pv', 'storage: 1Gi', 'storage: 2Gi'))).toBeLessThan(1); expect(got('logs', ['echo tape > mixer.log', 'echo tape > missing.txt'])).toBeLessThan(1); expect(got('rbac', [...problemOf('rbac')!.solve, 'kubectl create clusterrole n --verb=list --resource=nodes', 'kubectl create clusterrolebinding n --clusterrole=n --serviceaccount=factory:robot'])).toBeLessThan(1);
+    expect(got('upgrade', problemOf('upgrade')!.solve.filter((l) => !/drain/.test(l)))).toBeLessThan(1); expect(got('dns', sol('dns', /  - to:[\s\S]*?    ports:/, '  - ports:'))).toBeLessThan(1); expect(got('gateway', sol('gateway', 'rules:\n  - backendRefs', 'rules:\n  - matches: [{ path: { type: PathPrefix, value: /only } }]\n    backendRefs'))).toBeLessThan(1);
+  });
   it('part of an answer gets part of the marks, and each domain counts by its weight', () => {
     const half = mark(problemOf('broken-svc')!, answer('broken-svc', ['kubectl set selector svc/mail -n post app=mail']).w); expect(half.share).toBe(0);
     const some = mark(problemOf('nodeport')!, answer('nodeport', ['echo tuner.radio.svc.cluster.local > dns.txt']).w); expect(some.share).toBeCloseTo(1 / 3);

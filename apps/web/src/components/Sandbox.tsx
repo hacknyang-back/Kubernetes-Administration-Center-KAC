@@ -20,6 +20,7 @@ const kubectlStatus = (p: SimPod) => p.status;
 const short = (name: string) => name.split('-').slice(-1)[0];
 
 export type SandboxProps = {
+  /** the very first lesson: only the clock and the Pods, the rest when asked for */ plain?: boolean;
   st: SimState; playing: boolean; speed: number; selected: string | null;
   onAct: (a: SimAction) => void; onTick: () => void; onPlay: (p: boolean) => void; onSpeed: (n: number) => void; onSelect: (pod: string | null) => void; onClear: () => void; onReset: () => void;
 };
@@ -27,6 +28,7 @@ export type SandboxProps = {
 export function Sandbox(p: SandboxProps) {
   const { st } = p;
   const [who, setWho] = useState<Actor | null>(null); // filter the flow log to one component
+  const [more, setMore] = useState(!p.plain);
   const now = st.log.filter((e) => e.t === st.t);
   const active = new Set(now.map((e) => e.actor));
   const d = st.deployments[0]; const svc = st.services[0];
@@ -40,7 +42,7 @@ export function Sandbox(p: SandboxProps) {
         <button className="btn" onClick={p.onTick} disabled={p.playing}><StepForward />한 단계</button>
         <select className="input" value={p.speed} onChange={(e) => p.onSpeed(+e.target.value)} aria-label="속도"><option value={1600}>느리게</option><option value={900}>보통</option><option value={400}>빠르게</option></select>
         <span className="tick mono" title="시뮬레이션 시각 (1틱 ≈ 수 초, 압축됨)">t = {st.t}</span>
-        <span className="sep" />
+        {more && <><span className="sep" />
         <span className="row" data-coach="replicas" style={{ gap: 4 }}><span className="small muted">replicas</span>
         <button className="btn sm" onClick={() => p.onAct({ type: 'scale', deployment: d.name, replicas: d.replicas - 1 })} aria-label="replicas 줄이기"><Minus /></button>
         <b className="mono" aria-live="polite">{d.replicas}</b>
@@ -52,11 +54,11 @@ export function Sandbox(p: SandboxProps) {
         <button className="btn" data-coach="add-node" onClick={() => p.onAct({ type: 'addNode' })}><PlusSquare />노드 추가</button>
         <select className="input mono" data-coach="selector" value={svc.selector.app ?? ''} onChange={(e) => p.onAct({ type: 'setSelector', service: svc.name, selector: { app: e.target.value } })} aria-label="Service selector">
           <option value="web">selector app=web</option><option value="wbe">selector app=wbe (오타)</option>
-        </select>
-        <span className="grow" />
+        </select></>}
+        <span className="grow" />{!more && <button className="btn" onClick={() => setMore(true)}><Plus />더 많은 조작</button>}
         <button className="btn" onClick={p.onReset}><RotateCcw />처음부터</button>
       </div>
-      <AdvancedBar st={st} onAct={p.onAct} />
+      {more && <AdvancedBar st={st} onAct={p.onAct} />}
 
       <div className="sbx-main">
         <div className="stack" style={{ minWidth: 0 }}>
@@ -96,7 +98,7 @@ export function Sandbox(p: SandboxProps) {
                     {pods.map((x) => <PodChip key={x.name} pod={x} selected={x.name === p.selected} onClick={() => p.onSelect(x.name === p.selected ? null : x.name)} />)}
                     {!pods.length && <span className="small muted">Pod 없음</span>}
                   </div>
-                  <div className="wnode-f" data-coach="node-menu">
+                  {more && <div className="wnode-f" data-coach="node-menu">
                     <select className="input sm" data-coach="taint" value="" onChange={(e) => { const t = TAINTS[+e.target.value]; if (e.target.value !== '' && t) p.onAct({ type: 'taint', node: n.name, taint: t, on: !n.taints.some((x) => x.key === t.key && x.effect === t.effect) }); }} aria-label={`${n.name} taint`}>
                       <option value="">taint…</option>{TAINTS.map((t, i) => <option key={i} value={i}>{n.taints.some((x) => x.key === t.key) ? '− 제거 ' : '+ '}{t.key}{t.value ? `=${t.value}` : ''}:{t.effect}</option>)}
                     </select>
@@ -104,7 +106,7 @@ export function Sandbox(p: SandboxProps) {
                     <button className="btn sm" onClick={() => p.onAct({ type: 'drain', node: n.name })} disabled={!n.ready}><LogOut />drain</button>
                     {n.ready ? <button className="btn sm danger" onClick={() => p.onAct({ type: 'nodeDown', node: n.name })}><PowerOff />장애 발생</button>
                       : <button className="btn sm" onClick={() => p.onAct({ type: 'nodeUp', node: n.name })}><Power />복구</button>}
-                  </div>
+                  </div>}
                 </section>
               );
             })}

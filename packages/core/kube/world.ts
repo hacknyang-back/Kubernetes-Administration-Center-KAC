@@ -7,8 +7,8 @@ import { apiVersionOf, kindsOf, nearest, shapeIssues, type KKind } from './schem
 import type { Place } from './sh.ts';
 
 /** One container as its node knows it. */
-export type CR = { st: 'wait' | 'run' | 'done'; why?: string; msg?: string; code?: number; at: number; n: number; until: number; started: boolean; ready: boolean; ok: number; bad: number; live: number; env: Record<string, string>; sub: Record<string, string>; files: Record<string, string>; log: string[]; prev: string[] | null; last?: { why: string; code: number; at: number; from: number }; mem: number; cpu: number; pulling?: number; place?: Place };
-export type Host = { kubelet: boolean; enabled: boolean; runtime: boolean; files: Record<string, string>; images: string[]; journal: string[]; beat: number; /** installed packages, once they differ from the cluster */ pkg?: { kubeadm: string; kubelet: string } };
+export type CR = { st: 'wait' | 'run' | 'done'; why?: string; msg?: string; code?: number; at: number; n: number; until: number; started: boolean; ready: boolean; ok: number; bad: number; live: number; env: Record<string, string>; sub: Record<string, string>; files: Record<string, string>; log: string[]; prev: string[] | null; last?: { why: string; code: number; at: number; from: number; msg?: string }; mem: number; cpu: number; pulling?: number; place?: Place };
+export type Host = { kubelet: boolean; enabled: boolean; runtime: boolean; files: Record<string, string>; images: string[]; journal: string[]; beat: number; /** installed packages, once they differ from the cluster */ pkg?: { kubeadm: string; kubelet: string }; /** apt-mark hold */ held?: string[] };
 export type Did = { t: number; verb: string; kind: string; ns?: string; name: string };
 export type World = {
   v: 1; t: number; seed: number; n: number; rv: number; s: Record<string, any[]>; events: any[]; rt: Record<string, Record<string, CR>>; vols: Record<string, Record<string, string>>; hosts: Record<string, Host>;
@@ -217,6 +217,9 @@ export function warnings(w: World, o: any): string[] {
   const sp = o.kind === 'Pod' ? o.spec : o.spec?.jobTemplate?.spec?.template?.spec ?? o.spec?.template?.spec; if (!sp || !o.metadata.namespace) return []; const lab = get(w, 'namespaces', null, o.metadata.namespace)?.metadata.labels ?? {};
   const level = lab['pod-security.kubernetes.io/warn'] ?? lab['pod-security.kubernetes.io/enforce'], no = podSecurity(level, sp); return no.length ? [`would violate PodSecurity "${level}:latest": ${no.join(', ')}`] : [];
 }
+const NEEDS_SPEC = ['Pod', 'Deployment', 'ReplicaSet', 'StatefulSet', 'DaemonSet', 'Job', 'CronJob'];
+/** More would make the page slow, not the lesson better. */
+const MOST_PODS = 200;
 export function create(w: World, input: any, opt: By = {}): any {
   const o = structuredClone(input); if (!o?.kind || !o.apiVersion) throw new ApiErr('BadRequest', `error validating data: [${[!o?.apiVersion && 'apiVersion not set', !o?.kind && 'kind not set'].filter(Boolean).join(', ')}]`);
   const k = kindOf(w, o); if (!k) throw new ApiErr('NoMatch', `no matches for kind "${o.kind}" in version "${o.apiVersion}"`);
@@ -224,7 +227,7 @@ export function create(w: World, input: any, opt: By = {}): any {
   shape(o); if (!o.metadata.name && o.metadata.generateName) o.metadata.name = o.metadata.generateName + suffix(w); if (!o.metadata.name) throw new ApiErr('Invalid', `The ${o.kind} "" is invalid: metadata.name: Required value: name or generateName is required`);
   if (k.namespaced) { const n = get(w, 'namespaces', null, o.metadata.namespace); if (!n) throw new ApiErr('NotFound', `namespaces "${o.metadata.namespace}" not found`); if (n.status?.phase === 'Terminating') throw new ApiErr('Forbidden', `${long(k)} "${o.metadata.name}" is forbidden: unable to create new content in namespace ${o.metadata.namespace} because it is being terminated`); }
   if (get(w, k.resource, o.metadata.namespace, o.metadata.name)) throw new ApiErr('AlreadyExists', `${long(k)} "${o.metadata.name}" already exists`);
-  if (o.kind !== 'Node' && o.kind !== 'CustomResourceDefinition') delete o.status; fill(w, o); const bad = problems(w, o, k); if (bad.length) throw invalid(o, bad);
+  if (o.kind !== 'Node' && o.kind !== 'CustomResourceDefinition') delete o.status; if (NEEDS_SPEC.includes(o.kind) && !(o.spec && typeof o.spec === 'object')) throw invalid(o, ['spec: Required value']); if (o.kind === 'Pod' && (w.s.pods ?? []).length >= MOST_PODS) throw new ApiErr('Forbidden', `pods "${o.metadata.name}" is forbidden: [연습장] Pod는 ${MOST_PODS}개까지만 만듭니다`); fill(w, o); const bad = problems(w, o, k); if (bad.length) throw invalid(o, bad);
   if (k.resource === 'pods') admitPod(w, o, k); else if (k.namespaced) quota(w, o, k);
   if (opt.dry) return o;
   o.metadata.uid = `${hex(w, 8)}-${hex(w, 4)}-4${hex(w, 3)}-a${hex(w, 3)}-${hex(w, 12)}`; o.metadata.creationTimestamp = at(w.t); if (o.spec) o.metadata.generation = 1; touch(w, o); (w.s[k.resource] ??= []).push(o);

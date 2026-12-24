@@ -20,7 +20,7 @@ const Shapes = () => <defs>
 const Cube = memo(function Cube({ id, name, tone, status, x, y, r, hollow, iso, dim, on, tab, fresh }: { id: string; name: string; tone: Tone; status: string; x: number; y: number; r: number; hollow: boolean; iso: boolean; dim: boolean; on: boolean; tab: boolean; fresh: boolean }) {
   const [born] = useState(fresh), was = useRef(tone + status), [beat, setBeat] = useState(0);
   useEffect(() => { if (was.current !== tone + status) { was.current = tone + status; setBeat((b) => b + 1); } }, [tone, status]);
-  return <g className={`mp t-${tone} ${dim ? 'dim' : ''} ${on ? 'on' : ''} ${born ? 'born' : ''}`} data-anchor={id} role="button" tabIndex={tab ? 0 : -1} aria-pressed={on} aria-label={`Pod ${name}, ${WORD[tone]}, ${status}`} style={{ transform: `translate(${x}px,${y}px)` }}>
+  return <g className={`mp t-${tone} ${hollow ? 'hollow' : ''} ${dim ? 'dim' : ''} ${on ? 'on' : ''} ${born ? 'born' : ''}`} data-anchor={id} role="button" tabIndex={tab ? 0 : -1} aria-pressed={on} aria-label={`Pod ${name}, ${WORD[tone]}, ${status}`} style={{ transform: `translate(${x}px,${y}px)` }}>
     {beat > 0 && <circle key={beat} className="ring" r={r + 3} />}
     <g className="body" transform={`scale(${r / 16})`}>
       {on && <circle className="halo" r="21" />}{iso && <circle className="iso" r="19" />}
@@ -51,7 +51,7 @@ export function ClusterMap({ model, problems = [], sel = null, onSel, dim, trace
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (!lay) return <div className="cmap" ref={box} style={{ minHeight: 320 }} />;
   const at = lay.at, bad = new Set(problems.map((p) => p.at)), first = cursor && at.has(cursor) ? cursor : sel && at.has(sel) ? sel : problems.find((p) => p.at && at.has(p.at))?.at ?? at.keys().next().value;
-  const idOf = (e: { target: EventTarget }) => (e.target as Element).closest?.('[data-anchor]')?.getAttribute('data-anchor') ?? null;
+  const idOf = (e: { target: EventTarget }) => { const a = (e.target as Element).closest?.('[data-for],[data-anchor]'); return a?.getAttribute('data-for') ?? a?.getAttribute('data-anchor') ?? null; };
   const key = (e: KeyboardEvent) => {
     const id = idOf(e); if (!id) return;
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSel?.(sel === id ? null : id); }
@@ -60,7 +60,7 @@ export function ClusterMap({ model, problems = [], sel = null, onSel, dim, trace
   };
   const cube = (p: PodAt) => <Cube key={p.pod.id} id={`pod:${p.pod.id}`} name={p.pod.id} tone={p.pod.tone} status={p.pod.status} x={p.x} y={p.y} r={p.r} hollow={p.pod.hollow} iso={showIso && !!p.pod.isolated} dim={!!dim?.(p.pod)} on={sel === `pod:${p.pod.id}`} tab={first === `pod:${p.pod.id}`} fresh={settled.current && lay.detail} />;
   const group = (g: GroupAt) => <g key={g.key} className={g.system ? 'mg sys' : 'mg'}>
-    {g.label && <text className="mg-l" x={g.x} y={g.y + 10}>{g.label}</text>}
+    {g.label && <text className="mg-l" data-for={`pod:${(g.pods.find((p) => p.pod.tone !== 'ok') ?? g.pods[0])?.pod.id}`} x={g.x} y={g.y + 10}>{g.label}</text>}
     {g.note && <text className={`mg-n t-${g.tone}`} x={g.x} y={g.y + g.h - 3}>{g.note}</text>}
     {g.more > 0 && <text className="mg-n" x={g.x + g.w} y={g.y + 14} textAnchor="end">+{g.more}</text>}
     {g.pods.map(cube)}</g>;

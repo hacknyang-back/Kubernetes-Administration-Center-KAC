@@ -15,6 +15,7 @@ const HIDDEN = '•••', MAX_ARGS = 20;
 const PROGRAMS = new Set('sh bash ash dash zsh cat ls ll echo printf env printenv id whoami hostname date uname uptime pwd ps top free df du mount stat file head tail less more grep egrep sed awk cut sort uniq wc find xargs test true false sleep kill touch mkdir rm rmdir cp mv ln chmod chown tar gzip gunzip zcat base64 sha256sum md5sum tr tee which type dig nslookup host getent ping traceroute ip ss netstat nc ncat telnet curl wget openssl nginx httpd redis-cli psql mysql mysqladmin mongosh mongo sqlite3 python python3 node java php ruby perl go npm pip apk apt apt-get dpkg yum dnf rpm kubectl crictl etcdctl jq vi vim nano'.split(' '));
 const DIRS = new Set('app bin boot data dev etc home lib lib64 media mnt opt proc root run sbin srv sys tmp usr var conf conf.d config log logs local share spool cache www html nginx ssl certs secrets kubernetes.io serviceaccount self net kubernetes manifests'.split(' '));
 const FILES = new Set('hosts hostname resolv.conf nsswitch.conf passwd group fstab os-release nginx.conf default.conf environ cmdline status mounts limits meminfo cpuinfo loadavg version tcp tcp6 udp token ca.crt namespace index.html access.log error.log null zero'.split(' '));
+const OPTIONS = new Set('help version verbose quiet silent all output file config user username password pass token host port database db name namespace selector format json yaml no-headers header data request url insecure location head fail include force recursive follow tail since previous timeout connect-timeout max-time retry line-number ignore-case invert-match count lines bytes quiet human-readable long color context limit cacert cert key tls ssl no-check-certificate spider post-data method interactive tty command execute eval env workdir raw stat batch check test reload signal inplace expression delete numeric listening processes endpoints cluster write-out'.split(' '));
 /** `/etc/nginx/x9` → `/etc/nginx/•••`: the folders and files that are known, the first other word hides the rest. */
 const place = (a: string) => { const parts = a.replace(/\/$/, '').split('/').slice(1), bad = parts.findIndex((p, i) => !DIRS.has(p) && !(i === parts.length - 1 && i > 0 && FILES.has(p))); return bad < 0 ? { text: a, whole: true } : { text: `/${parts.slice(0, bad).map((p) => p + '/').join('')}${HIDDEN}`, whole: false }; };
 /** A command without its values: the program, option names and known places. An argument may be a password, and only the person who typed it knows. */
@@ -22,8 +23,9 @@ export function commandShape(argv: string[]): string {
   let hidden = 0; const hide = (s = '') => { hidden++; return s + HIDDEN; };
   const shown = argv.slice(0, MAX_ARGS).map((a, i) => {
     if (i === 0) { const [, dir = '', name] = /^((?:\/usr)?(?:\/local)?\/s?bin\/)?([\w.+-]+)$/.exec(a) ?? []; return PROGRAMS.has(name) ? a : hide(dir); }
-    if (/^(--?|--[a-z][a-z-]{0,40}|-[A-Za-z])$/.test(a)) return a;
-    const option = /^(--[a-z][a-z-]{0,40}=|-[A-Za-z])/.exec(a); if (option) return hide(option[1]);
+    const long = /^--([a-z][a-z-]*)(=?)/.exec(a); if (long) return !OPTIONS.has(long[1]) ? hide('--') : a === long[0] && !long[2] ? a : hide(long[0]); // an unknown option name may be a password that starts with --
+    if (/^(--?|-[A-Za-z])$/.test(a)) return a;
+    const option = /^-[A-Za-z]/.exec(a); if (option) return hide(option[0]);
     if (a[0] !== '/' || /^-./.test(argv[i - 1])) return hide(); // right after an option it may be that option's value
     const p = place(a); if (!p.whole) hidden++; return p.text;
   });

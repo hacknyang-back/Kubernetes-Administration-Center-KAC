@@ -69,3 +69,10 @@ it('the page takes the key out of the address, keeps it for its own origin and n
     expect(proof).toBe(makeProof(key, +proof.split('.')[0], 'GET', host, '/api/audit')); expect(clusterParam()).toBe(''); expect(signed('/api/watch?gvr=a')).toMatch(/^\/api\/watch\?gvr=a&proof=\d{13}\.[a-f0-9]{64}\.[a-f0-9]{64}$/); expect(signed('/api/watch?gvr=a')).not.toContain(key);
   } finally { g.fetch = old.fetch; g.location = old.location; Object.defineProperty(g, 'localStorage', { configurable: true, value: old.localStorage }); }
 });
+
+it('what another program left on this address does not stay: cached pages, a worker, scripts from elsewhere', async () => {
+  const get = (url: string, more = {}) => app.inject({ url, headers: { host, ...more } });
+  expect((await get(`/auth?token=${TOKEN}`)).headers['clear-site-data']).toBe('"cache"'); // not "storage": learning progress is kept there
+  const worker = await get('/sw.js', { 'service-worker': 'script' }); expect(worker.headers['content-type']).toContain('javascript'); expect(worker.body).toContain('unregister()'); expect(worker.body).not.toContain('fetch');
+  const csp = String((await get('/')).headers['content-security-policy']); expect(csp).toContain("script-src 'self';"); expect(csp).toContain("connect-src 'self'"); expect(csp).not.toMatch(/script-src[^;]*unsafe/);
+});

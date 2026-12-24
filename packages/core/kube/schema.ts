@@ -223,11 +223,12 @@ export function shapeIssues(o: any): Issue[] {
   if (Array.isArray(t)) fields([...TOP, ...t], o, '', `${o.kind}.`, out); else fields(TOP, { metadata: o.metadata }, '', `${o.kind}.`, out);
   return out;
 }
+/** How many letters must change to get from one word to the other. */
+export const far = (a: string, b: string) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]); for (let j = 1; j <= b.length; j++) d[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + +(a[i - 1] !== b[j - 1])); return d[a.length][b.length]; };
 /** The field a mistyped name was probably meant to be. */
 export function nearest(kind: string, path: string): string | null {
   const parts = path.replace(/\[\d+\]/g, '').split('.'), bad = parts.pop()!; let list: Field[] | null = [...TOP, ...(fieldsOf(kind) ?? [])];
   for (const p of parts) { const f: Field | undefined = list?.find((x) => x.name === p); list = f ? fieldsOf(f.type.replace(/^\[|\]$/g, '')) : null; }
-  const far = (a: string, b: string) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]); for (let j = 1; j <= b.length; j++) d[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + +(a[i - 1] !== b[j - 1])); return d[a.length][b.length]; };
   const best = (list ?? []).map((f) => ({ n: f.name, d: far(bad.toLowerCase(), f.name.toLowerCase()) })).sort((a, b) => a.d - b.d)[0];
   return best && best.d <= Math.max(2, bad.length / 3) ? best.n : null;
 }

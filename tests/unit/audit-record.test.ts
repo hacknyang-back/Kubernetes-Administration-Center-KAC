@@ -40,6 +40,8 @@ describe('no secrets in the record', () => {
     ['a value that starts with a slash', ['redis-cli', '/hunter2-K'], 'hunter2-K'],
     ['a value inside a known folder', ['cat', '/etc/hunter2-L/hosts'], 'hunter2-L'],
     ['a value named like a file at the root', ['cat', '/hunter2-M/'], 'hunter2-M'],
+    ['a value that looks like an option', ['psql', '--hunter2-n'], 'hunter2-n'],
+    ['an option-like value after an option', ['redis-cli', '-a', '--hunter2-o'], 'hunter2-o'],
     ['an assignment in the first word', ['PW=hunter2-G', 'x'], 'hunter2-G'],
   ])('exec: %s', async (_n, command, secret) => { await post('/exec', { ...POD, command }); expect(await last('pod.exec')).toBeTruthy(); expect(file()).not.toContain(secret); });
   it('exec: the program, its option names and plain paths stay readable, with the number of hidden arguments', async () => {

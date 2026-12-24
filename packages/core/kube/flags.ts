@@ -1,5 +1,6 @@
 // Reads a command line the way kubectl and helm do: long and short options, options with and without a value, and what comes after "--".
 import { Unsupported } from './sh.ts';
+import { far } from './schema.ts';
 
 export type Line = { args: string[]; rest: string[] | null; f: Record<string, string[]> };
 export type Spec = { /** options without a value */ on: string[]; /** options with a value */ val: string[]; short: Record<string, string> };
@@ -14,7 +15,10 @@ export function parse(argv: string[], s: Spec, cmd: string): Line {
 }
 /** Said by the command itself: wrong use, not a missing part of the practice cluster. */
 export class Usage extends Error {}
+/** Not known here, and very like something that is. */
+export class Typo extends Unsupported { readonly near: string; constructor(what: string, near: string) { super(what); this.near = near; } }
 function unknown(opt: string, s: Spec, cmd: string): never {
-  const all = [...s.on, ...s.val], bad = opt.replace(/^-+/, ''), near = bad.length > 2 ? all.find((x) => x.startsWith(bad) || bad.startsWith(x) || [...x].filter((c, i) => c !== bad[i]).length <= 1) : undefined;
-  throw new Unsupported(`${cmd}의 옵션 ${opt}${near ? ` (혹시 --${near}?)` : ''}`);
+  const all = [...s.on, ...s.val], bad = opt.replace(/^-+/, ''), near = bad.length > 2 ? all.map((x) => ({ x, d: far(bad, x) })).sort((a, b) => a.d - b.d)[0] : undefined;
+  if (near && near.d <= 2) throw new Typo(`${cmd}의 옵션 ${opt}`, `--${near.x}`);
+  throw new Unsupported(`${cmd}의 옵션 ${opt}`);
 }

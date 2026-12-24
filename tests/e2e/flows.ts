@@ -161,7 +161,9 @@ await check('KAC goes away and comes back: edited text, menu and last values sur
   await go('#/o/core/v1/configmaps/kac-demo/web-config'); await page.getByRole('button', { name: '편집' }).click(); await page.getByLabel('YAML 편집').fill('my: edit');
   kac.kill(); await new Promise((r) => kac.once('exit', r)); await page.getByRole('button', { name: '새로고침' }).click(); await page.getByText('마지막 조회').waitFor();
   const kept = await page.getByLabel('YAML 편집').inputValue() === 'my: edit' && await page.locator('.hn-side .hn-nav').isVisible();
-  await go('#/events'); await page.getByText('KAC 서버에 연결할 수 없습니다').waitFor(); await back(); await page.getByRole('button', { name: '다시 시도' }).click(); await page.getByText('FailedScheduling').first().waitFor(); return kept;
+  await go('#/events'); await page.getByText('KAC 서버에 연결할 수 없습니다').waitFor(); 
+  // the live channel comes back within two seconds and then reads the page again by itself: held off here, so that the button is what is tried
+  await page.route('**/api/watch*', (r) => r.abort()); await back(); await page.getByRole('button', { name: '다시 시도' }).click(); await page.getByText('FailedScheduling').first().waitFor(); await page.unroute('**/api/watch*'); return kept;
 });
 await check('an object that was deleted is called deleted, its last content stays readable', async () => {
   await go('#/o/core/v1/configmaps/kac-demo/web-config'); await page.locator('h1', { hasText: 'web-config' }).waitFor();
@@ -299,7 +301,7 @@ if (await part('repair')) {
 const type = async (t: string) => { await page.getByLabel('명령 입력').fill(t); await page.keyboard.press('Enter'); };
 await check('the repair shop: a guess, a repair, a grade, and the look back', async () => {
   await go('#/repair'); await page.locator('.case-card').first().waitFor(); if (await page.locator('.case-card').count() !== 20) throw new Error('20 cases expected'); await page.locator('.case-card', { hasText: '점검은 끝났는데' }).click(); await page.locator('.cmap [data-anchor^="node:"]').first().waitFor();
-  if (await page.getByText('되돌아보기', { exact: true }).count() > 1) throw new Error('the answer is shown before the repair');
+  if (await page.getByText('되돌아보기', { exact: true }).count() > 1) throw new Error('the answer is shown before the repair'); if (await page.locator('.guess button').first().isEnabled()) throw new Error('a guess is taken before anything was looked at'); await type('kubectl get nodes');
   await page.locator('.guess').getByRole('button', { name: 'nodeSelector가 틀렸다' }).click(); await page.getByText('증거와 맞지 않습니다').waitFor(); await page.locator('.guess').getByRole('button', { name: '노드가 cordon된 채로 남아 있다' }).click();
   await type('kubectl uncordon worker-1 worker-2'); await page.locator('.heal-card .big-mark').waitFor({ timeout: 40000 }); await page.getByRole('heading', { name: '다시 안 생기게 하려면' }).waitFor(); await page.waitForTimeout(900); return await page.locator('.heal-card').evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight / 2; });
 });
@@ -309,6 +311,10 @@ await check('a case is kept over a reload, another round has other names, the bo
 });
 }
 if (await part('bench')) {
+await check('a value with a typo is named, not accepted; starting again leaves the clock running', async () => {
+  await go('#/learn/configmap'); await page.getByLabel('명령 입력').fill('kubectl create configmap hello --from-literal=GREETING=anyeong'); await page.keyboard.press('Enter'); await page.locator('.near', { hasText: 'anyeong' }).waitFor(); if (await page.locator('.steps li.done').count()) throw new Error('the step was accepted');
+  page.once('dialog', (d) => d.accept()); await page.getByRole('button', { name: '처음부터' }).first().click(); await page.locator('.near').waitFor({ state: 'detached' }); return await page.getByText('시간이 멈춰 있어요').count() === 0;
+});
 const type = async (t: string) => { await page.getByLabel('명령 입력').fill(t); await page.keyboard.press('Enter'); };
 await check('terminal: what is typed changes the cluster, the map and the step', async () => {
   await go('#/learn/configmap'); await type('kubectl create configmap hello --from-literal=GREETING=annyeong'); await page.getByText('configmap/hello created').waitFor(); await page.getByText('2. 두 가지 방법으로').locator('xpath=ancestor::li[contains(@class,"cur")]').waitFor();

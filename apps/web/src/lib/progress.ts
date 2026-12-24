@@ -9,7 +9,7 @@ export type Saved = { st: any; stepIdx: number; selected: string | null; savedAt
 
 const read = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : d; } catch { return d; } };
 const write = (k: string, v: any) => {
-  const text = JSON.stringify(v);
+  const text = JSON.stringify(v); if (text.length > 2e6) return; // it could push out all the others and still not fit
   for (;;) try { localStorage.setItem(k, text); return; } catch { // full: the exercise that was left alone longest makes room. In private mode there is none, and progress just isn't kept
     const old = Object.keys(localStorage).filter((x) => x.startsWith(SAVE('')) && x !== k).map((x) => [read<Saved | null>(x, null)?.savedAt ?? '', x]).sort()[0];
     if (!old) return; localStorage.removeItem(old[1]);

@@ -20,6 +20,8 @@ export type LessonStep = {
   done: (st: any, ui: UiCtx) => boolean;
   /** what "보여 주기" performs (also used by tests to prove the lesson is completable) */
   solve?: (st: any) => any | { select: string } | null;
+  /** what is close, but not what the step asked for */
+  near?: (st: any) => string | null;
 };
 export type Track = '구성' | '컨트롤 루프' | '스케줄링' | '네트워크' | '스토리지' | '보안' | '운영';
 export type Lesson = { id: string; title: string; summary: string; level: '입문' | '기초' | '운영'; minutes: number; engine?: EngineId; track: Track; preset: LessonPreset; concepts: string[]; refs: string[]; steps: LessonStep[]; real?: { label: string; href: string }[]; caveats?: string[]; /** commands offered as buttons under the terminal */ chips?: string[]; /** common misunderstandings: [what people think, what is so] */ myths?: [string, string][]; /** the lesson on one page */ card?: string[] };
@@ -42,7 +44,7 @@ const HPA = { type: 'createHPA', min: 2, max: 8, target: 50 };
 
 const converge: LessonStep = {
   title: '원하는 상태에 도달하기', task: '▶ 재생을 누르고 모든 Pod가 Ready(초록)가 될 때까지 지켜보세요.', coach: 'play',
-  body: '방금 Deployment를 적용했습니다. API Server는 이 "원하는 상태"를 etcd에 저장할 뿐 직접 Pod를 만들지 않습니다. Controller Manager가 ReplicaSet과 Pod 객체를 만들고, Scheduler가 노드를 고르고, 그 노드의 kubelet이 컨테이너를 실행합니다. 위쪽 컴포넌트가 깜빡이는 순서를 보세요.',
+  body: '"3개를 원한다"고 적어 두면, 클러스터가 알아서 3개를 맞춰 줍니다. 이것만 기억하고 재생을 눌러 보세요. 조금 더 자세히: 방금 Deployment를 적용했습니다. API Server는 이 "원하는 상태"를 etcd에 저장할 뿐 직접 Pod를 만들지 않습니다. Controller Manager가 ReplicaSet과 Pod 객체를 만들고, Scheduler가 노드를 고르고, 그 노드의 kubelet이 컨테이너를 실행합니다. 위쪽 컴포넌트가 깜빡이는 순서를 보세요.',
   done: (st) => allReady(st), solve: () => null,
 };
 

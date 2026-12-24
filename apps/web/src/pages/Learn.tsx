@@ -7,7 +7,7 @@ import { ENGINES } from '../../../../packages/core/engines.ts';
 import { savedIds, readDone, markDone, logEv, loadState, saveState, clearState, summary, exportAll, resetAll, readLog } from '../lib/progress.ts';
 import { NetpolLabView, RbacLabView, StorageLabView } from '../components/Labs.tsx';
 import { FLOWS, type Flow } from '../lib/flows.ts';
-import { Bench } from '../components/Bench.tsx';
+import { Bench, ToTerminal } from '../components/Bench.tsx';
 import { BENCH_SIMPLIFICATIONS } from '../../../../packages/core/kube/bench.ts';
 import { Sandbox } from '../components/Sandbox.tsx';
 import { Card, Cmd, Refs, Src, Health, fmtTime } from '../components/ui.tsx';
@@ -156,14 +156,14 @@ function LessonPlayer({ lesson }: { lesson: Lesson | null }) {
   };
   const undo = () => {
     const prev = past.current.pop(); setCanUndo(past.current.length > 0);
-    if (prev) { setPlaying(false); setSt(prev.st); setStepIdx(prev.stepIdx); setAsked(0); }
+    if (prev) { if (engine !== 'kube') setPlaying(false); setSt(prev.st); setStepIdx(prev.stepIdx); setAsked(0); }
   };
   const show = () => {
     const s = steps[stepIdx]?.solve?.(st); setAsked(asked + 1);
     // once the hint has given up, stop repeating its action: that would push the student's own steps out of the undo history
     if (s && 'select' in s) select(s.select); else if (s && asked < HINT_AFTER + 2) doAct(s); else if (eng.tick) setPlaying(true);
   };
-  const reset = () => { past.current = []; setCanUndo(false); clearState(key); logEv(key, 'reset'); setSt(init()); setStepIdx(0); setSelected(null); setPlaying(false); setNotice(false); };
+  const reset = () => { past.current = []; setCanUndo(false); clearState(key); logEv(key, 'reset'); setSt(init()); setStepIdx(0); setSelected(null); setPlaying(engine === 'kube'); setNotice(false); };
   const askReset = () => { if (confirm('이 실습을 처음 상태로 되돌릴까요? 진행 중인 상태가 지워집니다.')) reset(); };
   const coach = !finished ? steps[stepIdx]?.coach : undefined;
   const tickOnce = () => eng.tick && setSt((s: any) => eng.tick!(s));
@@ -187,8 +187,8 @@ function LessonPlayer({ lesson }: { lesson: Lesson | null }) {
                   {i === stepIdx && <div className="step-b">
                     <p>{s.body}</p>
                     <div className="task"><b>할 일</b> {s.task}</div>
-                    {s.kubectl && <Cmd cmd={s.kubectl} />}
-                    <div className="row"><button className="btn sm" onClick={show}><Wand2 />보여 주기</button>{canUndo && <button className="btn sm" onClick={undo}><Undo2 />한 번 되돌리기</button>}</div>
+                    {s.near?.(st) && <p className="small near" role="status">{s.near(st)}</p>}{s.kubectl && <Cmd cmd={s.kubectl} />}
+                    <div className="row"><button className="btn sm" onClick={show}><Wand2 />보여 주기</button>{engine === 'kube' && <ToTerminal />}{canUndo && <button className="btn sm" onClick={undo}><Undo2 />한 번 되돌리기</button>}</div>
                     {asked >= HINT_AFTER && <Stuck lines={blockers(engine, st, lesson.preset)} canUndo={canUndo} />}
                   </div>}
                 </li>
@@ -197,14 +197,14 @@ function LessonPlayer({ lesson }: { lesson: Lesson | null }) {
             {finished && <div className="alert ok"><div><div className="ttl">레슨 완료!</div><div className="small">아래 문제로 이해를 확인하고, 같은 개념을 실제 클러스터에서도 살펴보세요. 상태를 바꿔 가며 계속 실험해도 됩니다.</div></div></div>}
             {finished && QUIZ[lesson.id] && <QuizBox id={lesson.id} items={QUIZ[lesson.id]} />}
             {lesson.real && <div className="real-links"><div className="small"><b>실제 클러스터에서 보기</b> <Src s="observed" /></div>{lesson.real.map((r) => <a key={r.href} className="btn sm" href={r.href}><ExternalLink />{r.label}</a>)}</div>}
-            {finished && (() => { const n = LESSONS[LESSONS.indexOf(lesson) + 1]; return n && <a className="btn primary" style={{ marginTop: 8 }} href={`#/learn/${n.id}`}>다음 레슨: {n.title}<ChevronRight /></a>; })()}
+            {finished && (() => { const n = LESSONS[LESSONS.indexOf(lesson) + 1]; return n && <a className="btn primary next-lesson" style={{ marginTop: 8 }} href={`#/learn/${n.id}`}>다음 레슨: {n.title}<ChevronRight /></a>; })()}
             {finished && lesson.card && <section className="onepage" aria-label="한 장 요약"><b>한 장 요약</b><ul>{lesson.card.map((c) => <li key={c}>{c}</li>)}</ul></section>}
             {finished && lesson.myths && <section className="myths" aria-label="흔한 오해"><b>흔한 오해</b>{lesson.myths.map(([no, yes]) => <p key={no} className="small"><s>{no}</s><br />{yes}</p>)}</section>}
             {lesson.caveats && <ul className="caveats small">{lesson.caveats.map((c) => <li key={c}>{c}</li>)}</ul>}
             <div style={{ marginTop: 10 }}><Refs ids={lesson.refs} />{engine === 'kube' && <div className="small muted">기준 버전: Kubernetes v1.38 (2026년 12월에 공식 문서와 맞춰 봄)</div>}</div>
           </aside>
         )}
-        {engine === 'cluster' && <Sandbox st={st} playing={playing} speed={speed} selected={selected} onAct={doAct} onTick={tickOnce} onPlay={setPlaying} onSpeed={setSpeed} onSelect={select} onClear={() => setSelected(null)} onReset={askReset} />}
+        {engine === 'cluster' && <Sandbox plain={lesson?.id === 'self-healing'} st={st} playing={playing} speed={speed} selected={selected} onAct={doAct} onTick={tickOnce} onPlay={setPlaying} onSpeed={setSpeed} onSelect={select} onClear={() => setSelected(null)} onReset={askReset} />}
         {engine === 'netpol' && <NetpolLabView st={st} onAct={doAct} selected={selected} onSelect={select} />}
         {engine === 'rbac' && <RbacLabView st={st} onAct={doAct} selected={selected} onSelect={select} />}
         {engine === 'kube' && <Bench st={st} onAct={doAct} playing={playing} onPlay={setPlaying} onTick={tickOnce} selected={selected} onSelect={select} chips={lesson?.chips} />}

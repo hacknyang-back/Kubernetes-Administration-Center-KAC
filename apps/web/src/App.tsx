@@ -115,11 +115,12 @@ function Shell() {
       {session.mode === 'admin' ? <><ShieldAlert size={15} />관리 모드</> : <><ShieldCheck size={15} />읽기 전용</>}
     </button>
   </div>;
+  const practice = ['learn', 'cka', 'repair'].includes(route.path[0]); // nothing on these pages comes from the connected cluster
   const status = <>
-    {session.sample && <span className="badge h-warn">샘플 데이터</span>}{session.mode === 'admin' && <span className="badge h-warn">관리 모드</span>}
-    <span className="ver" title={session.config.server ?? ''}>{session.version?.gitVersion ? `Kubernetes ${session.version.gitVersion}` : '클러스터 미연결'}{session.user ? ` · ${session.user.username}` : ''}</span><span className="spacer" />
+    {session.sample && !practice && <span className="badge h-warn">샘플 데이터</span>}{session.mode === 'admin' && <span className="badge h-warn">관리 모드</span>}
+    <span className="ver" title={session.config.server ?? ''}>{practice ? '연습용 화면 · 연결된 클러스터와 상관없음' : session.version?.gitVersion ? `Kubernetes ${session.version.gitVersion}` : '클러스터 미연결'}{session.user && !practice ? ` · ${session.user.username}` : ''}</span><span className="spacer" />
     <button className="linkbtn" onClick={() => setGuide(true)}>길잡이</button>
-    <button className="linkbtn" onClick={() => app.setDensity(app.density === 'learn' ? 'ops' : 'learn')} title="설명 밀도: 입문(설명 표시) / 운영(설명 접기)">{app.density === 'learn' ? <><GraduationCap size={14} />설명 보기</> : <><Wrench size={14} />설명 접음</>}</button>
+    <button className="linkbtn" onClick={() => app.setDensity(app.density === 'learn' ? 'ops' : 'learn')} title="설명 밀도: 입문(설명 표시) / 운영(설명 접기)">{app.density === 'learn' ? <><GraduationCap size={14} />설명 끄기</> : <><Wrench size={14} />설명 켜기</>}</button>
   </>;
   const family = place && FAMILIES[place], say = place && place !== 'map' && CUBE[place];
 
@@ -129,7 +130,7 @@ function Shell() {
       {app.stale && <div className="banner admin" role="alert"><b>다른 클러스터로 바뀌었습니다 · Cluster changed</b> 다른 탭에서 연결을 바꿔, 이 화면({session.config.current})의 값은 더 갱신되지 않고 작업도 실행되지 않습니다. <button className="btn sm" onClick={app.reload}>다시 불러오기</button></div>}
       {down && <div className="banner admin" role="alert"><b>클러스터가 응답하지 않습니다 · Cluster not responding</b> 화면의 값은 마지막으로 읽은 것입니다. {session.error} <button className="btn sm" onClick={app.reload}>다시 시도</button></div>}
       {ghost && <div className="banner admin" role="status"><b>네임스페이스 {app.ns}이(가) 이 클러스터에 없습니다</b> (namespace not found) 그래서 목록과 진단이 비어 보입니다. <button className="btn sm" onClick={() => app.setNs('')}>모든 네임스페이스 보기</button></div>}
-      {session.sample && <div className="banner sample" role="status"><b>샘플 데이터</b> 실제 클러스터가 아닌 예시 값입니다. <span className="long">KAC 내장 가짜 API 서버(Control Plane 1 + Worker 3)이며 실클러스터 검증이 아닙니다.</span></div>}
+      {session.sample && !practice && <div className="banner sample" role="status"><b>샘플 데이터</b> 실제 클러스터가 아닌 예시 값입니다. <span className="long">KAC 내장 가짜 API 서버(Control Plane 1 + Worker 3)이며 실클러스터 검증이 아닙니다.</span></div>}
       {session.mode === 'admin' && <div className="banner admin" role="status"><ShieldAlert size={15} /><b>관리 모드</b> 변경 작업이 실제 클러스터({session.config.current})에 적용됩니다. 모든 변경은 감사 기록에 남습니다.</div>}
       {family && route.path[0] !== 'o' && <nav className="tabs fam" aria-label={`${labelOf(place)} 안에서`}>{family.map(([to, label]) => <a key={to} href={`#/${to}`} aria-current={here === to ? 'page' : undefined}>{label}</a>)}</nav>}
       {say && route.path[0] !== 'o' && !(place === 'learn' && route.path.length > 1) && <CubeSay text={say} />}

@@ -25,7 +25,7 @@ export function Bench({ st, onAct, playing, onPlay, onTick, selected, onSelect, 
     <div className="sbx-bar">
       <button className="btn sm primary" data-coach="play" onClick={() => onPlay(!playing)}>{playing ? <><Pause />시간 멈추기</> : <><Play />시간 흐르게</>}</button>
       <button className="btn sm" onClick={onTick} disabled={playing}><SkipForward />1초</button><button className="btn sm" onClick={() => onAct({ type: 'pass', n: 15 })}><SkipForward />15초</button>
-      <span className="tick mono small" aria-label="지난 시간">{Math.floor(w.t / 60)}분 {w.t % 60}초</span><span className="grow" />
+      <span className="tick mono small" aria-label="지난 시간">{Math.floor(w.t / 60)}분 {w.t % 60}초</span>{!playing && <span className="badge h-warn">시간이 멈춰 있어요</span>}<span className="grow" />
       {map && <label className="check"><input type="checkbox" checked={system} onChange={(e) => setSystem(e.target.checked)} />시스템 Pod 표시</label>}
     </div>
     {map && <><ClusterMap model={model} problems={problems} sel={selected} onSel={onSelect} label="연습용 클러스터 지도" wave={wave} /><MapLegend /></>}
@@ -33,9 +33,12 @@ export function Bench({ st, onAct, playing, onPlay, onTick, selected, onSelect, 
   </div>;
 }
 
+/** On a narrow screen the terminal is far below the task. */
+export const ToTerminal = () => <button className="btn sm to-term" onClick={() => { const i = document.getElementById('term-in'); i?.scrollIntoView({ block: 'center' }); i?.focus({ preventScroll: true }); }}><TermIcon />터미널로 가기</button>;
+
 function Terminal({ st, onAct, chips }: { st: BenchState; onAct: (a: BenchAct) => void; chips: string[] }) {
   const [text, setText] = useState(''), [back, setBack] = useState(0), box = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { const b = box.current; if (b) b.scrollTop = b.scrollHeight; }, [st.log]);
+  useEffect(() => { const b = box.current; if (b) b.scrollTop = b.scrollHeight; if (document.activeElement === input.current) input.current?.scrollIntoView({ block: 'nearest' }); }, [st.log]);
   const run = (line: string) => { setText(''); setBack(0); onAct({ type: 'cmd', line }); };
   const key = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing) return; // the Enter that ends a Korean syllable is not a command

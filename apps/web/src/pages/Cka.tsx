@@ -34,9 +34,14 @@ function Home() {
   return <div className="page">
     <div className="page-head"><div className="title"><h1>CKA 연습장</h1><p>터미널에서 직접 풀고, 클러스터의 상태로 채점합니다. 모두 브라우저 안의 연습용 클러스터 <Src s="concept" />라 실제 클러스터에는 아무 영향이 없습니다.</p></div></div>
     <div className="cka-top">
+      <Card title="처음이라면">
+        <p>CKA(Certified Kubernetes Administrator)는 CNCF가 만든 쿠버네티스 관리자 자격시험입니다. 고르는 문제가 아니라, 터미널에서 클러스터를 직접 만지고 고치는 시험입니다.</p>
+        <p className="small">명령이 아직 낯설면 <a href="#/learn">배움터</a>와 <a href="#/repair">고장 수리소</a>를 먼저 권합니다. 여기서는 한 문제씩 풀어 본 뒤에 모의시험을 보세요.</p>
+        <a className={`btn ${live ? '' : 'primary'}`} href={`#/cka/p/${(PROBLEMS.find((p) => best[KEY(p.id)] === undefined) ?? PROBLEMS[0]).id}`}>한 문제 풀어 보기<ArrowRight /></a>
+      </Card>
       <Card title="모의시험">
         {live && <p><a className="btn primary" href="#/cka/exam">보던 시험 이어서 보기</a> <span className="small muted">시간은 화면을 닫아도 흐릅니다.</span></p>}
-        <div className="row">{(Object.keys(EXAMS) as ExamKind[]).map((k) => <button key={k} className={`btn ${k === 'full' && !live ? 'primary' : ''}`} onClick={() => begin(k)}><Clock />{EXAMS[k].title} · {EXAMS[k].minutes}분 · {Object.values(EXAMS[k].take).reduce((s, n) => s + n, 0)}문제</button>)}{exam?.marks && <a className="btn" href="#/cka/exam">지난 결과 보기</a>}</div>
+        <div className="row">{(Object.keys(EXAMS) as ExamKind[]).map((k) => <button key={k} className="btn" onClick={() => begin(k)}><Clock />{EXAMS[k].title} · {EXAMS[k].minutes}분 · {Object.values(EXAMS[k].take).reduce((s, n) => s + n, 0)}문제</button>)}{exam?.marks && <a className="btn" href="#/cka/exam">지난 결과 보기</a>}</div>
         <p className="small muted">볼 때마다 문제가 섞입니다. 합격선은 실제 시험과 같은 {PASS}점입니다. 문제는 모두 KAC가 새로 쓴 것이며 실제 시험 문제가 아닙니다. 여기의 점수가 실제 시험의 합격을 뜻하지는 않습니다.</p>
       </Card>
       <Card title="영역별 실력">
@@ -97,7 +102,7 @@ function ExamRoom() {
   if (ex.marks) return <Report ex={ex} />;
   if (marking !== null) return <div className="page"><h1>채점하는 중…</h1><p role="status">{marking + 1}/{ex.ids.length}번 문제를 확인하고 있습니다.</p></div>;
   const i = ex.ids.indexOf(ex.cur), p = problemOf(ex.cur)!;
-  return <div className="page wide">
+  return <div className="page wide exam">
     <div className="exam-bar"><b className={`exam-clock ${left < 300 ? 'late' : ''}`} role="timer" aria-label="남은 시간"><Clock size={16} /> {clock(left)}</b>
       <nav className="exam-nums" aria-label="문제 고르기">{ex.ids.map((id, k) => { const f = ex.flags.includes(id), t = open.get(EXAM_KEY(id))?.typed.length || savedIds().includes(EXAM_KEY(id)); return <button key={id} className={`${id === ex.cur ? 'cur' : ''} ${t ? 'tried' : ''}`} aria-current={id === ex.cur ? 'true' : undefined} aria-label={`${k + 1}번${t ? ', 풀던 문제' : ''}${f ? ', 다시 볼 문제' : ''}`} onClick={() => put({ ...ex, cur: id })}>{k + 1}{f && <Flag size={10} />}</button>; })}</nav>
       <button className="btn primary" onClick={() => { if (confirm('시험을 끝내고 채점할까요? 끝내면 답을 고칠 수 없습니다.')) void finish(); }}><ClipboardCheck />시험 끝내기</button></div>

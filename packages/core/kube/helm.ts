@@ -8,12 +8,13 @@ import { render, TemplateError } from './gotmpl.ts';
 import { table } from './show.ts';
 import { mark, server, type Io } from './kubectl.ts';
 import { second } from './boot.ts';
+import { OUTSIDE } from './patch.ts';
 
 export type Chart = { name: string; version: string; appVersion?: string; description?: string; files: Record<string, string> };
 const SPEC: Spec = { on: ['help', 'create-namespace', 'dry-run', 'wait', 'install', 'reuse-values', 'reset-values', 'reset-then-reuse-values', 'all-namespaces', 'all', 'generate-name', 'atomic', 'rollback-on-failure', 'versions', 'untar', 'keep-history', 'force', 'debug', 'include-crds', 'force-update'], val: ['namespace', 'values', 'set', 'set-string', 'version', 'timeout', 'output', 'max', 'revision', 'description', 'show-only', 'untardir', 'kubeconfig', 'kube-version', 'repo'], short: { n: 'namespace', f: 'values', A: 'all-namespaces', a: 'all', o: 'output', h: 'help', l: 'versions', s: 'show-only', g: 'generate-name' } };
 const REPO = 'https://charts.kac.local/stable';
 const deep = (a: any, b: any): any => { const o = { ...a }; for (const [k, v] of Object.entries(b ?? {})) if (v === null) delete o[k]; else o[k] = v && typeof v === 'object' && !Array.isArray(v) ? deep(o[k] && typeof o[k] === 'object' ? o[k] : {}, v) : v; return o; };
-const setPath = (o: any, path: string, v: any) => { const ks = path.split(/(?<!\\)\./).map((k) => k.replace(/\\\./g, '.')); let at = o; ks.forEach((k, i) => { const m = /^(.+)\[(\d+)\]$/.exec(k); if (m) { const l = (at[m[1]] ??= []); if (i === ks.length - 1) l[+m[2]] = v; else at = l[+m[2]] ??= {}; } else if (i === ks.length - 1) at[k] = v; else at = at[k] = at[k] && typeof at[k] === 'object' ? at[k] : {}; }); };
+const setPath = (o: any, path: string, v: any) => { const ks = path.split(/(?<!\\)\./).map((k) => k.replace(/\\\./g, '.')); let at = o; ks.forEach((k, i) => { const m = /^(.+)\[(\d+)\]$/.exec(k); if (OUTSIDE.has(m?.[1] ?? k) || +(m?.[2] ?? 0) > 1000) throw new Usage(`Error: failed parsing --set data: key "${path}" is not allowed`); if (m) { const l = (at[m[1]] ??= []); if (i === ks.length - 1) l[+m[2]] = v; else at = l[+m[2]] ??= {}; } else if (i === ks.length - 1) at[k] = v; else at = at[k] = at[k] && typeof at[k] === 'object' ? at[k] : {}; }); };
 const sameObj = (a: any, b: any) => a.kind === b.kind && a.metadata.name === b.metadata.name && (a.metadata.namespace ?? '') === (b.metadata.namespace ?? '');
 export function helm(w: World, argv: string[], io: Io): Result {
   let out = '', err = ''; const say = (t = '') => { out += `${t}\n`; }, done = (rc = 0): Result => ({ rc, out, err }), l = parse(argv, SPEC, 'helm'), one = (k: string) => l.f[k]?.at(-1), on = (k: string) => l.f[k] !== undefined && one(k) !== 'false', ns = one('namespace') ?? w.ns, [verb, ...args] = l.args;

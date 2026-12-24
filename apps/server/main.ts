@@ -18,6 +18,8 @@ const BODY = 5 * 1024 * 1024;
 const PORT = +(process.env.KAC_PORT || 8003);
 const ADDRESS = (() => { try { return kacAddress(); } catch (e: any) { if (!import.meta.main) throw e; console.error(e.message); process.exit(1); } })();
 const allowedHosts = allowedHostList(ADDRESS, PORT);
+// styles: the map and the charts place things with style attributes
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const LOCALHOST = /^localhost(:|$)/;
 forwardOn(forwardHosts(ADDRESS, allowedHosts));
 
@@ -31,12 +33,15 @@ export async function build() {
     if (!allowedHosts.has(host)) return reply.code(421).send({ error: 'invalid_host', message: `Host '${host}' 허용되지 않음 (KAC_ALLOWED_HOSTS로 추가)` });
     const origin = req.headers.origin;
     if (origin && !allowedHosts.has(origin.replace(/^https?:\/\//, ''))) return reply.code(403).send({ error: 'invalid_origin' });
+    // KAC has no service worker. One that another program left here while KAC was off asks for its own file: it gets this, and goes
+    if (req.headers['service-worker'] === 'script') return reply.type('text/javascript').header('Cache-Control', 'no-store').send("self.addEventListener('install', () => self.skipWaiting()); self.addEventListener('activate', (e) => e.waitUntil(self.registration.unregister()));");
     if (req.url.startsWith('/auth')) {
       // Cookies ignore ports, so KAC lives on one loopback name and port-forward links use another: a Pod's page never gets the cookie.
       if (LOCALHOST.test(host)) return reply.header('Set-Cookie', 'kac_token=; Path=/; Max-Age=0').redirect(`http://${insteadOfLocalhost(ADDRESS, PORT, host)}${req.url}`);
       const t = new URL(req.url, 'http://x').searchParams.get('token') ?? '';
       if (safeEq(t, TOKEN)) {
         const session = newSession(TOKEN);
+        reply.header('Clear-Site-Data', '"cache"'); // pages that another program served on this address while KAC was off. Not "storage": learning progress is there
         reply.header('Set-Cookie', `kac_token=${session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECONDS}`);
         return reply.redirect(`/#k=${pageKey(TOKEN, session)}.${Date.now()}`); // the time: a page on another computer may have another clock
       }
@@ -54,7 +59,7 @@ export async function build() {
       if (!script && !body) return reply.code(401).send({ error: 'unauthorized', message: 'KAC에 로그인해야 합니다. KAC를 다시 켰거나 12시간이 지나면 로그인이 끝납니다. KAC를 실행한 터미널에 나온 접속 주소를 새 탭에서 여세요. 그러면 이 탭도 이어서 쓸 수 있습니다.' });
       if (req.method !== 'GET' && req.headers['x-kac-request'] !== '1') return reply.code(403).send({ error: 'csrf', message: 'X-KAC-Request 헤더 없음' });
     }
-    reply.header('X-Frame-Options', 'DENY').header('Referrer-Policy', 'no-referrer');
+    reply.header('Content-Security-Policy', CSP).header('X-Content-Type-Options', 'nosniff').header('X-Frame-Options', 'DENY').header('Referrer-Policy', 'no-referrer');
   });
 
   // the content of a signed request is the one that was signed

@@ -96,10 +96,15 @@ function expand(w: Word, e: Env, at: Place): string[] {
     if (p.q) { parts[parts.length - 1] += v; any = true; continue; }
     const [first, ...rest] = v.split(/\s+/); parts[parts.length - 1] += first; parts.push(...rest); any ||= !!v;
   }
+  if (parts.reduce((n, x) => n + x.length, 0) > 1e6) throw new Unsupported('글자 100만 개보다 긴 값');
   return any ? parts.filter((x, i) => x || parts.length === 1 || i === 0) : [];
 }
-/** The output of $(…). */
-export function collect(src: string, e: Env): string { const at = start(); let out = ''; const steps = compile(src); for (let n = 0; at.ip < steps.length && n < 200; n++) { const r = step(steps, at, e); out += r.out; if (r.done) break; } return out; }
+let deep = 0, left = 0;
+/** The output of $(…). All that stand inside one another share one number of steps: loops in loops would multiply. */
+export function collect(src: string, e: Env): string {
+  if (!deep) left = 2000; deep++;
+  try { const at = start(); let out = ''; const steps = compile(src); for (let n = 0; at.ip < steps.length && n < 200 && left-- > 0; n++) { const r = step(steps, at, e); out += r.out; if (r.done) break; } return out; } finally { deep--; }
+}
 
 const lines = (t: string) => (t ? t.replace(/\n$/, '').split('\n') : []);
 const join = (l: string[]) => (l.length ? l.join('\n') + '\n' : '');

@@ -93,12 +93,15 @@ export function layoutMap(m: MapModel, width: number, opt: { /** draw every Pod 
   let y = PAD;
   // ── Services: the doors on top. What is broken comes first, the cluster's own last.
   const broken = (s: MapService) => s.ready === 0 && s.hasSelector;
-  const pin = (s: MapService) => +!!opt.pin?.includes(s.id);
-  const sorted = [...m.services].sort((a, b) => pin(b) - pin(a) || +broken(b) - +broken(a) || +a.system - +b.system || a.id.localeCompare(b.id));
+  const sorted = [...m.services].sort((a, b) => +broken(b) - +broken(a) || +a.system - +b.system || a.id.localeCompare(b.id)), pinned = new Set(opt.pin);
   const services: ServiceAt[] = []; let x = PAD, rows = 1; const maxRows = W < 500 ? 4 : 3;
   y += 20;
+  // a chosen Service keeps its place; only one that would not fit is moved to the front
+  const wide = (s: MapService) => Math.min(W - 2 * PAD, 58 + cut(s.name, 22).length * 7.4 + 26);
+  const end = (() => { let px = PAD, row = 1; return sorted.findIndex((s) => { if (px > PAD && px + wide(s) > W - PAD) { row++; px = PAD; } px += wide(s) + 8; return row > maxRows; }); })();
+  if (end >= 0 && sorted.slice(end).some((s) => pinned.has(s.id))) sorted.sort((a, b) => +pinned.has(b.id) - +pinned.has(a.id));
   for (const service of sorted) {
-    const w = Math.min(W - 2 * PAD, 58 + cut(service.name, 22).length * 7.4 + 26);
+    const w = wide(service);
     if (x > PAD && x + w > W - PAD) { if (rows === maxRows) break; rows++; x = PAD; y += 42; }
     services.push({ service, x, y, w, h: 34 }); at.set(`svc:${service.id}`, { x: x + w / 2, y: y + 34 }); x += w + 8;
   }
@@ -154,6 +157,6 @@ export function sayMap(m: MapModel): { mood: 'calm' | 'alert' | 'happy'; text: s
   if (!m.nodes.length && !m.pods.length) return { mood: 'calm', text: '아직 보이는 노드나 Pod가 없어요.' };
   const all = `노드 ${m.nodes.length}개에서 Pod ${m.pods.length.toLocaleString('ko-KR')}개가 살고 있어요.`;
   if (down) return { mood: 'alert', text: `노드 ${down}개가 대답하지 않아요. 빗금 친 노드를 눌러 확인해 보세요.` };
-  if (work) return { mood: 'alert', text: `${all} 그중 ${work}개가 도움이 필요해요. 기호가 붙은 큐브를 눌러 보세요.` };
+  if (work) return { mood: 'alert', text: `${all} 그중 Pod ${work}개가 도움이 필요해요. 기호가 붙은 큐브를 눌러 보세요.` };
   return { mood: 'happy', text: `${all} 지금은 모두 건강해요!` };
 }

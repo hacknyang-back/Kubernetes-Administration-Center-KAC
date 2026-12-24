@@ -102,7 +102,7 @@ export function MapPage({ q, tracing = false }: { q: URLSearchParams; tracing?: 
               <p className="small" style={{ marginTop: 8 }}><b>kubelet</b>은 Pod가 아니라 노드의 프로세스라 지도에 큐브로 나오지 않습니다. Ready 상태로 간접 확인합니다. <Src s="derived" /></p>
               <a className="btn sm" href={`#/o/core/v1/nodes/_/${encodeURIComponent(selNode.name)}`}><ExternalLink />상세</a>
             </Card>}
-            {!sel && !tracing && <Card className="fix" title={<div className="row"><Wrench size={16} /><h3>지금 고칠 것 {todo.length ? <span className="badge h-err">{todo.length}</span> : null}</h3></div>}>
+            {!sel && !tracing && <Card className="fix" title={<div className="row"><Wrench size={16} /><h3>지금 고칠 것 {todo.length ? <span className="badge h-err">{todo.length}건</span> : null}</h3></div>}>
               {!diag ? <p className="muted small">진단 규칙을 돌리는 중…</p> : !todo.length ? <p>발견된 문제가 없습니다{Object.keys(diag.unavailable ?? {}).length ? ' (일부 목록은 읽지 못했습니다)' : ''}. 배움터에서 일부러 고장을 내 볼까요?</p>
                 : <ul className="todo">{todo.slice(0, 8).map((p, i) => <li key={i}><button onClick={() => (p.at ? setSel(p.at) : (location.hash = hrefOf(p.finding.resource) ?? '#/diagnose'))}><Health h={p.finding.severity}>{p.finding.severity === 'err' ? '오류' : '주의'}</Health><span><b>{p.finding.title}</b><small className="mono">{p.finding.resource.kind} {p.finding.resource.name}</small></span></button></li>)}</ul>}
               <div className="row" style={{ marginTop: 8 }}>{todo.length > 0 && <a className="btn sm" href="#/diagnose"><ListTree />근거까지 모두 보기</a>}<a className="btn sm" href="#/learn"><School />배움터</a></div>

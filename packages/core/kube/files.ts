@@ -32,6 +32,6 @@ export function readFile(x: Ctx, path: string): string | null {
   if (path === '/etc/resolv.conf') return `search ${x.pod.metadata.namespace}.svc.cluster.local svc.cluster.local cluster.local\nnameserver 10.96.0.10\noptions ndots:5\n`; if (path === '/etc/hostname') return `${x.pod.metadata.name}\n`; if (path === '/etc/hosts') return `127.0.0.1\tlocalhost\n${x.pod.status?.podIP ?? ''}\t${x.pod.metadata.name}\n`; return null;
 }
 export function writeFile(x: Ctx, path: string, text: string | null, add: boolean): string | null {
-  if (path === '/dev/null') return null; const no = (t: string) => `sh: can't create ${path}: ${t}\n`, m = mountAt(x, path); if (m) { if (!m.put || m.ro) return no('Read-only file system'); m.put([m.sub, path.slice(m.path.length + 1)].filter(Boolean).join('/'), text, add); return null; }
+  if (path === '/dev/null') return null; const no = (t: string) => `sh: can't create ${path}: ${t}\n`, m = mountAt(x, path); if (m) { if (!m.put || m.ro) return no('Read-only file system'); m.put([m.sub, path.slice(m.path.length + 1)].filter(Boolean).join('/'), text && text.slice(-8000), add); return null; }
   if (x.c.securityContext?.readOnlyRootFilesystem) return no('Read-only file system'); if (text === null) delete x.cr.files[path]; else x.cr.files[path] = ((add ? x.cr.files[path] ?? '' : '') + text).slice(-8000); return null;
 }
