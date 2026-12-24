@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { ArrowRight, Server, Boxes, Share2, Play } from 'lucide-react';
 import { useApp, useFetch, useSlowly } from '../lib/state.tsx';
 import { post } from '../lib/api.ts';
-import { Card, ErrorBox, Loading, Health, Src, SourceLegend, Learn, Empty, Cmd, Unread } from '../components/ui.tsx';
+import { Card, ErrorBox, Loading, More, PickFrom, Health, Src, SourceLegend, Learn, Empty, Cmd, Unread } from '../components/ui.tsx';
 import { selectorString } from '../../../../packages/core/selector.ts';
 
 const V = ({ v }: { v: { value: any; source: string; from: string } }) => (
@@ -19,6 +19,9 @@ export function NetworkPage({ q }: { q: URLSearchParams }) {
   const svc = data?.services.find((s: any) => `${s.namespace}/${s.name}` === svcKey);
   const hlPods = new Set<string>(svc ? svc.endpoints.filter((e: any) => e.pod).map((e: any) => `${svc.namespace}/${e.pod}`) : []);
   const lost = (data?.pods ?? []).filter((p: any) => p.node && !data.nodes.some((n: any) => n.name === p.node));
+  // by node once, not once per node; the Pods behind the chosen Service come first, so they are never among the ones left out
+  const podsOn = useMemo(() => { const m = Map.groupBy((data?.pods ?? []) as any[], (p) => p.node); for (const l of m.values()) l.sort((a, b) => Number(a.hostNetwork) - Number(b.hostNetwork) || a.name.localeCompare(b.name)); return m; }, [data]);
+  const front = (l: any[]) => (hlPods.size ? [...l].sort((a, b) => Number(hlPods.has(`${b.namespace}/${b.name}`)) - Number(hlPods.has(`${a.namespace}/${a.name}`))) : l);
   const pod = data?.pods.find((p: any) => `${p.namespace}/${p.name}` === podKey);
 
   return (
@@ -41,7 +44,7 @@ export function NetworkPage({ q }: { q: URLSearchParams }) {
           <section className="layer" aria-label="Node Network와 Pod Network">
             <div className="lh"><Server size={18} /><h2>Node Network</h2><span className="small muted">노드 주소(InternalIP/ExternalIP/Hostname)</span><span className="grow" /><Boxes size={18} /><h2>Pod Network</h2><span className="small muted">노드별 Pod IP — 점선 테두리 = hostNetwork(노드 IP 공유)</span></div>
             <div className="nodecols">
-              {data.nodes.map((n: any) => (
+              <More items={svc && data.nodes.length > 24 ? [...data.nodes].sort((a: any, b: any) => Number(svc.endpoints.some((e: any) => e.node === b.name)) - Number(svc.endpoints.some((e: any) => e.node === a.name))) : data.nodes} step={24} what="노드">{(some) => some.map((n: any) => (
                 <div key={n.name} className="ncol">
                   <div className="nh"><Health h={n.ready ? 'ok' : 'err'}>{n.ready ? 'Ready' : 'NotReady'}</Health><a className="mono" href={`#/o/core/v1/nodes/_/${n.name}`}>{n.name}</a></div>
                   <div className="small muted">{n.roles.join(', ') || '역할 라벨 없음'}</div>
@@ -52,16 +55,16 @@ export function NetworkPage({ q }: { q: URLSearchParams }) {
                     <dt>관찰 대역</dt><dd className="mono"><V v={n.observedPodRanges} /></dd>
                   </div>
                   <div style={{ marginTop: 6 }}>
-                    {data.pods.filter((p: any) => p.node === n.name).sort((a: any, b: any) => Number(a.hostNetwork) - Number(b.hostNetwork) || a.name.localeCompare(b.name)).map((p: any) => (
+                    <More items={front(podsOn.get(n.name) ?? [])} step={12} what="Pod">{(some) => some.map((p: any) => (
                       <button type="button" key={p.namespace + p.name} aria-pressed={podKey === `${p.namespace}/${p.name}`} className={`pod ${p.hostNetwork ? 'host' : ''} ${hlPods.has(`${p.namespace}/${p.name}`) || podKey === `${p.namespace}/${p.name}` ? 'hl' : ''}`} onClick={() => setPodKey(`${p.namespace}/${p.name}`)} title={`${p.namespace}/${p.name} · ${p.status}${p.policies.value.length ? ` · NetworkPolicy: ${p.policies.value.join(', ')}` : ''}`}>
                         <Health h={p.health}>{''}</Health><span className="mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
                         {p.policies.value.length > 0 && <span className="badge outline" title="NetworkPolicy가 선택함">NP</span>}
                         <span className="ip">{p.hostNetwork ? 'host' : p.ips.value[0] ?? '—'}</span>
                       </button>
-                    ))}
+                    ))}</More>
                   </div>
                 </div>
-              ))}
+              ))}</More>
               {lost.length > 0 && <div className="ncol"><div className="nh">{data.unavailable?.nodes ? '노드 정보 미확인 · Node info unknown' : '목록에 없는 노드 · Unlisted node'}</div><div className="small muted">{data.unavailable?.nodes ? '노드 목록을 읽지 못함' : '삭제된 노드일 수 있음'}</div>{lost.map((p: any) => <button type="button" key={p.namespace + p.name} className="pod" title={`노드 ${p.node}`} onClick={() => setPodKey(`${p.namespace}/${p.name}`)}><Health h={p.health}>{''}</Health><span className="mono">{p.name}</span><span className="ip">{p.ips.value[0] ?? '—'}</span></button>)}</div>}
               {data.pods.some((p: any) => !p.node) && <div className="ncol"><div className="nh">미배치 Pod</div><div className="small muted">아직 노드가 정해지지 않음 (Pending)</div>{data.pods.filter((p: any) => !p.node).map((p: any) => <button type="button" key={p.name} className="pod" onClick={() => setPodKey(`${p.namespace}/${p.name}`)}><Health h={p.health}>{''}</Health><span className="mono">{p.name}</span><span className="ip">IP 없음</span></button>)}</div>}
             </div>
@@ -73,13 +76,13 @@ export function NetworkPage({ q }: { q: URLSearchParams }) {
           <section className="layer virtual" aria-label="Service Network">
             <div className="lh"><Share2 size={18} /><h2>Service Network (가상)</h2><span className="small muted">ClusterIP는 NIC에 붙은 주소가 아니라 kube-proxy 또는 CNI가 만든 규칙으로만 존재합니다</span></div>
             <div className="grid g4">
-              {data.services.map((s: any) => (
+              <More items={data.services as any[]} step={48} what="Service">{(some) => some.map((s: any) => (
                 <div key={s.namespace + s.name} className={`svc ${svcKey === `${s.namespace}/${s.name}` ? 'on' : ''}`} onClick={() => setSvcKey(`${s.namespace}/${s.name}`)} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setSvcKey(`${s.namespace}/${s.name}`)}>
                   <div className="row" style={{ justifyContent: 'space-between' }}><b className="mono">{s.name}</b><span className="badge outline">{s.type}</span></div>
                   <div className="small muted mono">{s.namespace} · {s.clusterIPs.value.join(', ') || (s.externalName ?? '—')}</div>
                   <div className="small">{s.specType === 'ExternalName' ? 'DNS CNAME' : <Health h={!s.selector ? 'idle' : s.readyCount.value === null ? 'unknown' : s.readyCount.value > 0 ? 'ok' : 'err'}>{s.selector ? `엔드포인트 ${s.readyCount.value ?? '미확인'}/${s.endpoints.length} ready` : 'selector 없음'}</Health>}</div>
                 </div>
-              ))}
+              ))}</More>
             </div>
             {!data.services.length && !data.unavailable?.services && <Empty title="Service가 없습니다" />}
           </section>
@@ -139,7 +142,7 @@ function PodNetPanel({ pod, data, onClose }: { pod: any; data: any; onClose: () 
       </div>
       <div className="row" style={{ marginTop: 10 }}>
         <span className="small">정책 시뮬레이션: 이 Pod →</span>
-        <select className="input" value={dst} onChange={(e) => setDst(e.target.value)} aria-label="대상 Pod"><option value="">대상 Pod 선택</option>{others.map((p: any) => <option key={p.namespace + p.name} value={`${p.namespace}/${p.name}`}>{p.namespace}/{p.name}</option>)}</select>
+        <PickFrom value={dst} onChange={setDst} aria-label="대상 Pod" first="대상 Pod 선택" options={others.map((p: any) => `${p.namespace}/${p.name}`)} />
         <input className="input" style={{ width: 80 }} value={port} onChange={(e) => setPort(e.target.value)} aria-label="포트" />
         <button className="btn" disabled={!dst} onClick={async () => { setAns(null); try { const [ns, name] = dst.split('/'); setAns({ q, res: await post('/netpol/simulate', { src: { namespace: pod.namespace, name: pod.name }, dst: { namespace: ns, name }, port: +port }) }); } catch (err) { setAns({ q, err }); } }}><Play />평가</button>
       </div>

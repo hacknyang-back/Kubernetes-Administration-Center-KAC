@@ -127,11 +127,11 @@ const login = perCluster<Promise<any> | null>();
 export function credentials(): Promise<any> {
   const kc = kubeConfig()!; let run = login.get(), timer: NodeJS.Timeout;
   if (!run) {
-    const opts: any = { headers: {} }, forget = login.set, giveUp = setTimeout(() => forget(null), LOGIN.againMs).unref();
+    const opts: any = { headers: {} }, { get, set } = login, forget = () => { if (get() === mine) set(null); }, giveUp = setTimeout(forget, LOGIN.againMs).unref(); // one that ends late must not clear the run that followed it
     run = kc.applyToHTTPSOptions(opts).then(() => opts, (e: any) => { // a login tool that does not answer in JSON: the parser quotes what it printed, which may be a token
       throw new KubeError(0, 'config', `자격 증명/TLS 설정 오류: ${e instanceof SyntaxError ? '로그인 도구가 JSON이 아닌 답을 출력했습니다 (the login tool did not print JSON)' : e.message}`); }) // e.g. exec plugin failed
-      .finally(() => { clearTimeout(giveUp); forget(null); });
-    login.set(run);
+      .finally(() => { clearTimeout(giveUp); forget(); });
+    const mine = run; login.set(run);
   }
   return Promise.race([
     run,

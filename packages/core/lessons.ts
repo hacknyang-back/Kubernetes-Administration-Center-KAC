@@ -327,18 +327,6 @@ export const LESSONS: Lesson[] = [
 const lib = (id: string) => structuredClone(POLICY_LIBRARY.find((p) => p.id === id)!.policy);
 const rlib = (id: string) => structuredClone(RBAC_LIBRARY.find((p) => p.id === id)!.obj);
 
-/** Where a real finding or resource kind can be practised safely in the sandbox. */
-const RULE_LESSON: Record<string, string> = { 'netpol-deny': 'netpol', 'pvc-pending': 'storage', 'pvc-sc-missing': 'storage', 'pvc-no-default': 'storage', 'pvc-static': 'storage', 'pvc-wffc': 'storage', 'pod-unschedulable': 'scheduling', 'image-pull': 'rolling-update', 'rollout-stuck': 'rolling-update', crashloop: 'self-healing', 'service-selector': 'service', 'service-notready': 'service', 'node-notready': 'node-failure', 'node-cordoned': 'drain', 'replicas-unmet': 'scheduling' };
-const KIND_LESSON: Record<string, string[]> = { Deployment: ['rolling-update', 'self-healing'], ReplicaSet: ['self-healing'], Pod: ['self-healing', 'scheduling'], Service: ['service'], EndpointSlice: ['service'], Node: ['node-failure', 'taints-affinity', 'drain', 'scheduling'], PodDisruptionBudget: ['pdb', 'drain'], HorizontalPodAutoscaler: ['hpa'], NetworkPolicy: ['netpol'], PersistentVolumeClaim: ['storage'], PersistentVolume: ['storage'], StorageClass: ['storage'], Role: ['rbac'], ClusterRole: ['rbac'], RoleBinding: ['rbac'], ClusterRoleBinding: ['rbac'], ServiceAccount: ['rbac'] };
-/** `text` (finding summary/evidence) refines the pick, e.g. a taint/selector FailedScheduling → the taints lesson. */
-export const lessonForRule = (rule: string, text = '') => LESSONS.find((l) => l.id === (rule === 'pod-unschedulable' && notJustResources(text) ? 'taints-affinity' : RULE_LESSON[rule])) ?? null;
-/** The control plane is always tainted, so its reason says nothing. v1.34+ hides taint names: then the larger group decides. */
-function notJustResources(text: string) {
-  const t = text.replace(/\d+ node\(s\) had (untolerated )?taint \{node-role\.kubernetes\.io\/[^}]*\}/g, ''); const sum = (re: RegExp) => [...t.matchAll(re)].reduce((n, m) => n + +m[1], 0);
-  return /taint \{|affinity|selector/.test(t) || sum(/(\d+) node\(s\) had untolerated taint\(s\)/g) > sum(/(\d+) Insufficient/g);
-}
-export const lessonsForKind = (kind: string) => (KIND_LESSON[kind] ?? []).map((id) => LESSONS.find((l) => l.id === id)!).filter(Boolean);
-
 // ── 이해 확인: 레슨을 끝낸 뒤 "왜"를 묻는 문제. 정답 근거는 레슨 본문과 refs의 공식 문서.
 export type Quiz = { q: string; options: string[]; answer: number; why: string };
 export const QUIZ: Record<string, Quiz[]> = {

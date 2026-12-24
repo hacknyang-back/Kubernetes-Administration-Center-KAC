@@ -1,6 +1,6 @@
 // Every resource detail page shares one structure (master prompt §7):
 // 상태 요약 → 관계도 → 이벤트 → YAML/Diff → 작업 → kubectl → 개념 → 진단
-import { lessonsForKind } from '../../../../packages/core/lessons.ts';
+import { lessonsForKind } from '../../../../packages/core/lesson-links.ts';
 import { useEffect, useState } from 'react';
 import YAML from 'yaml';
 import { RefreshCw, Pencil, Eye, Trash2, Save, Radio, ArrowLeft } from 'lucide-react';
@@ -123,7 +123,7 @@ function Timeline({ gvr, ns, name, rv, again }: { gvr: string; ns: string; name:
   return (
     <div style={{ marginTop: 14 }}>
       <div className="small muted" style={{ marginBottom: 4 }}>실제로 일어난 일 — 이 객체와 하위 객체(ReplicaSet·Pod 등)의 이벤트를 시간순으로 <Src s="observed" /></div>
-      {data.events.map((e: any) => <div key={e.uid} className="ev"><span className="tg small muted nowrap">{fmtTime(e.last)}</span><span className="chip">{e.kind}/{e.name}</span><span><b className="mono small">{e.reason}</b> {e.message}{MEAN[e.reason] && <span className="small learn-only" style={{ color: 'var(--accent-text)' }}> — {MEAN[e.reason]}</span>}</span></div>)}
+      {data.events.map((e: any) => <div key={e.uid} className="ev tl"><span className="tg small muted nowrap">{fmtTime(e.last)}</span><span className="chip">{e.kind}/{e.name}</span><span><b className="mono small">{e.reason}</b> {e.message}{MEAN[e.reason] && <span className="small learn-only" style={{ color: 'var(--accent-text)' }}> — {MEAN[e.reason]}</span>}</span></div>)}
     </div>
   );
 }

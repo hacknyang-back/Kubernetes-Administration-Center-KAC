@@ -12,7 +12,7 @@ const root = resolve(import.meta.dirname, '../..'); const port = process.env.E2E
 const data = mkdtempSync(join(tmpdir(), 'kac-flows-')); const kc = join(data, 'kc');
 const seen: Record<string, string[]> = { a: [], b: [], edit: [] };
 let down = false; let rule: (m: string, p: string) => number | void | Promise<number | void> = () => {};
-const fakes: Record<string, { port: number; close: () => void }> = {
+const fakes: Record<string, Awaited<ReturnType<typeof startFake>>> = {
   a: await startFake(0, { intercept: (m, p) => { seen.a.push(`${m} ${p}`); } }),
   b: await startFake(0, { intercept: (m, p) => { seen.b.push(`${m} ${p}`); } }),
   nopolicy: await startFake(0, { intercept: (_m, p) => (p.endsWith('/networkpolicies') ? 403 : undefined) }),
@@ -72,6 +72,19 @@ await check('four designs and two brightnesses: chosen in the frame, kept after 
   const p = await open(); for (const [name, d, skin] of [['아레나', 'ember', 'arena'], ['클래식', 'classic', undefined], ['한 화면', 'classic', 'dense'], ['엠버', 'ember', undefined]] as const) {
     await go('#/settings', p); await p.getByRole('button', { name, exact: true }).click(); await p.waitForTimeout(500); const got = await p.evaluate(() => [document.documentElement.dataset.design, document.documentElement.dataset.skin]); if (got[0] !== d || got[1] !== skin) { console.log(name, got); return false; } }
   await p.getByRole('button', { name: '어둡게', exact: true }).click(); const dark = await p.evaluate(() => `${document.documentElement.dataset.theme}${localStorage.getItem('kac.theme')}`); await p.getByRole('button', { name: '밝게', exact: true }).click(); await p.close(); return dark === 'darkdark';
+});
+}
+if (part('shell')) {
+await check('a long list draws only what is in sight, keeps its heads and finds any row', async () => {
+  const c = fakes.a, p = await open(); const n = 1500; c.touch('configmaps', 'web-config', () => {}); for (let i = 0; i < n; i++) c.add('configmaps', { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: `many-${String(i).padStart(4, '0')}`, namespace: 'default', uid: `many-${i}`, creationTimestamp: '2026-12-06T07:00:00Z' }, data: {} });
+  await p.evaluate(() => localStorage.setItem('kac.ns', 'default')); await p.reload(); await go('#/r/core/v1/configmaps', p); await p.getByRole('link', { name: 'many-0000' }).waitFor(); const rows = () => p.locator('.listbox tbody tr.click').count();
+  const first = await rows(), box = p.locator('.listbox'); await box.focus(); await p.keyboard.press('End'); await p.getByRole('link', { name: 'many-1499' }).waitFor(); const head = await p.locator('.listbox th').first().isVisible();
+  const last = await rows(); await p.getByLabel('이름 검색').fill('many-07'); await p.getByRole('link', { name: 'many-0777' }).waitFor({ state: 'attached' }); const found = await rows(); c.drop('configmaps', (o: any) => o.metadata.name.startsWith('many-')); await p.evaluate(() => localStorage.setItem('kac.ns', '')); await p.close();
+  if (!(first < 80 && last < 80 && head && found === 100)) console.log(first, last, head, found); return first < 80 && last < 80 && head && found === 100;
+});
+await check('YAML: the kind of the list is offered, and a template does not swallow what was typed', async () => {
+  await go('#/r/batch/v1/cronjobs'); await page.getByRole('link', { name: 'YAML로 만들기' }).click(); const box = page.getByLabel('YAML', { exact: true }); await box.waitFor(); const kind = (await box.inputValue()).includes('kind: CronJob');
+  await box.fill('mine: 1'); await page.getByLabel('템플릿').selectOption('ConfigMap'); const swapped = (await box.inputValue()).includes('kind: ConfigMap'); await page.getByRole('button', { name: '쓰던 내용으로 되돌리기' }).click(); return kind && swapped && await box.inputValue() === 'mine: 1';
 });
 }
 // ── one screen, one object

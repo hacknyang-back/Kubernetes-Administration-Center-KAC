@@ -24,8 +24,8 @@ const deepMerge = (a: any, b: any): any => {
   return o;
 };
 
-export function startFake(port = 0, opts: { readonly?: boolean; intercept?: (method: string, path: string, res: http.ServerResponse, url: URL) => number | void | Promise<number | void>; upgrade?: (url: URL, sock: import('node:stream').Duplex) => boolean } = {}) { // intercept: delay a request, answer it through res, or return a status ≥ 400 to make it fail · upgrade: true = handled
-  const c = sampleCluster();
+export function startFake(port = 0, opts: { cluster?: ReturnType<typeof sampleCluster>; readonly?: boolean; intercept?: (method: string, path: string, res: http.ServerResponse, url: URL) => number | void | Promise<number | void>; upgrade?: (url: URL, sock: import('node:stream').Duplex) => boolean } = {}) { // intercept: delay a request, answer it through res, or return a status ≥ 400 to make it fail · upgrade: true = handled
+  const c = opts.cluster ?? sampleCluster();
   const store: Record<string, any[]> = c.objects;
   store.events = store.events ?? [];
   let rv = 5000;
@@ -85,7 +85,7 @@ export function startFake(port = 0, opts: { readonly?: boolean; intercept?: (met
         bus.on('ev', on);
         const bm = setInterval(() => res.write(JSON.stringify({ type: 'BOOKMARK', object: { kind: r.kind, metadata: { resourceVersion: String(rv) } } }) + '\n'), 10000);
         const t = setTimeout(() => res.end(), (+u.searchParams.get('timeoutSeconds')! || 240) * 1000);
-        req.on('close', () => { bus.off('ev', on); clearInterval(bm); clearTimeout(t); });
+        res.on('close', () => { bus.off('ev', on); clearInterval(bm); clearTimeout(t); });
         return;
       }
       let out = items.filter((o) => !r.namespaced || !ns || o.metadata.namespace === ns);
@@ -93,7 +93,10 @@ export function startFake(port = 0, opts: { readonly?: boolean; intercept?: (met
       if (nn) out = out.filter((o) => o.spec?.nodeName === nn[1]);
       const ls = u.searchParams.get('labelSelector');
       if (ls) out = out.filter((o) => ls.split(',').every((kv) => { const [k, v] = kv.split('='); return v === undefined ? k in (o.metadata.labels ?? {}) : o.metadata.labels?.[k] === v; }));
-      return send(200, { kind: `${r.kind}List`, apiVersion: group ? `${group}/${version}` : 'v1', metadata: { resourceVersion: String(rv) }, items: out });
+      const limit = +(u.searchParams.get('limit') ?? 0), at = +(u.searchParams.get('continue') ?? 0), all = out.length; if (limit) out = out.slice(at, at + limit);
+      const meta = { resourceVersion: String(rv), ...(limit && at + limit < all ? { continue: String(at + limit), remainingItemCount: all - at - limit } : {}) };
+      if (/as=PartialObjectMetadataList/.test(req.headers.accept ?? '')) return send(200, { kind: 'PartialObjectMetadataList', apiVersion: 'meta.k8s.io/v1', metadata: meta, items: out.map((o) => ({ kind: 'PartialObjectMetadata', apiVersion: 'meta.k8s.io/v1', metadata: o.metadata })) });
+      return send(200, { kind: `${r.kind}List`, apiVersion: group ? `${group}/${version}` : 'v1', metadata: meta, items: out });
     }
 
     if (sub === 'log') {
@@ -173,5 +176,5 @@ export function startFake(port = 0, opts: { readonly?: boolean; intercept?: (met
       return fail(127, `sh: ${cmd[0]}: not found\n`);
     });
   });
-  return new Promise<{ port: number; close: () => void }>((resolve) => server.listen(port, '127.0.0.1', () => resolve({ port: (server.address() as any).port, close: () => { wss.close(); server.close(); } })));
+  return new Promise<{ port: number; /** change an object as a controller would */ touch: (resource: string, name: string, f: (o: any) => void) => void; add: (resource: string, o: any) => void; drop: (resource: string, which: (o: any) => boolean) => void; close: () => void }>((resolve) => server.listen(port, '127.0.0.1', () => resolve({ port: (server.address() as any).port, touch: (resource, name, f) => { const r = SERVED.find((x) => x.resource === resource)!, o = store[resource].find((x) => x.metadata.name === name); f(o); o.metadata.resourceVersion = String(++rv); bus.emit('ev', { type: 'MODIFIED', r, o }); }, add: (resource, o) => { store[resource].push(o); }, drop: (resource, which) => { store[resource] = store[resource].filter((o) => !which(o)); }, close: () => { wss.close(); server.close(); } })));
 }

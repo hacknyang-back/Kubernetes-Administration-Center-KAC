@@ -1,4 +1,5 @@
 // KAC_HOST: the address that KAC prints, the Host names it answers, where localhost is sent and where port-forwards open must agree.
+import { makeProof } from '../../packages/core/proof.ts';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
 import http from 'node:http';
@@ -28,10 +29,10 @@ async function start(KAC_HOST: string, more: Record<string, string> = {}) {
 type Signed = { cookie: string; key: string };
 /** Like a browser: the Host header is the host of the address. `connect` goes to another address with the same header. */
 const ask = (url: string, o: { as?: Signed; body?: any; connect?: string } = {}) => new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((res, rej) => {
-  const u = new URL(url); const r = http.request({ host: o.connect ?? u.hostname.replace(/[[\]]/g, ''), port: u.port, path: u.pathname + u.search, method: o.body ? 'POST' : 'GET', agent: false, headers: { host: u.host, 'x-kac-request': '1', 'content-type': 'application/json', ...(o.as ? { cookie: o.as.cookie, 'x-kac-key': o.as.key } : {}) } }, (rs) => { let b = ''; rs.on('data', (c) => (b += c)); rs.on('end', () => res({ status: rs.statusCode!, headers: rs.headers, body: b })); });
+  const u = new URL(url); const r = http.request({ host: o.connect ?? u.hostname.replace(/[[\]]/g, ''), port: u.port, path: u.pathname + u.search, method: o.body ? 'POST' : 'GET', agent: false, headers: { host: u.host, 'x-kac-request': '1', 'content-type': 'application/json', ...(o.as ? { cookie: o.as.cookie, 'x-kac-proof': makeProof(o.as.key, Date.now(), o.body ? 'POST' : 'GET', u.host, u.pathname + u.search, o.body ? JSON.stringify(o.body) : '') } : {}) } }, (rs) => { let b = ''; rs.on('data', (c) => (b += c)); rs.on('end', () => res({ status: rs.statusCode!, headers: rs.headers, body: b })); });
   r.on('error', rej); r.end(o.body ? JSON.stringify(o.body) : undefined);
 });
-const signIn = async (link: string): Promise<Signed> => { const r = await ask(link); expect(r.status).toBe(302); expect(r.headers.location).toMatch(/^\/#k=/); return { cookie: r.headers['set-cookie']![0].split(';')[0], key: r.headers.location!.slice(4) }; };
+const signIn = async (link: string): Promise<Signed> => { const r = await ask(link); expect(r.status).toBe(302); expect(r.headers.location).toMatch(/^\/#k=/); return { cookie: r.headers['set-cookie']![0].split(';')[0], key: r.headers.location!.slice(4).split('.')[0] }; };
 
 describe('the printed address works', () => {
   it.each(['127.0.0.1', 'localhost', '127.0.0.2', '0.0.0.0', ...(v6 ? ['::1', '[::1]', '0:0:0:0:0:0:0:1'] : [])])('KAC_HOST=%s', async (host) => {
@@ -48,7 +49,7 @@ describe('the printed address works', () => {
       const { TOKEN } = await import('../../apps/server/lib/store.ts'); const app = await (await import('../../apps/server/main.ts')).build(); const auth = (host: string) => app.inject({ url: `/auth?token=${TOKEN}`, headers: { host } });
       const r = await auth('localhost:8003'); expect(r.statusCode).toBe(302); expect(r.headers.location).toBe(`http://[::1]:8003/auth?token=${TOKEN}`);
       const s = await auth('[::1]:8003'); expect(s.statusCode).toBe(302); expect(s.headers.location).toMatch(/^\/#k=/);
-      expect((await app.inject({ url: '/api/audit', headers: { host: '[::1]:8003', origin: 'http://[::1]:8003', cookie: String(s.headers['set-cookie']).split(';')[0], 'x-kac-key': String(s.headers.location).slice(4) } })).statusCode).toBe(200); await app.close();
+      expect((await app.inject({ url: '/api/audit', headers: { host: '[::1]:8003', origin: 'http://[::1]:8003', cookie: String(s.headers['set-cookie']).split(';')[0], 'x-kac-proof': makeProof(String(s.headers.location).slice(4).split('.')[0], Date.now(), 'GET', '[::1]:8003', '/api/audit') } })).statusCode).toBe(200); await app.close();
     } finally { process.env = old; vi.resetModules(); }
   });
   it('the token is not printed for an address that KAC does not own', async () => {

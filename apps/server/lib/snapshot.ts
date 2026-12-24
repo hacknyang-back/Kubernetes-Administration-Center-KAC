@@ -1,6 +1,6 @@
 // Fetch many lists in parallel, resolved through discovery. Lists we cannot read (403, not installed)
 // are omitted and reported, so the graph never claims an object is "missing" when it was just unreadable.
-import { kget, KubeError, perCluster } from './kube.ts';
+import { kget, kreq, KubeError, perCluster } from './kube.ts';
 import { discover, resourcePath } from './discovery.ts';
 import { normalizeEvent, type KEvent } from '../../../packages/core/events.ts';
 
@@ -21,6 +21,19 @@ const GROUP: Record<string, string> = {
   leases: 'coordination.k8s.io',
 };
 
+/** Only the names of these matter for relations. The API server is asked for metadata alone, so no value of a Secret reaches KAC here. */
+const NAMES_ONLY = new Set(['secrets', 'configmaps']);
+export const METADATA = 'application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json';
+
+// One page asks several questions at once (the map: network and diagnosis). Lists that are being read at that moment are read once.
+const reading = perCluster<Map<string, Promise<any[]>>>();
+function readList(path: string, namesOnly: boolean): Promise<any[]> {
+  const now = reading.get() ?? new Map<string, Promise<any[]>>(); reading.set(now);
+  let p = now.get(path);
+  if (!p) { p = kreq({ path, accept: namesOnly ? METADATA : undefined }).then((r) => (r.data.items as any[]).map((x) => (namesOnly ? { ...x, data: undefined, stringData: undefined, binaryData: undefined } : x))).finally(() => now.delete(path)); now.set(path, p); }
+  return p;
+}
+
 export async function snapshot(keys: string[], ns?: string | null): Promise<Snap> {
   const s: Record<string, any[]> = {}; const unavailable: Record<string, string> = {}; const errors: unknown[] = [];
   const { failed } = await discover();
@@ -28,9 +41,7 @@ export async function snapshot(keys: string[], ns?: string | null): Promise<Snap
     const r = await findResource(GROUP[k] ?? '', k);
     if (!r) { unavailable[k] = failed.includes(GROUP[k]) ? 'error' : 'not_served'; return; }
     try {
-      const list = await kget(resourcePath(r, r.namespaced ? ns : null));
-      // Secrets: only metadata is needed for relations — drop values here, never forward them.
-      s[k] = k === 'secrets' ? list.items.map((x: any) => ({ ...x, data: undefined, stringData: undefined })) : list.items;
+      s[k] = await readList(resourcePath(r, r.namespaced ? ns : null), NAMES_ONLY.has(k));
     } catch (e: any) { errors.push(e); unavailable[k] = e instanceof KubeError ? e.kind : 'error'; }
   }));
   if (errors.length && !Object.keys(s).length) throw errors[0]; // nothing could be read: that is an error, not an empty cluster

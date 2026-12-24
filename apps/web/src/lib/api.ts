@@ -1,4 +1,4 @@
-import { kacKey } from './key.ts';
+import { proofFor } from './key.ts';
 // Fetch wrapper. Errors keep the category from the server (unauthenticated / forbidden / not_found /
 // conflict / invalid / network / timeout / not_served / read_only / confirm_required) so the UI can say why.
 export class ApiError extends Error {
@@ -14,25 +14,25 @@ let shown = ''; let onStale = () => {};
 export const showCluster = (id: string | null) => { shown = id ?? ''; };
 export const whenStale = (f: () => void) => { onStale = f; };
 /** What the headers say, for URLs that cannot carry one (EventSource). */
-export const clusterParam = () => `${shown ? `&cluster=${shown}` : ''}&key=${kacKey()}`;
+export const clusterParam = () => (shown ? `&cluster=${shown}` : '');
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: any; signal?: AbortSignal } = {}): Promise<T> {
-  let res: Response;
+  let res: Response; const url = '/api' + path, method = opts.method ?? 'GET', body = opts.body !== undefined ? JSON.stringify(opts.body) : undefined;
   try {
-    res = await fetch('/api' + path, {
-      method: opts.method ?? 'GET', signal: opts.signal, credentials: 'same-origin',
-      headers: { 'X-KAC-Key': kacKey(), ...(shown ? { 'X-KAC-Cluster': shown } : {}), ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(opts.method && opts.method !== 'GET' ? { 'X-KAC-Request': '1' } : {}) },
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    res = await fetch(url, {
+      method, signal: opts.signal, credentials: 'same-origin',
+      headers: { 'X-KAC-Proof': proofFor(method, url, body), ...(shown ? { 'X-KAC-Cluster': shown } : {}), ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(opts.method && opts.method !== 'GET' ? { 'X-KAC-Request': '1' } : {}) },
+      body,
     });
   } catch (e: any) {
     if (e.name === 'AbortError') throw e;
     throw new ApiError(0, { error: 'network', message: `KAC 서버에 연결할 수 없습니다: ${e.message}` });
   }
   const text = await res.text();
-  let body: any = text;
-  try { body = text ? JSON.parse(text) : null; } catch {}
-  if (!res.ok) { const e = new ApiError(res.status, typeof body === 'object' ? body : { message: text }); if (e.code === 'context_changed') onStale(); throw e; }
-  return body as T;
+  let answer: any = text;
+  try { answer = text ? JSON.parse(text) : null; } catch {}
+  if (!res.ok) { const e = new ApiError(res.status, typeof answer === 'object' ? answer : { message: text }); if (e.code === 'context_changed') onStale(); throw e; }
+  return answer as T;
 }
 export const post = <T = any>(path: string, body: any) => api<T>(path, { method: 'POST', body });
 

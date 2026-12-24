@@ -25,6 +25,12 @@ const ev = (c: Ctx, kind: string, o: any, re?: RegExp, last = 4): Evidence[] =>
   eventsFor(c.events, kind, o).filter((e) => !re || re.test(e.reason) || re.test(e.message)).slice(-last)
     .map((e) => ({ type: 'event' as const, text: `${e.type} ${e.reason}${e.count > 1 ? ` (x${e.count})` : ''}: ${e.message}`, at: e.last }));
 const orTtl = (c: Ctx, list: Evidence[]): Evidence[] => list.length ? list : [{ type: 'derived', text: c.eventsUnread ? '이벤트를 읽지 못했습니다 (조회 권한 없음 등 · events not readable) — 이벤트 근거 없이 판단했습니다.' : EVENT_TTL_NOTE }];
+/** The objects of one namespace. Rules ask per Service and per Pod, so a large list is split once, not searched each time. */
+const split = new WeakMap<any[], Map<string, any[]>>();
+const inNs = (list: any[] | undefined, ns: string): any[] => {
+  if (!list) return []; const m = split.get(list) ?? Map.groupBy(list, (o) => o.metadata.namespace); split.set(list, m);
+  return m.get(ns) ?? [];
+};
 const podR = (p: any) => ({ kind: 'Pod', namespace: p.metadata.namespace, name: p.metadata.name });
 const k = (ns: string | undefined) => (ns ? ` -n ${ns}` : '');
 
@@ -148,22 +154,22 @@ export const RULES: Rule[] = [
     const ns = svc.metadata.namespace, name = svc.metadata.name, sel = svc.spec?.selector;
     if (svc.spec?.type === 'ExternalName' || !sel || !Object.keys(sel).length) return [];
     if (!c.s.endpointslices || !c.s.pods) return []; // unread is not "none"
-    const slices = (c.s.endpointslices ?? []).filter((e) => e.metadata.namespace === ns && e.metadata.labels?.['kubernetes.io/service-name'] === name);
+    const slices = inNs(c.s.endpointslices, ns).filter((e) => e.metadata.labels?.['kubernetes.io/service-name'] === name);
     const eps = slices.flatMap((e) => e.endpoints ?? []);
     const ready = eps.filter((e: any) => e.conditions?.ready !== false);
     if (ready.length) {
       // named targetPort that no selected pod declares → possible
-      const pods = (c.s.pods ?? []).filter((p) => p.metadata.namespace === ns && matchMap(sel, p.metadata.labels));
+      const pods = inNs(c.s.pods, ns).filter((p) => matchMap(sel, p.metadata.labels));
       const named = (svc.spec?.ports ?? []).filter((pt: any) => typeof pt.targetPort === 'string');
       const bad = named.filter((pt: any) => pods.length && !pods.some((p) => (p.spec?.containers ?? []).some((ct: any) => (ct.ports ?? []).some((cp: any) => cp.name === pt.targetPort))));
       return bad.length ? [{ rule: 'service-targetport', severity: 'warn', certainty: 'possible', resource: { kind: 'Service', namespace: ns, name }, title: 'Service의 이름 있는 targetPort를 Pod가 선언하지 않음',
         summary: `targetPort ${bad.map((b: any) => b.targetPort).join(', ')}을(를) 선택된 Pod의 containerPort 이름에서 찾지 못했습니다.`, evidence: [{ type: 'field', text: `spec.ports[].targetPort=${bad.map((b: any) => b.targetPort).join(', ')}` }], next: [`kubectl get endpointslices${k(ns)} -l kubernetes.io/service-name=${name} -o yaml`], refs: ['k8s-service', 'k8s-debug-service'] }] : [];
     }
     const selStr = Object.entries(sel).map(([a, b]) => `${a}=${b}`).join(',');
-    const matching = (c.s.pods ?? []).filter((p) => p.metadata.namespace === ns && matchMap(sel, p.metadata.labels));
+    const matching = inNs(c.s.pods, ns).filter((p) => matchMap(sel, p.metadata.labels));
     const base = { resource: { kind: 'Service', namespace: ns, name }, refs: ['k8s-debug-service', 'k8s-endpointslices'] };
     if (!matching.length) {
-      const near = (c.s.pods ?? []).filter((p) => p.metadata.namespace === ns && Object.keys(sel).some((kk) => p.metadata.labels?.[kk] !== undefined)).slice(0, 3);
+      const near = inNs(c.s.pods, ns).filter((p) => Object.keys(sel).some((kk) => p.metadata.labels?.[kk] !== undefined)).slice(0, 3);
       const owners = [...(c.s.deployments ?? []), ...(c.s.statefulsets ?? [])].filter((w) => w.metadata.namespace === ns && matchMap(sel, w.spec?.template?.metadata?.labels ?? w.spec?.selector?.matchLabels));
       const off = owners.length > 0 && owners.every((w) => w.spec?.replicas === 0);
       return [{ ...base, rule: 'service-selector', severity: off ? 'info' : 'err', certainty: 'confirmed', title: off ? '워크로드가 replicas 0 → 엔드포인트 0개' : 'Service selector와 일치하는 Pod 없음 → 엔드포인트 0개',
@@ -205,7 +211,7 @@ export const RULES: Rule[] = [
     const sc = scName === undefined ? def : scs?.find((s) => s.metadata.name === scName); // "" is a choice: no class, not the default one
     const evs = ev(c, 'PersistentVolumeClaim', pvc);
     const res = { kind: 'PersistentVolumeClaim', namespace: ns, name };
-    const consumers = (c.s.pods ?? []).filter((p) => p.metadata.namespace === ns && (p.spec?.volumes ?? []).some((v: any) => v.persistentVolumeClaim?.claimName === name));
+    const consumers = inNs(c.s.pods, ns).filter((p) => (p.spec?.volumes ?? []).some((v: any) => v.persistentVolumeClaim?.claimName === name));
     if (!scs || (sc?.volumeBindingMode === 'WaitForFirstConsumer' && !c.s.pods)) return []; // the cause depends on a list we could not read
     const base = { resource: res, next: [`kubectl describe pvc ${name}${k(ns)}`, 'kubectl get storageclass'], refs: ['k8s-pv', 'k8s-storageclass'] };
     if (scName === '') return [{ ...base, next: [`kubectl describe pvc ${name}${k(ns)}`, 'kubectl get pv'], rule: 'pvc-static', severity: 'warn', certainty: 'confirmed', title: 'PVC Pending — 맞는 PV를 기다림 (동적 프로비저닝 끔 · static PV only)', summary: 'storageClassName이 빈 문자열("")이라 기본 StorageClass도 쓰지 않습니다. 용량과 접근 모드가 맞고 storageClassName이 없는 PV가 있어야 바인딩됩니다.', evidence: [{ type: 'field', text: 'spec.storageClassName=""' }, ...evs] }];
@@ -227,7 +233,7 @@ export const RULES: Rule[] = [
 
   { id: 'missing-refs', run: (c) => (c.s.pods ?? []).flatMap((p) => {
     if (podView(p).containers.some((ct) => ct.reason === 'CreateContainerConfigError')) return []; // already explained
-    const miss = podRefs(p).filter((r) => !r.optional && c.s[r.list] && !c.s[r.list].some((o) => o.metadata.namespace === p.metadata.namespace && o.metadata.name === r.name));
+    const miss = podRefs(p).filter((r) => !r.optional && c.s[r.list] && !inNs(c.s[r.list], p.metadata.namespace).some((o) => o.metadata.name === r.name));
     return miss.length ? [{ rule: 'missing-ref', severity: 'warn' as const, certainty: 'confirmed' as const, resource: podR(p), title: '존재하지 않는 리소스를 참조', summary: miss.map((m) => `${m.kind} ${m.name} (${m.rel})`).join(', '), evidence: miss.map((m) => ({ type: 'field' as const, text: `${m.rel} → ${m.kind} "${m.name}" 없음` })), next: [`kubectl get configmap,secret,pvc${k(p.metadata.namespace)}`], refs: ['k8s-configmap'] }] : [];
   }) },
 

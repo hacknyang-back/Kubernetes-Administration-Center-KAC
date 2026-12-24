@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useApp, useFetch } from '../lib/state.tsx';
-import { ErrorBox, Loading, Health, fmtTime, Learn, Empty } from '../components/ui.tsx';
+import { ErrorBox, Loading, More, Health, fmtTime, Learn, Empty } from '../components/ui.tsx';
 import { KINDS } from '../../../../packages/core/kinds.ts';
 
 export function Events() {
@@ -19,12 +19,12 @@ export function Events() {
       <ErrorBox error={error} what="이벤트" />
       {loading && !data && <Loading />}
       {data && !list.length && <div className="card"><Empty title="표시할 이벤트가 없습니다" /></div>}
-      {list.length > 0 && <div className="card" style={{ overflow: 'auto' }}><table className="t"><thead><tr><th>마지막</th><th>유형</th><th>대상</th><th>reason</th><th>메시지</th><th>횟수</th><th>보고</th></tr></thead><tbody>
-        {list.map((e) => { const kd = KINDS.find((k) => k.kind === e.kind); return (
+      {list.length > 0 && <More items={list} step={100} what="이벤트">{(some) => <div className="card listbox events"><table className="t"><thead><tr><th>마지막</th><th>유형</th><th>대상</th><th>reason</th><th>메시지</th><th>횟수</th><th>보고</th></tr></thead><tbody>
+        {some.map((e) => { const kd = KINDS.find((k) => k.kind === e.kind); return (
           <tr key={e.uid}><td className="small nowrap">{fmtTime(e.last)}{e.retained && <div><span className="badge outline">KAC 보관</span></div>}</td><td><Health h={e.type === 'Warning' ? 'warn' : 'info'}>{e.type}</Health></td>
             <td className="mono small">{kd ? <a href={`#/o/${kd.group || 'core'}/${kd.version}/${kd.resource}/${e.namespace ?? '_'}/${encodeURIComponent(e.name)}`}>{e.kind}/{e.name}</a> : `${e.kind}/${e.name}`}{e.namespace && <div className="muted">{e.namespace}</div>}</td>
             <td className="mono small">{e.reason}</td><td className="small">{e.message}</td><td>{e.count}</td><td className="small muted">{e.source}</td></tr>); })}
-      </tbody></table></div>}
+      </tbody></table></div>}</More>}
       <div style={{ marginTop: 12 }}><Learn refs={['k8s-events']}>이벤트는 상태가 아니라 <b>기록</b>입니다. 같은 이벤트는 횟수(count/series)로 합쳐집니다. 진단 센터는 이벤트를 근거로 쓰되, 이벤트가 없으면 “근거 없음(만료 가능)”이라고 명시합니다.</Learn></div>
     </div>
   );

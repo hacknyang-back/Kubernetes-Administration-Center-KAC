@@ -7,7 +7,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import YAML from 'yaml';
 import { kreq, kget, kstream, KubeError, loadConfig, configInfo, connected, pinCluster, perCluster, FIELD_MANAGER } from '../lib/kube.ts';
 import { discover, resourcePath, type ApiResource } from '../lib/discovery.ts';
-import { snapshot, listEvents, findResource } from '../lib/snapshot.ts';
+import { snapshot, listEvents, findResource, METADATA } from '../lib/snapshot.ts';
 import { audit, readAudit, getMode, setMode } from '../lib/store.ts';
 import { commandShape, failure, ref, warningsKept } from '../lib/record.ts';
 import { execOnce, probeScript, parseProbe, startForward, stopForward, stopAllForwards, listForwards } from '../lib/stream.ts';
@@ -126,6 +126,14 @@ async function policiesOf(names: string[]) {
   return { nps, nsLabels: labels ?? {} };
 }
 
+/** Settings of the cluster itself (CoreDNS, kube-proxy). Other ConfigMaps are never read with their content. */
+const systemConfig = (): Promise<any[] | null> => kget('/api/v1/namespaces/kube-system/configmaps').then((r) => r.items, () => null);
+
+async function readDrain(name: string, opts: DrainOpts) {
+  const [pods, pdbs, sets] = await Promise.all([kget('/api/v1/pods', { fieldSelector: `spec.nodeName=${name}` }), kget('/apis/policy/v1/poddisruptionbudgets'), kreq({ path: '/apis/apps/v1/daemonsets', accept: METADATA }).then((r) => new Set<string>(r.data.items.map((d: any) => `${d.metadata.namespace}/${d.metadata.name}`)), () => null)]);
+  return planDrain(name, pods.items, pdbs.items, opts, sets);
+}
+
 const drainOutcome = ({ results }: any): Outcome => {
   const done = results.filter((x: any) => x.result === 'evicted').length, all = results.length;
   return done === all ? { result: 'ok' } : done ? { result: 'partial', message: `일부만 축출 요청됨 (${done}/${all}) · partly evicted` } : { result: 'error', message: `하나도 축출하지 못함 (0/${all}) — 노드는 cordon된 상태입니다 · nothing evicted` };
@@ -136,9 +144,11 @@ const execOutcome = (r: any): Outcome => (r.exitCode === null ? { result: 'error
 const refusePaused = (dep: any, what: string) => { if (dep.spec?.paused) throw new HttpError(409, 'paused', `이 Deployment는 일시 중지(paused) 상태라 ${what} 요청을 보내도 아무것도 바뀌지 않습니다. 먼저 kubectl rollout resume deployment/${dep.metadata.name} -n ${dep.metadata.namespace}`); };
 
 export async function apiRoutes(app: FastifyInstance) {
-  app.setErrorHandler((err: any, _req, reply) => {
+  app.setErrorHandler((err: any, req, reply) => {
     if (err instanceof KubeError) return reply.code(err.status >= 400 ? err.status : 502).send({ error: err.kind, k8sStatus: err.status, reason: err.reason, message: err.message, details: err.details });
     const status = err.statusCode ?? 500;
+    // a mistake of KAC itself: where it happened goes to the terminal, without the message, which may quote what was typed
+    if (status >= 500 && !(err instanceof HttpError)) console.error(`KAC: 내부 오류 ${req.method} ${req.routeOptions.url} — ${err.name}\n${String(err.stack ?? '').split('\n').filter((l) => /^\s+at /.test(l)).slice(0, 4).join('\n')}`);
     reply.code(status).send({ error: err.code ?? 'error', message: err.message, ...err.extra });
   });
   app.addHook('preHandler', (req: any, _reply, done) => { try { namesAreText(req.query, req.body, req.body?.src, req.body?.dst); done(); } catch (e: any) { done(e); } });
@@ -202,6 +212,7 @@ export async function apiRoutes(app: FastifyInstance) {
   app.get('/list', async (req: any) => {
     const r = await gvr(req.query);
     const list = await kget(resourcePath(r, r.namespaced ? req.query.namespace : null), { labelSelector: req.query.labelSelector, fieldSelector: req.query.fieldSelector, limit: req.query.limit });
+    for (const o of list.items ?? []) delete o.metadata?.managedFields; // half of a Pod's size, and no list shows it
     return { resource: r, resourceVersion: list.metadata?.resourceVersion, items: maskList(r, list.items ?? []), continue: list.metadata?.continue ?? null };
   });
   app.get('/object', async (req: any) => {
@@ -248,7 +259,7 @@ export async function apiRoutes(app: FastifyInstance) {
     const kinds = ['nodes', 'deployments.apps', 'statefulsets.apps', 'daemonsets.apps', 'pods', 'services', 'configmaps', 'persistentvolumeclaims', 'cronjobs.batch', 'jobs.batch', 'ingresses.networking.k8s.io'];
     const lists = await Promise.all(kinds.map(async (k) => {
       const [res, ...g] = k.split('.'); const r = await findResource(g.join('.'), res); if (!r) return [];
-      const read = (ns: string | null) => kreq({ path: resourcePath(r, r.namespaced ? ns : null), accept: 'application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json' });
+      const read = (ns: string | null) => kreq({ path: resourcePath(r, r.namespaced ? ns : null), accept: METADATA });
       const got = await read(null).catch((e) => { if (e?.status !== 403 || !r.namespaced || !req.query.namespace) return null; return read(String(req.query.namespace)).catch(() => null); });
       return ((got?.data?.items ?? []) as any[]).map((o) => [`${r.group || 'core'}/${r.version}/${r.resource}`, o.metadata.namespace ?? '', o.metadata.name]);
     }));
@@ -263,10 +274,8 @@ export async function apiRoutes(app: FastifyInstance) {
     return { ...out, unavailable: snap.unavailable, truncated: false };
   });
   app.get('/network', async (req: any) => {
-    const snap = await snapshot(['nodes', 'pods', 'services', 'endpointslices', 'networkpolicies', 'namespaces', 'configmaps'], req.query.namespace || null);
-    let domainCms = snap.s.configmaps ?? [];
-    if (req.query.namespace && req.query.namespace !== 'kube-system') { try { domainCms = (await kget('/api/v1/namespaces/kube-system/configmaps')).items; } catch { domainCms = []; } }
-    const domain = detectClusterDomain(domainCms);
+    const snap = await snapshot(['nodes', 'pods', 'services', 'endpointslices', 'networkpolicies', 'namespaces'], req.query.namespace || null);
+    const domain = detectClusterDomain(await systemConfig() ?? []);
     let serviceCIDRs: string[] | null = null;
     try { serviceCIDRs = (await kget('/apis/networking.k8s.io/v1/servicecidrs')).items.flatMap((c: any) => c.spec?.cidrs ?? []); } catch {}
     const net = buildNetwork(snap.s, { clusterDomain: domain.domain, serviceCIDRs });
@@ -276,13 +285,13 @@ export async function apiRoutes(app: FastifyInstance) {
   app.get('/trace', async (req: any) => {
     const [sns, sname] = String(req.query.src ?? '').split('/'); const [tns, tname] = String(req.query.svc ?? '').split('/');
     if (!sname || !tname) return { error: 'src=<ns>/<pod>, svc=<ns>/<service> 필요' };
-    const keys = ['pods', 'services', 'endpointslices', 'networkpolicies']; const wide = [...keys, 'namespaces', 'nodes', 'daemonsets', 'configmaps'];
+    const keys = ['pods', 'services', 'endpointslices', 'networkpolicies']; const wide = [...keys, 'namespaces', 'nodes', 'daemonsets'];
     let snap = await snapshot(wide, null).catch((e) => { if (sns !== tns || e?.status !== 403) throw e; return null; });
     // an account limited to one namespace can still follow traffic inside it; kube-proxy and the domain (kube-system) stay unknown
     if (!snap || (sns === tns && keys.some((k) => snap!.unavailable[k] === 'forbidden'))) snap = await snapshot(keys, sns);
     const nsLabels = snap.s.namespaces ? Object.fromEntries(snap.s.namespaces.map((n: any) => [n.metadata.name, n.metadata.labels ?? {}])) : await nsLabelsOf([sns, tns, ...(snap.s.pods?.some((p: any) => p.metadata.namespace === 'kube-system') ? ['kube-system'] : [])]); // CoreDNS lives there
-    const kp = detectKubeProxy(snap.s.daemonsets ?? null, snap.s.configmaps ?? []);
-    const ctx = { domain: detectClusterDomain(snap.s.configmaps ?? []).domain, proxyMode: kp.mode, proxyPresent: kp.present, cni: cniCache.get()?.name ?? null, nsLabels };
+    const system = await systemConfig() ?? [], kp = detectKubeProxy(snap.s.daemonsets ?? null, system);
+    const ctx = { domain: detectClusterDomain(system).domain, proxyMode: kp.mode, proxyPresent: kp.present, cni: cniCache.get()?.name ?? null, nsLabels };
     return { ...tracePath(snap.s, { namespace: sns, name: sname }, { namespace: tns, name: tname }, ctx, { port: req.query.port ? +req.query.port : undefined, endpoint: req.query.endpoint || undefined }), unavailable: snap.unavailable };
   });
   app.post('/netpol/simulate', async (req: any) => {
@@ -421,13 +430,12 @@ export async function apiRoutes(app: FastifyInstance) {
   });
   app.post('/drain/plan', async (req: any) => {
     const { name, opts } = req.body; need(name);
-    const [pods, pdbs] = await Promise.all([kget('/api/v1/pods', { fieldSelector: `spec.nodeName=${name}` }), kget('/apis/policy/v1/poddisruptionbudgets')]);
-    return { ...planDrain(name, pods.items, pdbs.items, opts as DrainOpts), kubectl: kubectlFor('drain', { kind: 'Node', name, opts }) };
+    return { ...await readDrain(name, opts), kubectl: kubectlFor('drain', { kind: 'Node', name, opts }) };
   });
   app.post('/drain', async (req: any) => {
     const { name, opts, confirm } = req.body; need(name);
     const made = await mutate({ action: 'drain', target: ref('Node', null, name), confirmNeeded: name, confirm, outcome: drainOutcome, fn: async () => {
-      const read = async () => { const [pods, pdbs] = await Promise.all([kget('/api/v1/pods', { fieldSelector: `spec.nodeName=${name}` }), kget('/apis/policy/v1/poddisruptionbudgets')]); return planDrain(name, pods.items, pdbs.items, opts as DrainOpts); };
+      const read = () => readDrain(name, opts);
       const refuse = (n: number, more = '') => { throw new HttpError(409, 'drain_blocked', `진행할 수 없는 Pod ${n}개가 있습니다. 미리보기에서 옵션을 확인하세요.${more}`); };
       const before = await read(); if (before.blocked) refuse(before.blocked);
       await kreq({ method: 'PATCH', path: `/api/v1/nodes/${seg(name)}`, body: { spec: { unschedulable: true } }, contentType: 'application/merge-patch+json', query: { fieldManager: FIELD_MANAGER } });

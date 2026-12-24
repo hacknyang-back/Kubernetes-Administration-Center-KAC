@@ -1,8 +1,8 @@
 {
   "compilerOptions": {
-    "target": "ES2023", "module": "ESNext", "moduleResolution": "bundler", "jsx": "react-jsx",
+    "target": "ES2024", "module": "ESNext", "moduleResolution": "bundler", "jsx": "react-jsx",
     "strict": true, "noImplicitAny": false, "skipLibCheck": true, "allowImportingTsExtensions": true,
-    "noEmit": true, "types": ["node", "vite/client"], "lib": ["ES2023", "DOM", "DOM.Iterable"], "erasableSyntaxOnly": true
+    "noEmit": true, "types": ["node", "vite/client"], "lib": ["ES2024", "DOM", "DOM.Iterable"], "erasableSyntaxOnly": true
   },
   "include": ["apps", "packages", "tests", "scripts"]
 }

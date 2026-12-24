@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react';
+import { Component, useEffect, useLayoutEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react';
 import { ShieldAlert, ShieldCheck, GraduationCap, Wrench } from 'lucide-react';
 import { AppProvider, useApp } from './lib/state.tsx';
 import { post } from './lib/api.ts';
@@ -10,21 +10,32 @@ import { Palette } from './components/Palette.tsx';
 import { Guide, guideDone } from './components/Guide.tsx';
 import { MapPage } from './pages/MapPage.tsx';
 import { Toasts, Modal, Cmd, Loading } from './components/ui.tsx';
-import { Overview } from './pages/Overview.tsx';
-import { ResourceList } from './pages/ResourceList.tsx';
-import { ResourceDetail } from './pages/ResourceDetail.tsx';
-import { Diagnose } from './pages/Diagnose.tsx';
-import { Events } from './pages/Events.tsx';
-import { Access } from './pages/Access.tsx';
-import { Audit } from './pages/Audit.tsx';
-import { SettingsPage } from './pages/Settings.tsx';
-import { Usage } from './pages/Usage.tsx';
-// heavier pages (simulator, SVG overlays, YAML parser) load on demand
-const named = <K extends string>(f: () => Promise<Record<K, any>>, k: K) => lazy<ComponentType<any>>(() => f().then((m) => ({ default: m[k] })));
+// The first screen comes at once; every other page is its own file. The small ones are fetched while the browser is idle, so they also open when KAC
+// has gone away; the large ones (lessons, network, graph) come when they are opened.
+const later: (() => Promise<unknown>)[] = [];
+function named<K extends string>(load: () => Promise<Record<K, any>>, k: K, soon = false): ComponentType<any> {
+  let Page: ComponentType<any> | null = null; const get = () => load().then((m) => { Page = m[k]; }); if (soon) later.push(get);
+  return function Later(props: any) {
+    const [failed, setFailed] = useState(false), [, draw] = useState(0);
+    useEffect(() => { if (Page) return; let here = true; get().then(() => here && draw(1), () => here && setFailed(true)); return () => { here = false; }; }, []);
+    if (Page) return <Page {...props} />;
+    // a browser may remember that a file failed, so the way out is a new start of the page, once KAC answers again
+    return <div className="page">{failed ? <div className="alert err" role="alert"><div><div className="ttl">이 화면의 파일을 받지 못했습니다 · Page file not loaded</div><div className="small">KAC 서버에 연결할 수 없거나 KAC가 새 버전으로 바뀌었습니다. KAC를 실행한 터미널을 확인하세요.</div><button className="btn sm" style={{ marginTop: 6 }} onClick={() => fetch('/', { cache: 'no-store' }).then(() => location.reload(), () => {})}>다시 불러오기</button></div></div> : <Loading />}</div>;
+  };
+}
+const Overview = named(() => import('./pages/Overview.tsx'), 'Overview', true);
+const ResourceList = named(() => import('./pages/ResourceList.tsx'), 'ResourceList', true);
+const ResourceDetail = named(() => import('./pages/ResourceDetail.tsx'), 'ResourceDetail', true);
+const Diagnose = named(() => import('./pages/Diagnose.tsx'), 'Diagnose', true);
+const Events = named(() => import('./pages/Events.tsx'), 'Events', true);
+const Access = named(() => import('./pages/Access.tsx'), 'Access', true);
+const Audit = named(() => import('./pages/Audit.tsx'), 'Audit', true);
+const SettingsPage = named(() => import('./pages/Settings.tsx'), 'SettingsPage', true);
+const Usage = named(() => import('./pages/Usage.tsx'), 'Usage', true);
 const Learn = named(() => import('./pages/Learn.tsx'), 'Learn');
 const NetworkPage = named(() => import('./pages/Network.tsx'), 'NetworkPage');
 const GraphPage = named(() => import('./pages/GraphPage.tsx'), 'GraphPage');
-const Apply = named(() => import('./pages/Apply.tsx'), 'Apply');
+const Apply = named(() => import('./pages/Apply.tsx'), 'Apply', true);
 
 export type Route = { path: string[]; q: URLSearchParams };
 export const go = (h: string) => { location.hash = h; };
@@ -50,6 +61,7 @@ function Shell() {
   const [wasUp, setWasUp] = useState(''); useEffect(() => { if (session?.connected) setWasUp(session.config.id ?? ''); }, [session]);
   const down = !!session && !session.connected && wasUp === session.config.id; // it answered before: keep the page and what was typed
   const ghost = !!app.ns && !app.nsRefused && app.namespaces.length > 0 && !app.namespaces.includes(app.ns); // remembered from another cluster, or deleted since
+  useEffect(() => { const h = setTimeout(() => later.splice(0).forEach((get) => { get().catch(() => {}); }), 1500); return () => clearTimeout(h); }, []);
   // before the page's own effects: a lesson then replaces it with its own title
   useLayoutEffect(() => {
     const kind = Object.values(FAMILIES).flat().find(([to]) => to === here)?.[1];
@@ -118,7 +130,7 @@ function Shell() {
       {family && route.path[0] !== 'o' && <nav className="tabs fam" aria-label={`${labelOf(place)} 안에서`}>{family.map(([to, label]) => <a key={to} href={`#/${to}`} aria-current={here === to ? 'page' : undefined}>{label}</a>)}</nav>}
       {say && route.path[0] !== 'o' && !(place === 'learn' && route.path.length > 1) && <CubeSay text={say} />}
       {/* one screen, one object on one cluster: a new key drops everything the previous screen held */}
-      <Suspense fallback={<div className="page"><Loading /></div>}><Boundary key={`${session.config.id}|${here}`} lesson={route.path[0] === 'learn' && route.path.length === 2 ? route.path[1] : undefined}>{page}</Boundary></Suspense>
+      <Boundary key={`${session.config.id}|${here}`} lesson={route.path[0] === 'learn' && route.path.length === 2 ? route.path[1] : undefined}>{page}</Boundary>
       {finding && <Palette onClose={() => setFinding(false)} onGuide={() => setGuide(true)} />}
       {guide && session.connected && <Guide onClose={() => setGuide(false)} />}
       {modeAsk && (

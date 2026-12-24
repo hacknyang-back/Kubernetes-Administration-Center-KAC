@@ -16,9 +16,10 @@ export function buildNetwork(s: Record<string, any[]>, opt: { clusterDomain?: st
   const pods = s.pods ?? []; const nodes = s.nodes ?? []; const policies = s.networkpolicies ?? [];
   const domain = opt.clusterDomain ?? null;
 
+  const podsOn = Map.groupBy(pods, (p) => p.spec?.nodeName);
   const nodeLayer = nodes.map((n) => {
     const addr = (t: string) => (n.status?.addresses ?? []).filter((a: any) => a.type === t).map((a: any) => a.address);
-    const onNode = pods.filter((p) => p.spec?.nodeName === n.metadata.name && !p.spec?.hostNetwork && p.status?.podIP);
+    const onNode = (podsOn.get(n.metadata.name) ?? []).filter((p) => !p.spec?.hostNetwork && p.status?.podIP);
     const ranges = [...new Set(onNode.flatMap((p) => (p.status.podIPs ?? [{ ip: p.status.podIP }]).map((x: any) => prefix24(x.ip))))];
     const ready = (n.status?.conditions ?? []).find((c: any) => c.type === 'Ready')?.status === 'True';
     return {
@@ -26,7 +27,7 @@ export function buildNetwork(s: Record<string, any[]>, opt: { clusterDomain?: st
       internalIP: obs(addr('InternalIP'), 'node.status.addresses'), externalIP: obs(addr('ExternalIP'), 'node.status.addresses'), hostname: obs(addr('Hostname'), 'node.status.addresses'),
       podCIDRs: n.spec?.podCIDRs?.length ? obs(n.spec.podCIDRs as string[], 'node.spec.podCIDRs') : { value: [] as string[], source: 'unknown' as const, from: 'node.spec.podCIDRs 비어 있음 (CNI IPAM이 별도 관리할 수 있음)' },
       observedPodRanges: der(ranges, '이 노드의 Pod IP 분포로 계산한 대역(실제 할당 단위와 다를 수 있음)'),
-      podCount: pods.filter((p) => p.spec?.nodeName === n.metadata.name).length,
+      podCount: podsOn.get(n.metadata.name)?.length ?? 0,
     };
   });
 
@@ -42,11 +43,11 @@ export function buildNetwork(s: Record<string, any[]>, opt: { clusterDomain?: st
     };
   });
 
-  const slices = s.endpointslices ?? [];
+  const slicesOf = Map.groupBy(s.endpointslices ?? [], (e) => `${e.metadata.namespace}/${e.metadata.labels?.['kubernetes.io/service-name']}`);
   const serviceLayer = (s.services ?? []).map((svc) => {
     const sp = svc.spec ?? {}; const ns = svc.metadata.namespace; const name = svc.metadata.name;
     const headless = sp.clusterIP === 'None';
-    const mine = slices.filter((e) => e.metadata.namespace === ns && e.metadata.labels?.['kubernetes.io/service-name'] === name);
+    const mine = slicesOf.get(`${ns}/${name}`) ?? [];
     const endpoints = mine.flatMap((e) => (e.endpoints ?? []).map((ep: any) => ({
       addresses: ep.addresses, pod: ep.targetRef?.kind === 'Pod' ? ep.targetRef.name : null, node: ep.nodeName ?? null, zone: ep.zone ?? null,
       ready: ep.conditions?.ready !== false, serving: ep.conditions?.serving !== false, terminating: !!ep.conditions?.terminating,

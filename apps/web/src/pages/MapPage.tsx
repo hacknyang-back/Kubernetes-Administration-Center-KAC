@@ -4,11 +4,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { Server, Route, Play, RotateCcw, ExternalLink, Share2, School, Wrench, ListTree } from 'lucide-react';
 import { useApp, useFetch, useSlowly } from '../lib/state.tsx';
 import { api, post } from '../lib/api.ts';
-import { Card, ErrorBox, Loading, Health, Src, SourceLegend, Learn, Unread } from '../components/ui.tsx';
+import { Card, ErrorBox, Loading, PickFrom, Health, Src, SourceLegend, Learn, Unread } from '../components/ui.tsx';
 import { ClusterMap, MapLegend } from '../components/ClusterMap.tsx';
 import { CubeSay } from '../components/Cube.tsx';
 import { mapOfNetwork, placeProblems, sayMap, type MapPod } from '../../../../packages/core/cluster-map.ts';
-import { lessonForRule } from '../../../../packages/core/lessons.ts';
+import { lessonForRule } from '../../../../packages/core/lesson-links.ts';
 import { KINDS } from '../../../../packages/core/kinds.ts';
 
 type NetPod = { name: string; namespace: string; node: string | null; status: string; health: string; role: string; owner: string | null; restarts: number; ips: { value: string[] }; hostNetwork: boolean; ingressIsolated: boolean; egressIsolated: boolean; policies: { value: string[] } };
@@ -71,8 +71,8 @@ export function MapPage({ q, tracing = false }: { q: URLSearchParams; tracing?: 
 
           <div className="stack">
             {tracing && <Card title={<div className="row"><Route size={16} /><h3>트래픽 따라가기</h3><Src s="derived" /></div>}>
-              <label className="f small">출발 Pod<select className="input mono" value={src} onChange={(e) => setSrc(e.target.value)}><option value="">선택…</option>{pods.filter((p) => p.ips.value.length).map((p) => <option key={p.namespace + p.name} value={`${p.namespace}/${p.name}`}>{p.namespace}/{p.name}</option>)}</select></label>
-              <label className="f small">대상 Service<select className="input mono" value={svc} onChange={(e) => setSvc(e.target.value)}><option value="">선택…</option>{(data.services ?? []).map((s: any) => <option key={s.namespace + s.name} value={`${s.namespace}/${s.name}`}>{s.namespace}/{s.name}</option>)}</select></label>
+              <label className="f small">출발 Pod<PickFrom value={src} onChange={setSrc} options={pods.filter((p) => p.ips.value.length).map((p) => `${p.namespace}/${p.name}`)} /></label>
+              <label className="f small">대상 Service<PickFrom value={svc} onChange={setSvc} options={(data.services ?? []).map((s: any) => `${s.namespace}/${s.name}`)} /></label>
               <div className="row" style={{ marginTop: 6 }}><button className="btn primary sm" disabled={!src || !svc} onClick={() => runTrace()}><Play />따라가기</button>{trace && <button className="btn sm" onClick={() => setHop(0)}><RotateCcw />다시</button>}</div>
               <ErrorBox error={terr} what="경로 계산" />
               {trace && <>

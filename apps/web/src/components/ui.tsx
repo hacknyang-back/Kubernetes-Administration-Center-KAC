@@ -63,6 +63,20 @@ export function Unread({ lists }: { lists?: Record<string, string> }) {
   return <div className="alert info" role="status"><HelpCircle /><div className="small"><b>일부 확인 못 함 · Partly unknown</b> — 읽지 못한 목록에 달린 결과는 빼거나 미확인으로 표시합니다: {l.map(([k, v]) => `${k}(${WHY[v] ?? '조회 실패 · failed'})`).join(', ')}</div></div>;
 }
 
+/** The first `step` of a long list, and a button for the next ones: a page with thousands of cards helps nobody. */
+export function More<T>({ items, step, children, what = '' }: { items: T[]; step: number; children: (shown: T[]) => ReactNode; what?: string }) {
+  const [n, setN] = useState(step);
+  return <>{children(items.slice(0, n))}{items.length > n && <button type="button" className="btn sm more" onClick={() => setN(n + step * 4)}>{what}{what && ' '}{(items.length - n).toLocaleString()}개 더 보기</button>}</>;
+}
+
+/** A choice from a long list: past `max` entries a search box narrows it, because thousands of options are slow and cannot be read. */
+export function PickFrom({ options, value, onChange, max = 200, ...rest }: { options: string[]; value: string; onChange: (v: string) => void; max?: number; 'aria-label'?: string; first?: string }) {
+  const { first = '선택…', ...aria } = rest; const [text, setText] = useState(''); const long = options.length > max;
+  const hit = text ? options.filter((o) => o.includes(text)) : options, shown = hit.slice(0, max); if (value && !shown.includes(value)) shown.unshift(value);
+  return <>{long && <input className="input mono" placeholder={`이름으로 좁히기 (${options.length.toLocaleString()}개)`} aria-label="이름으로 좁히기" value={text} onChange={(e) => setText(e.target.value)} />}
+    <select className="input mono" value={value} onChange={(e) => onChange(e.target.value)} {...aria}><option value="">{first}</option>{shown.map((o) => <option key={o} value={o}>{o}</option>)}{hit.length > max && <option disabled>… 외 {(hit.length - max).toLocaleString()}개</option>}</select></>;
+}
+
 export const Loading = ({ text = '불러오는 중…' }: { text?: string }) => <div className="skeleton row"><Loader2 className="spin" size={16} /> {text}</div>;
 
 export function Empty({ title, children, mood = 'calm' }: { title: string; children?: ReactNode; mood?: 'calm' | 'alert' | 'happy' }) {

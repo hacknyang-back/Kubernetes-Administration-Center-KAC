@@ -71,6 +71,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn.primary:hover:not(:disabled) { background: var(--hn-primary-hover); }
 .btn.danger { border-color: var(--err); color: var(--err); }
 .btn.danger.solid { background: var(--err); color: var(--hn-text-inv); }
+.btn.danger:disabled { border-color: var(--border-strong); color: var(--muted); } .btn.danger.solid:disabled { background: var(--surface-3); }
 .btn:disabled, .btn[aria-disabled=true] { opacity: .5; cursor: not-allowed; }
 .btn svg { width: 15px; height: 15px; }
 .btn.sm { padding: 3px 8px; font-size: 12px; }
@@ -98,6 +99,9 @@ label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; co
 table.t { width: 100%; border-collapse: collapse; font-size: 13px; }
 table.t th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 7px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; position: sticky; top: 0; background: var(--surface); }
 table.t td { padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+/* a list scrolls in its own box, so the heads of its columns stay in sight */
+.listbox { overflow: auto; max-height: max(320px, calc(100dvh - 190px)); overscroll-behavior: auto; } .listbox:focus-visible { outline: 2px solid var(--suite); outline-offset: 2px; } .listbox table.t th { z-index: 1; }
+table.t tr.gap, table.t tr.gap:hover { background: none; } .btn.more { align-self: flex-start; margin: 6px 0; }
 table.t tr:hover td { background: var(--surface-2); }
 table.t tr.click { cursor: pointer; }
 .kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 13px; }
@@ -184,6 +188,7 @@ pre.code, .code { background: var(--code-bg); color: var(--code-text); border-ra
 .finding.err { border-left-color: var(--err); } .finding.warn { border-left-color: var(--warn); } .finding.info { border-left-color: var(--info); }
 .ev { font-size: 12.5px; display: flex; gap: 8px; padding: 3px 0; align-items: flex-start; }
 .ev .tg { flex: none; min-width: 64px; }
+.ev.tl .chip { flex: 0 1 auto; max-width: 45%; } @media (max-width: 640px) { .ev.tl { flex-wrap: wrap; border-top: 1px solid var(--border); padding: 7px 0; } .ev.tl .chip { max-width: 100%; } .ev.tl > :last-child { flex: 1 0 100%; } }
 .logbox { background: var(--code-bg); color: var(--code-text); font-family: var(--mono); font-size: 12px; border-radius: var(--r); padding: 10px 12px; height: 420px; overflow: auto; white-space: pre-wrap; }
 @keyframes spin { to { transform: rotate(360deg); } } .spin { animation: spin 1s linear infinite; }
 .pod > .mono { flex: 1; min-width: 0; }

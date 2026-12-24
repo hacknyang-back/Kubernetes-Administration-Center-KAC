@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Search, Radio } from 'lucide-react';
 import { useApp, useFetch } from '../lib/state.tsx';
 import { COLUMNS } from '../lib/columns.tsx';
@@ -15,6 +15,21 @@ const SIBLINGS: Record<string, string[]> = {
 };
 const famOf = (g: string) => Object.entries(SIBLINGS).find(([k, v]) => k === g || v.includes(g));
 
+const ALL = 200, SPARE = 12; // SPARE: rows drawn outside the view · up to here every row is drawn (the browser's own search then finds all of them)
+/** The rows inside the box that scrolls, plus a few. The height of the others is kept by one empty row above and one below. */
+function useRows(count: number) {
+  const box = useRef<HTMLDivElement>(null); const [at, setAt] = useState({ top: 0, view: 800, row: 34 }); const many = count > ALL;
+  const read = () => { const b = box.current; if (!b || !many) return; const rows = [...b.querySelectorAll<HTMLElement>('tbody tr:not(.gap)')]; const row = rows.length ? (rows.at(-1)!.getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top) / rows.length : 34;
+    // columns only ever grow: they must not jump while other rows come into view
+    for (const th of b.querySelectorAll<HTMLElement>('th')) th.style.minWidth = `${Math.max(parseFloat(th.style.minWidth) || 0, Math.floor(th.offsetWidth))}px`;
+    setAt((was) => { const next = { top: Math.round(b.scrollTop), view: b.clientHeight, row: Math.abs(row - was.row) > 1 ? row : was.row }; return next.top === was.top && next.view === was.view && next.row === was.row ? was : next; }); };
+  useLayoutEffect(read, [count, many]);
+  useLayoutEffect(() => { const b = box.current; if (!b || !many) return; const o = new ResizeObserver(read); o.observe(b); return () => o.disconnect(); }, [many]);
+  if (!many) return { box, from: 0, to: count, above: 0, below: 0, onScroll: undefined };
+  const from = Math.max(0, Math.min(count - 1, Math.floor(at.top / at.row)) - SPARE), to = Math.min(count, from + Math.ceil(at.view / at.row) + 2 * SPARE);
+  return { box, from, to, above: Math.round(from * at.row), below: Math.round((count - to) * at.row), onScroll: read };
+}
+
 export function ResourceList({ gvr, q }: { gvr: string; q: URLSearchParams }) {
   const app = useApp();
   const [g, v, res] = gvr.split('/');
@@ -25,7 +40,10 @@ export function ResourceList({ gvr, q }: { gvr: string; q: URLSearchParams }) {
   const path = `/list?gvr=${encodeURIComponent(gvr)}${ns ? `&namespace=${encodeURIComponent(ns)}` : ''}${sel ? `&labelSelector=${encodeURIComponent(sel)}` : ''}`;
   const { data, error, loading, live } = useFetch<any>(path, [], { gvr, namespace: ns || undefined });
   const fam = famOf(gvr);
-  const items = (data?.items ?? []).filter((o: any) => !filter || o.metadata.name.includes(filter)).sort((a: any, b: any) => (a.metadata.namespace ?? '').localeCompare(b.metadata.namespace ?? '') || a.metadata.name.localeCompare(b.metadata.name));
+  const sorted = useMemo(() => { const by = new Intl.Collator().compare; return [...(data?.items ?? [])].sort((a: any, b: any) => by(a.metadata.namespace ?? '', b.metadata.namespace ?? '') || by(a.metadata.name, b.metadata.name)); }, [data]);
+  const text = useDeferredValue(filter); // typing stays quick, the list follows
+  const items = useMemo(() => (text ? sorted.filter((o: any) => o.metadata.name.includes(text)) : sorted), [sorted, text]);
+  const win = useRows(items.length);
   const cols = COLUMNS[kd?.kind ?? data?.resource?.kind] ?? [];
   const kind = kd?.kind ?? data?.resource?.kind ?? res;
   const namespaced = data?.resource?.namespaced ?? kd?.namespaced ?? true;
@@ -52,16 +70,16 @@ export function ResourceList({ gvr, q }: { gvr: string; q: URLSearchParams }) {
       {loading && !data && <Loading />}
       {data && !items.length && <div className="card"><Empty title={`${kind}이(가) 없습니다`}>{ns ? `네임스페이스 ${ns}` : '전체'}{sel ? ` · 셀렉터 ${sel}` : ''}</Empty></div>}
       {items.length > 0 && (
-        <div className="card" style={{ overflow: 'auto' }}>
-          <table className="t"><thead><tr><th>이름</th>{namespaced && !ns && <th>네임스페이스</th>}{cols.map((c) => <th key={c.h}>{c.h}</th>)}<th>생성</th></tr></thead>
-            <tbody>{items.map((o: any) => (
-              <tr key={o.metadata.uid ?? o.metadata.name} className="click" onClick={() => (location.hash = `#/o/${gvr}/${o.metadata.namespace ?? '_'}/${encodeURIComponent(o.metadata.name)}`)}>
+        <div className="card listbox" ref={win.box} onScroll={win.onScroll} tabIndex={0} role="region" aria-label={`${kind} 목록`}>
+          <table className="t" aria-rowcount={items.length + 1}><thead><tr><th>이름</th>{namespaced && !ns && <th>네임스페이스</th>}{cols.map((c) => <th key={c.h}>{c.h}</th>)}<th>생성</th></tr></thead>
+            <tbody>{win.above > 0 && <tr className="gap" aria-hidden style={{ height: win.above }} />}{items.slice(win.from, win.to).map((o: any, i) => (
+              <tr key={o.metadata.uid ?? o.metadata.name} aria-rowindex={win.from + i + 2} className="click" onClick={() => (location.hash = `#/o/${gvr}/${o.metadata.namespace ?? '_'}/${encodeURIComponent(o.metadata.name)}`)}>
                 <td className="mono" style={{ fontWeight: 600 }}><a href={`#/o/${gvr}/${o.metadata.namespace ?? '_'}/${encodeURIComponent(o.metadata.name)}`} onClick={(e) => e.stopPropagation()}>{o.metadata.name}</a></td>
                 {namespaced && !ns && <td className="mono small">{o.metadata.namespace}</td>}
                 {cols.map((c) => <td key={c.h} className={c.mono ? 'mono small' : ''}>{c.f(o)}</td>)}
                 <td className="small muted nowrap">{age(o.metadata.creationTimestamp)}</td>
               </tr>
-            ))}</tbody>
+            ))}{win.below > 0 && <tr className="gap" aria-hidden style={{ height: win.below }} />}</tbody>
           </table>
         </div>
       )}

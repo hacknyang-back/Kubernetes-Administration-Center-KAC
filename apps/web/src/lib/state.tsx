@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { signed } from './key.ts';
 import { api, post, ApiError, clusterParam, showCluster, whenStale } from './api.ts';
 
 export type Session = { connected: boolean; sample: boolean; mode: 'read' | 'admin'; config: { id: string | null; source: string | null; current: string | null; server: string | null; contexts: { name: string; cluster: string; namespace: string | null }[]; error: string | null }; version: any; user: { username: string; groups?: string[] } | null; error: string | null };
@@ -94,11 +95,11 @@ export function useFetch<T = any>(path: string | null, deps: any[] = [], watch?:
   const [failed, setFailed] = useState<{ path: string; error: ApiError } | null>(null);
   const [loading, setLoading] = useState(false);
   const [tick, setTick] = useState(0);
-  const [live, setLive] = useState(false); const busy = useRef(false);
+  const [live, setLive] = useState(false); const busy = useRef(false); const took = useRef(0);
   useEffect(() => {
     if (!path) return;
-    const ac = new AbortController(); setLoading(true); busy.current = true;
-    api<T>(path, { signal: ac.signal }).then((d) => { setGot({ path, data: d, at: new Date().toISOString() }); setFailed(null); }).catch((e) => { if (e.name !== 'AbortError') { e.retry = () => setTick((x) => x + 1); setFailed({ path, error: e }); } }).finally(() => { if (!ac.signal.aborted) { setLoading(false); busy.current = false; } });
+    const ac = new AbortController(); setLoading(true); busy.current = true; const asked = Date.now();
+    api<T>(path, { signal: ac.signal }).then((d) => { setGot({ path, data: d, at: new Date().toISOString() }); setFailed(null); }).catch((e) => { if (e.name !== 'AbortError') { e.retry = () => setTick((x) => x + 1); setFailed({ path, error: e }); } }).finally(() => { if (!ac.signal.aborted) { setLoading(false); busy.current = false; took.current = Date.now() - asked; } });
     return () => ac.abort();
   }, [path, tick, ...deps]);
   const visible = useVisible(); const synced = useRef('');
@@ -107,9 +108,9 @@ export function useFetch<T = any>(path: string | null, deps: any[] = [], watch?:
     if (!watch || !visible) return missed(); // a hidden tab gives its connection back: a browser opens only six per server
     let es: EventSource, soon: any, again: any, since = 0;
     const refresh = () => { if (busy.current) { soon = setTimeout(refresh, 200); return; } since = 0; setTick((x) => x + 1); }; // never cancel a slow answer by asking again
-    const changed = () => { since ||= Date.now(); clearTimeout(soon); soon = setTimeout(refresh, Math.max(0, Math.min(400, since + 2000 - Date.now()))); }; // changes that keep coming: every 2 s at the latest
+    const changed = () => { since ||= Date.now(); clearTimeout(soon); soon = setTimeout(refresh, Math.max(0, Math.min(400 + 2 * took.current, since + Math.max(2000, 5 * took.current) - Date.now()))); }; // changes that keep coming: every 2 s at the latest, or a fifth of the time when one answer takes long
     const connect = () => {
-      es = new EventSource(`/api/watch?gvr=${encodeURIComponent(watch.gvr)}${watch.namespace ? `&namespace=${encodeURIComponent(watch.namespace)}` : ''}${clusterParam()}`);
+      es = new EventSource(signed(`/api/watch?gvr=${encodeURIComponent(watch.gvr)}${watch.namespace ? `&namespace=${encodeURIComponent(watch.namespace)}` : ''}${clusterParam()}`));
       es.onmessage = (m) => {
         const ev = JSON.parse(m.data);
         if (ev.type === 'ERROR') missed();
@@ -118,7 +119,7 @@ export function useFetch<T = any>(path: string | null, deps: any[] = [], watch?:
         if (ev.type === 'RESYNC' && synced.current !== key) { synced.current = key; return; }
         changed();
       };
-      es.onerror = () => { missed(); setLive(false); if (es.readyState === EventSource.CLOSED) again = setTimeout(connect, 5000); }; // the browser itself retries only a lost connection, not an error answer
+      es.onerror = () => { missed(); setLive(false); const refused = es.readyState === EventSource.CLOSED; es.close(); clearTimeout(again); again = setTimeout(connect, refused ? 5000 : 2000); }; // not left to the browser: it would ask again with the old proof
     };
     connect();
     return () => { es.close(); clearTimeout(soon); clearTimeout(again); setLive(false); };
