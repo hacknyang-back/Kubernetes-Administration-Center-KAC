@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { resolve } from 'node:path';
+import { kacAddress } from '../server/lib/address.ts';
 
 // Dev: web on 5174 (DAC uses 5173), API proxied to the KAC server.
-const target = `http://127.0.0.1:${process.env.KAC_PORT || 8003}`;
+const target = `http://${kacAddress().host}:${process.env.KAC_PORT || 8003}`;
 export default defineConfig({
   root: resolve(import.meta.dirname),
   plugins: [react()],
