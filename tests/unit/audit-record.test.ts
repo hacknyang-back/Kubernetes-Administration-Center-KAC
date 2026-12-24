@@ -56,6 +56,11 @@ describe('no secrets in the record', () => {
     await post('/context', { context: 'a' }); await admin(); const r = await post('/action/cordon', { name: 'worker-1', on: true }); expect(r.statusCode).toBeGreaterThanOrEqual(400);
     expect(await last('cordon')).toMatchObject({ result: 'error' }); expect(file()).not.toContain('hunter2-I');
   });
+  it('a login tool that prints a token instead of JSON: neither recorded nor shown', async () => {
+    writeFileSync(kc, good(`{ exec: { apiVersion: client.authentication.k8s.io/v1, command: echo, args: ["hunter2-Q"], interactiveMode: Never } }`));
+    await post('/context', { context: 'a' }); await admin(); const r = await post('/action/cordon', { name: 'worker-1', on: true }); expect(r.statusCode).toBe(502); expect(r.json().error).toBe('config');
+    expect(r.body).not.toContain('hunter2'); expect(file()).not.toContain('hunter2-Q');
+  });
   it('a refused change: the reason and the field, not the value the API server quotes', async () => {
     hook = answer(422, { kind: 'Status', reason: 'Invalid', message: 'Pod "q" is invalid: spec.containers[0].env[0].value: Invalid value: "hunter2-J": must be short', details: { causes: [{ reason: 'FieldValueInvalid', field: 'spec.containers[0].env[0].value', message: 'Invalid value: "hunter2-J"' }, { field: 'metadata.annotations[hunter2-J]' }] } });
     const r = await post('/apply', { yaml: pod }); expect(r.body).toContain('hunter2-J'); // the person who typed it sees why
@@ -73,6 +78,11 @@ describe('no secrets in the record', () => {
     hook = answer(200, { kind: 'Secret', metadata: { name: 's', namespace: D } }, { Warning: '299 - "stringData.pin: hunter2-M looks weak"' });
     const r = await post('/apply', { yaml: `apiVersion: v1\nkind: Secret\nmetadata: { name: s, namespace: ${D} }\nstringData: { pin: hunter2-M }\n` }); expect(r.body).toContain('hunter2-M');
     expect((await last('apply')).warnings.join()).toContain('1'); expect(file()).not.toContain('hunter2-M');
+  });
+  it('a warning about another kind: known words of the API server are kept, what a webhook wrote is counted', async () => {
+    hook = answer(200, { kind: 'Pod', metadata: { name: 'q', namespace: D } }, { Warning: ['299 - "would violate PodSecurity \\"restricted:latest\\": hunter2-N"', '299 - "policy/v1beta1 PodDisruptionBudget is deprecated in v1.21+, unavailable in v1.25+; hunter2-O"', '299 - "env DB_PASSWORD=hunter2-P is a plain value"'] });
+    const r = await post('/apply', { yaml: pod }); expect(r.body).toContain('hunter2-P'); // the person who applied it sees all of it
+    expect((await last('apply')).warnings).toEqual(['would violate PodSecurity "restricted:latest"', 'policy/v1beta1 PodDisruptionBudget is deprecated in v1.21+, unavailable in v1.25+', '경고 1개 (내용은 기록하지 않음 · warnings not logged)']); expect(file()).not.toMatch(/hunter2-[NOP]/);
   });
 });
 

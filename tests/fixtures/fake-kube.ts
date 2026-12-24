@@ -35,7 +35,7 @@ export function startFake(port = 0, opts: { readonly?: boolean; intercept?: (met
   const list = (r: Res) => (r.group === '' && r.resource === 'events' ? [] : (store[keyOf(r)] ??= []));
 
   const server = http.createServer(async (req, res) => {
-    const u = new URL(req.url!, 'http://x'); const p = u.pathname.replace(/\/$/, '') || '/';
+    const u = new URL(req.url!, 'http://x'); const p = decodeURIComponent(u.pathname).replace(/\/$/, '') || '/'; // decoded before it is split, as net/http does
     const chunks: Buffer[] = []; for await (const ch of req) chunks.push(ch as Buffer);
     const raw = Buffer.concat(chunks).toString('utf8'); const body = raw ? JSON.parse(raw) : null;
     const send = (code: number, o: any, headers: Record<string, string> = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', ...headers }); res.end(JSON.stringify(o)); };

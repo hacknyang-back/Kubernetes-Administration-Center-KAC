@@ -9,7 +9,7 @@ import { kreq, kget, kstream, KubeError, loadConfig, configInfo, connected, pinC
 import { discover, resourcePath, type ApiResource } from '../lib/discovery.ts';
 import { snapshot, listEvents, findResource } from '../lib/snapshot.ts';
 import { audit, readAudit, getMode, setMode } from '../lib/store.ts';
-import { commandShape, failure, ref } from '../lib/record.ts';
+import { commandShape, failure, ref, warningsKept } from '../lib/record.ts';
 import { execOnce, probeScript, parseProbe, startForward, stopForward, stopAllForwards, listForwards } from '../lib/stream.ts';
 import { analyzeCluster, detectClusterDomain, detectKubeProxy } from '../../../packages/core/cluster.ts';
 import { tracePath } from '../../../packages/core/trace.ts';
@@ -26,12 +26,23 @@ import { rbacGraph } from '../../../packages/core/rbac.ts';
 
 const SYSTEM_NS = new Set(['kube-system', 'kube-public', 'kube-node-lease']);
 const RBAC_KINDS = new Set(['Role', 'ClusterRole', 'RoleBinding', 'ClusterRoleBinding']);
-/** One name inside an API path. */
-const seg = (x: any) => encodeURIComponent(String(x ?? ''));
 const MASK = (n: number) => `<masked: ${n} bytes>`;
 
 // ── helpers
 class HttpError extends Error { statusCode: number; code: string; extra?: object; constructor(s: number, code: string, msg: string, extra?: object) { super(msg); this.statusCode = s; this.code = code; this.extra = extra; } }
+
+/** A name that has to be there. Without one the path of an object is the path of its whole list. */
+function need(x: any, what = 'name'): string {
+  if (typeof x !== 'string' || !x) throw new HttpError(422, 'invalid', `${what}이(가) 필요합니다. (${what} required)`);
+  return x;
+}
+/** One name inside an API path. */
+const seg = (x: any, what?: string) => encodeURIComponent(need(x, what));
+/** These fields name something. A list such as ["kube-system"] reads like its text inside a path but is not equal to it in a check. */
+const NAMES = ['gvr', 'namespace', 'name', 'container', 'key', 'node', 'focus'];
+function namesAreText(...parts: any[]) {
+  for (const p of parts) for (const k of NAMES) if (p?.[k] != null && typeof p[k] !== 'string') throw new HttpError(400, 'bad_name', `${k}은(는) 문자열이어야 합니다. (${k} must be text)`);
+}
 
 async function gvr(q: any): Promise<ApiResource> {
   const [g, version, resource] = String(q.gvr ?? '').split('/');
@@ -43,11 +54,15 @@ async function gvr(q: any): Promise<ApiResource> {
   return r;
 }
 
+/** Annotations of a Secret whose values are names or settings by definition. Any other may hold a copy of the Secret: deploy tools keep the
+ *  manifest they applied in an annotation of their own, so a list of the tools known today would miss the next one. */
+const PLAIN_NOTES = new Set(['kubernetes.io/service-account.name', 'kubernetes.io/service-account.uid', 'meta.helm.sh/release-name', 'meta.helm.sh/release-namespace', 'helm.sh/resource-policy', 'argocd.argoproj.io/tracking-id',
+  'cert-manager.io/certificate-name', 'cert-manager.io/issuer-name', 'cert-manager.io/issuer-kind', 'cert-manager.io/issuer-group', 'cert-manager.io/common-name', 'cert-manager.io/alt-names']);
 export function maskSecret(o: any) {
   if (o?.kind !== 'Secret') return o;
   const c = { ...o, data: Object.fromEntries(Object.entries(o.data ?? {}).map(([k, v]) => [k, MASK(Buffer.from(String(v), 'base64').length)])) };
   if (o.stringData) c.stringData = Object.fromEntries(Object.keys(o.stringData).map((k) => [k, MASK(0)]));
-  if (c.metadata?.annotations?.['kubectl.kubernetes.io/last-applied-configuration']) c.metadata = { ...c.metadata, annotations: { ...c.metadata.annotations, 'kubectl.kubernetes.io/last-applied-configuration': '<masked>' } };
+  if (c.metadata?.annotations) c.metadata = { ...c.metadata, annotations: Object.fromEntries(Object.entries(c.metadata.annotations).map(([k, v]) => [k, PLAIN_NOTES.has(k) ? v : MASK(Buffer.byteLength(String(v)))])) };
   return c;
 }
 const maskList = (r: ApiResource, items: any[]) => (r.kind === 'Secret' ? items.map((i) => maskSecret({ ...i, kind: 'Secret' })) : items);
@@ -70,7 +85,7 @@ function mayChange(o: Pick<MutateOpts, 'target' | 'dryRun' | 'confirmNeeded' | '
 }
 async function mutate(o: MutateOpts) {
   mayChange(o);
-  if (identity.get() === undefined) await whoami(); // e.g. right after a cluster switch
+  if (identity.get() === undefined) { await whoami(); mayChange(o); } // e.g. right after a cluster switch · read-only mode may have come back meanwhile
   const base = { action: o.action, target: o.target, dryRun: !!o.dryRun, identity: identity.get(), context: configInfo().current };
   const id = o.dryRun ? undefined : randomUUID().slice(0, 8);
   const secret = o.target.startsWith('Secret ');
@@ -78,9 +93,16 @@ async function mutate(o: MutateOpts) {
   let r: any;
   try { r = await o.fn(); }
   catch (e: any) { audit({ id, ...base, result: 'error', status: e.status ?? e.statusCode, message: failure(e, secret) }); throw e; }
-  lost.push(audit({ id, ...base, ...(o.outcome?.(r) ?? { result: 'ok' }), warnings: secret && r?.warnings?.length ? [`경고 ${r.warnings.length}개 (내용은 기록하지 않음 · warnings not logged)`] : r?.warnings }));
+  lost.push(audit({ id, ...base, ...(o.outcome?.(r) ?? { result: 'ok' }), warnings: warningsKept(r?.warnings, secret) }));
   const why = lost.find(Boolean);
   return why ? { ...r, warnings: [...(r?.warnings ?? []), `KAC: 작업은 실행됐지만 감사 기록을 쓰지 못했습니다 (audit log not written): ${why}`] } : r;
+}
+
+/** Closes every port-forward and records each, as if it had been stopped by hand. */
+function closeForwards(why: string) {
+  const open = listForwards(); stopAllForwards();
+  for (const f of open) audit({ action: 'pod.portforward.stop', target: f.id, result: 'ok', message: why, identity: identity.get(), context: configInfo().current });
+  return open.length;
 }
 
 const impactConfirm = (r: ApiResource, ns: string | null | undefined, name: string, always = false) =>
@@ -119,6 +141,7 @@ export async function apiRoutes(app: FastifyInstance) {
     const status = err.statusCode ?? 500;
     reply.code(status).send({ error: err.code ?? 'error', message: err.message, ...err.extra });
   });
+  app.addHook('preHandler', (req: any, _reply, done) => { try { namesAreText(req.query, req.body, req.body?.src, req.body?.dst); done(); } catch (e: any) { done(e); } });
   // The view says which cluster it shows (query for EventSource, which cannot send headers); the whole request then stays on it.
   app.addHook('preHandler', (req: any, _reply, done) => pinCluster(() => {
     const shown = req.headers['x-kac-cluster'] ?? req.query?.cluster;
@@ -139,14 +162,15 @@ export async function apiRoutes(app: FastifyInstance) {
     const context = req.body?.context ?? undefined;
     if (context !== undefined && typeof context !== 'string') throw new HttpError(400, 'bad_context', 'context는 문자열이어야 합니다 (context must be text)');
     const r = loadConfig(context);
-    if (r.ok) { setMode('read'); stopAllForwards(); }
+    if (r.ok) { setMode('read'); closeForwards('context.switch'); }
     audit({ action: 'context.switch', target: context || '(default)', result: r.ok ? 'ok' : 'error', message: r.error ?? undefined });
     return r;
   });
   app.post('/mode', async (req: any) => {
     const m = req.body?.mode === 'admin' ? 'admin' : 'read';
-    setMode(m); audit({ action: 'mode.' + m, target: 'kac', result: 'ok', identity: identity.get(), context: configInfo().current });
-    return { mode: m };
+    setMode(m); const closed = m === 'read' ? closeForwards('mode.read') : 0; // forwards belong to admin mode
+    audit({ action: 'mode.' + m, target: 'kac', result: 'ok', identity: identity.get(), context: configInfo().current });
+    return { mode: m, closed };
   });
 
   app.get('/refs', async () => REFS);
@@ -182,7 +206,10 @@ export async function apiRoutes(app: FastifyInstance) {
   });
   app.get('/object', async (req: any) => {
     const r = await gvr(req.query);
-    const obj = maskSecret({ ...(await kget(resourcePath(r, req.query.namespace, req.query.name))), kind: r.kind });
+    const got = await kget(resourcePath(r, req.query.namespace, need(req.query.name)));
+    // what is masked depends on the kind, so an answer of another kind (a list, another object) is not shown under this name
+    if (got?.kind && got.kind !== r.kind) throw new HttpError(502, 'wrong_kind', `${r.kind}을(를) 요청했는데 API 서버가 ${got.kind}을(를) 보냈습니다. (unexpected kind)`);
+    const obj = maskSecret({ ...got, kind: r.kind });
     const unread: Record<string, string> = {};
     const events = eventsFor(await listEvents(r.namespaced ? req.query.namespace : null, unread), r.kind, obj);
     return { resource: r, object: obj, events, eventsUnread: unread.events, kubectl: kubectlFor('get', { kind: r.kind, name: req.query.name, namespace: req.query.namespace }) };
@@ -190,7 +217,7 @@ export async function apiRoutes(app: FastifyInstance) {
   // Revealing a Secret value is an explicit, audited action; the value itself is never logged.
   app.post('/secret/reveal', async (req: any) => {
     const { namespace, name, key } = req.body ?? {};
-    const s = await kget(`/api/v1/namespaces/${encodeURIComponent(namespace)}/secrets/${encodeURIComponent(name)}`);
+    const s = await kget(`/api/v1/namespaces/${seg(namespace, 'namespace')}/secrets/${seg(name)}`); need(key, 'key');
     if (!Object.hasOwn(s.data ?? {}, key)) throw new HttpError(404, 'not_found', `키 ${key}가 없습니다.`);
     if (identity.get() === undefined) await whoami();
     const lost = audit({ action: 'secret.reveal', target: `${ref('Secret', namespace, name)} key=${JSON.stringify(key).slice(1, -1)}`, result: 'ok', identity: identity.get(), context: configInfo().current });
@@ -300,14 +327,15 @@ export async function apiRoutes(app: FastifyInstance) {
     // check every document first: nothing is written when one of them cannot be sent, and all names are asked for at once
     const plan = objs.map((o) => {
       if (!o.apiVersion || !o.kind || !o.metadata?.name) throw new HttpError(422, 'invalid', 'apiVersion, kind, metadata.name이 필요합니다.');
+      if (typeof o.metadata.name !== 'string' || (o.metadata.namespace != null && typeof o.metadata.namespace !== 'string')) throw new HttpError(422, 'invalid', 'metadata.name과 metadata.namespace는 문자열이어야 합니다. 숫자로 된 이름은 따옴표로 감싸세요. (must be text)');
       const [g, v] = o.apiVersion.includes('/') ? o.apiVersion.split('/') : ['', o.apiVersion];
       const r = d.resources.find((x) => x.group === g && x.kind === o.kind && x.version === v) ?? d.resources.find((x) => x.group === g && x.kind === o.kind);
       if (!r && d.failed.includes(g)) throw new HttpError(503, 'discovery_failed', `API 그룹 ${g}의 목록을 읽지 못했습니다 (discovery failed). 잠시 뒤 다시 시도하세요.`);
       if (!r) throw new HttpError(404, 'not_served', `${o.apiVersion} ${o.kind}를 이 클러스터가 제공하지 않습니다.`);
-      if (o.kind === 'Secret' && JSON.stringify(o.data ?? {}).includes('<masked')) throw new HttpError(422, 'masked_secret', '마스킹된 Secret 값(<masked…>)이 포함되어 있습니다. 실제 값을 입력하거나 data 필드를 지우세요.');
+      if (o.kind === 'Secret' && JSON.stringify([o.data, o.stringData, o.metadata.annotations]).includes('<masked')) throw new HttpError(422, 'masked_secret', '마스킹된 Secret 값(<masked…>)이 포함되어 있습니다. 실제 값을 입력하거나 그 줄을 지우세요 (data, stringData, annotations). KAC로 적용했던 줄을 지우면 그 값은 클러스터에서도 지워지니 먼저 dry-run의 diff를 보세요. (a removed line that KAC applied is removed from the cluster too)');
       const ns = r.namespaced ? (o.metadata.namespace ?? req.body.namespace ?? 'default') : null;
       if (ns) o.metadata.namespace = ns;
-      return { o, r, ns, path: resourcePath(r, ns, o.metadata.name), target: ref(o.kind, ns, o.metadata.name), name: impactConfirm(r, ns, o.metadata.name) };
+      return { o, r, ns, path: resourcePath(r, ns, o.metadata.name), target: ref(o.kind, ns, o.metadata.name), name: impactConfirm(r, ns, o.metadata.name, o.spec?.replicas === 0) };
     });
     const risky = plan.filter((p) => p.name);
     mayChange({ dryRun, target: (risky.length ? risky : plan).map((p) => p.target).join(', '), confirmNeeded: [...new Set(risky.map((p) => p.name))].join(', ') || null, confirm: req.body.confirm });
@@ -343,14 +371,14 @@ export async function apiRoutes(app: FastifyInstance) {
 
   app.post('/action/scale', async (req: any) => {
     const r = await gvr(req.body); const { namespace, name, replicas, dryRun, confirm } = req.body;
-    if (!Number.isInteger(replicas) || replicas < 0) throw new HttpError(422, 'invalid', 'replicas는 0 이상의 정수여야 합니다.');
+    need(name); if (!Number.isInteger(replicas) || replicas < 0) throw new HttpError(422, 'invalid', 'replicas는 0 이상의 정수여야 합니다.');
     const out = await mutate({ action: 'scale', target: `${ref(r.kind, r.namespaced && namespace, name)} → ${replicas}`, dryRun, confirmNeeded: replicas === 0 ? name : impactConfirm(r, namespace, name), confirm,
       fn: () => kreq({ method: 'PATCH', path: resourcePath(r, namespace, name) + '/scale', body: { spec: { replicas } }, contentType: 'application/merge-patch+json', query: { fieldManager: FIELD_MANAGER, dryRun: dryRun ? 'All' : undefined } }) });
     return { accepted: true, warnings: out.warnings, kubectl: kubectlFor('scale', { kind: r.kind, name, namespace, replicas }) };
   });
   app.post('/action/restart', async (req: any) => {
     const r = await gvr(req.body); const { namespace, name, dryRun, confirm } = req.body;
-    if (!['Deployment', 'StatefulSet', 'DaemonSet'].includes(r.kind)) throw new HttpError(422, 'unsupported', `${r.kind}는 rollout restart를 지원하지 않습니다.`);
+    need(name); if (!['Deployment', 'StatefulSet', 'DaemonSet'].includes(r.kind)) throw new HttpError(422, 'unsupported', `${r.kind}는 rollout restart를 지원하지 않습니다.`);
     const out = await mutate({ action: 'restart', target: ref(r.kind, r.namespaced && namespace, name), dryRun, confirmNeeded: impactConfirm(r, namespace, name), confirm,
       fn: async () => { if (r.kind === 'Deployment') refusePaused(await kget(resourcePath(r, namespace, name)), '재시작'); return kreq({ method: 'PATCH', path: resourcePath(r, namespace, name), body: restartPatch(), contentType: 'application/strategic-merge-patch+json', query: { fieldManager: FIELD_MANAGER, dryRun: dryRun ? 'All' : undefined } }); } });
     return { accepted: true, warnings: out.warnings, kubectl: kubectlFor('restart', { kind: r.kind, name, namespace }) };
@@ -361,7 +389,7 @@ export async function apiRoutes(app: FastifyInstance) {
     return { revisionHistoryLimit: dep.spec?.revisionHistoryLimit ?? 10, current: +(dep.metadata.annotations?.['deployment.kubernetes.io/revision'] ?? 0), history: deploymentHistory(dep, rss.items).map(({ rs, ...h }) => h) };
   });
   app.post('/action/rollback', async (req: any) => {
-    const { namespace, name, revision, dryRun, confirm } = req.body;
+    const { namespace, name, revision, dryRun, confirm } = req.body; need(namespace, 'namespace'); need(name);
     if (revision && !(Number.isInteger(revision) && revision > 0)) throw new HttpError(422, 'invalid', 'revision은 1 이상의 정수여야 합니다. (revision must be a positive integer)');
     const out = await mutate({ action: 'rollback', target: `${ref('Deployment', namespace, name)}${revision ? ` → rev ${revision}` : ''}`, dryRun, outcome: (r) => ({ result: 'ok', message: `rev ${r.revision}` }), confirmNeeded: SYSTEM_NS.has(namespace) ? name : null, confirm, fn: async () => {
       const [dep, rss] = await Promise.all([kget(`/apis/apps/v1/namespaces/${seg(namespace)}/deployments/${seg(name)}`), kget(`/apis/apps/v1/namespaces/${seg(namespace)}/replicasets`)]);
@@ -374,23 +402,23 @@ export async function apiRoutes(app: FastifyInstance) {
   });
 
   app.post('/action/cordon', async (req: any) => {
-    const { name, on, dryRun } = req.body;
+    const { name, on, dryRun } = req.body; need(name);
     const out = await mutate({ action: on ? 'cordon' : 'uncordon', target: ref('Node', null, name), dryRun,
-      fn: () => kreq({ method: 'PATCH', path: `/api/v1/nodes/${encodeURIComponent(name)}`, body: { spec: { unschedulable: on ? true : null } }, contentType: 'application/merge-patch+json', query: { fieldManager: FIELD_MANAGER, dryRun: dryRun ? 'All' : undefined } }) });
+      fn: () => kreq({ method: 'PATCH', path: `/api/v1/nodes/${seg(name)}`, body: { spec: { unschedulable: on ? true : null } }, contentType: 'application/merge-patch+json', query: { fieldManager: FIELD_MANAGER, dryRun: dryRun ? 'All' : undefined } }) });
     return { warnings: out.warnings, kubectl: kubectlFor(on ? 'cordon' : 'uncordon', { kind: 'Node', name }) };
   });
   app.post('/drain/plan', async (req: any) => {
-    const { name, opts } = req.body;
+    const { name, opts } = req.body; need(name);
     const [pods, pdbs] = await Promise.all([kget('/api/v1/pods', { fieldSelector: `spec.nodeName=${name}` }), kget('/apis/policy/v1/poddisruptionbudgets')]);
     return { ...planDrain(name, pods.items, pdbs.items, opts as DrainOpts), kubectl: kubectlFor('drain', { kind: 'Node', name, opts }) };
   });
   app.post('/drain', async (req: any) => {
-    const { name, opts, confirm } = req.body;
+    const { name, opts, confirm } = req.body; need(name);
     const made = await mutate({ action: 'drain', target: ref('Node', null, name), confirmNeeded: name, confirm, outcome: drainOutcome, fn: async () => {
       const read = async () => { const [pods, pdbs] = await Promise.all([kget('/api/v1/pods', { fieldSelector: `spec.nodeName=${name}` }), kget('/apis/policy/v1/poddisruptionbudgets')]); return planDrain(name, pods.items, pdbs.items, opts as DrainOpts); };
       const refuse = (n: number, more = '') => { throw new HttpError(409, 'drain_blocked', `진행할 수 없는 Pod ${n}개가 있습니다. 미리보기에서 옵션을 확인하세요.${more}`); };
       const before = await read(); if (before.blocked) refuse(before.blocked);
-      await kreq({ method: 'PATCH', path: `/api/v1/nodes/${encodeURIComponent(name)}`, body: { spec: { unschedulable: true } }, contentType: 'application/merge-patch+json', query: { fieldManager: FIELD_MANAGER } });
+      await kreq({ method: 'PATCH', path: `/api/v1/nodes/${seg(name)}`, body: { spec: { unschedulable: true } }, contentType: 'application/merge-patch+json', query: { fieldManager: FIELD_MANAGER } });
       const cordoned = ' 노드는 이미 cordon되었습니다. (node already cordoned)';
       const plan = await read().catch((e) => { e.message += cordoned; e.note = cordoned; throw e; }); if (plan.blocked) refuse(plan.blocked, cordoned); // a Pod may have been placed until the cordon
       const results: any[] = [];
@@ -438,7 +466,7 @@ export async function apiRoutes(app: FastifyInstance) {
     const { namespace, name, port } = req.body ?? {};
     const p = Number(port); if (!Number.isInteger(p) || p < 1 || p > 65535) throw new HttpError(400, 'bad_port', '포트는 1–65535 정수여야 합니다');
     await runnablePod(namespace, name);
-    return mutate({ action: 'pod.portforward', target: `${ref('Pod', namespace, name)}:${p} → loopback`, fn: () => startForward(namespace, name, p) });
+    return mutate({ action: 'pod.portforward', target: `${ref('Pod', namespace, name)}:${p} → loopback`, confirmNeeded: namespace === 'kube-system' ? name : null, confirm: req.body?.confirm, fn: () => startForward(namespace, name, p) });
   });
   app.post('/portforward/stop', async (req: any) => {
     const id = String(req.body?.id ?? ''), ok = stopForward(id);
@@ -448,7 +476,7 @@ export async function apiRoutes(app: FastifyInstance) {
   app.get('/logs', async (req: any, reply: FastifyReply) => {
     const { namespace, name, container, previous, follow, tailLines } = req.query;
     const left = new AbortController(); reply.raw.on('close', () => left.abort()); // the tab may close before the API server answers
-    const up = await kstream({ signal: left.signal, path: `/api/v1/namespaces/${encodeURIComponent(namespace)}/pods/${encodeURIComponent(name)}/log`, query: { container, previous: previous === '1' ? 'true' : undefined, follow: follow === '1' ? 'true' : undefined, tailLines: tailLines || 500, timestamps: 'true' }, accept: '*/*' });
+    const up = await kstream({ signal: left.signal, path: `/api/v1/namespaces/${seg(namespace, 'namespace')}/pods/${seg(name)}/log`, query: { container, previous: previous === '1' ? 'true' : undefined, follow: follow === '1' ? 'true' : undefined, tailLines: tailLines || 500, timestamps: 'true' }, accept: '*/*' });
     reply.raw.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     pipeline(up, reply.raw, () => {}); // also ends the answer when the API connection dies
     return reply;
@@ -457,7 +485,7 @@ export async function apiRoutes(app: FastifyInstance) {
   app.get('/node-logs', async (req: any) => {
     const { node, query, tailLines, pattern } = req.query;
     try {
-      const r = await kreq({ path: `/api/v1/nodes/${encodeURIComponent(node)}/proxy/logs/`, query: { query: query || 'kubelet', tailLines: tailLines || 300, pattern }, accept: '*/*', timeoutMs: 20000 });
+      const r = await kreq({ path: `/api/v1/nodes/${seg(node, 'node')}/proxy/logs/`, query: { query: query || 'kubelet', tailLines: tailLines || 300, pattern }, accept: '*/*', timeoutMs: 20000 });
       return { ok: true, text: String(r.data), kubectl: kubectlFor('node-logs', { kind: 'Node', name: node, opts: { query } }) };
     } catch (e: any) {
       return { ok: false, error: e.kind ?? 'error', status: e.status, message: e.message, kubectl: kubectlFor('node-logs', { kind: 'Node', name: node, opts: { query } }),

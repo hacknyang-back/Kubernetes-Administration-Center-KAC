@@ -5,6 +5,7 @@ import { Writable, PassThrough } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { Exec, PortForward } from '@kubernetes/client-node';
 import { clusterIsLive, credentials, kubeConfig } from './kube.ts';
+import { forwardHosts, kacAddress } from './address.ts';
 
 export type ExecResult = { stdout: string; stderr: string; exitCode: number | null; status: string; message?: string; truncated: boolean; ms: number };
 const CAP = 64 * 1024;
@@ -33,7 +34,7 @@ const wsError = (e: any) => String(e?.message ?? e).replace(/^Unexpected server 
 
 /** TCP/HTTP reachability from inside a pod, using whatever tool its image has. Never installs anything. */
 export function probeScript(host: string, port: number) {
-  if (!/^[a-zA-Z0-9.\-:]+$/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error('host 또는 port 형식이 잘못되었습니다');
+  if (!/^[a-zA-Z0-9:][a-zA-Z0-9.\-:]*$/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error('host 또는 port 형식이 잘못되었습니다');
   // try nc → bash /dev/tcp → wget → curl; print one marker line the server parses
   return ['sh', '-c', [
     `H='${host}'; P=${port}`,
@@ -51,18 +52,25 @@ export function parseProbe(r: ExecResult) {
 }
 
 // ── port-forward: a loopback listener; every TCP connection opens its own WebSocket stream (like kubectl)
-// Not on 127.0.0.1, where KAC lives: cookies ignore ports, so a Pod's page that moves itself from localhost to 127.0.0.1:<port>
-// would be sent KAC's token. On another loopback address there is nothing for it to move to.
-export const FORWARD_HOSTS = ['127.0.0.2', '::1']; // macOS has no 127.0.0.2 unless it is added, so ::1 is next
-export type Forward = { id: string; namespace: string; pod: string; port: number; /** as written in an address: 127.0.0.2 or [::1] */ localHost: string; localPort: number; started: string; connections: number };
+// Never on an address that KAC itself is opened on: cookies ignore ports, so a Pod's page that moves itself to <KAC's address>:<port>
+// would be sent KAC's cookie. main.ts knows KAC's addresses (KAC_HOST, KAC_ALLOWED_HOSTS) and says which ones are left.
+let forwardTo = forwardHosts(kacAddress('127.0.0.1'), []);
+export const forwardOn = (hosts: string[]) => { forwardTo = hosts; };
+export type Forward = { id: string; namespace: string; pod: string; port: number; /** as written in an address: 127.0.0.2, 127.0.0.3 or [::1] */ localHost: string; localPort: number; started: string; connections: number };
 const forwards = new Map<string, { f: Forward; server: net.Server; socks: Set<net.Socket> }>();
 export const listForwards = () => [...forwards.values()].map((x) => x.f);
-export async function startForward(namespace: string, pod: string, port: number): Promise<Forward> {
+let closedAll = 0; // how often every forward was closed: one that was still being opened then must not stay
+const opening = new Map<string, Promise<Forward>>();
+/** Two requests for the same port share one listener: the second one would replace the first in the list, and nothing could close that one again. */
+export function startForward(namespace: string, pod: string, port: number): Promise<Forward> {
+  const id = `${namespace}/${pod}:${port}`, open = forwards.get(id); if (open) return Promise.resolve(open.f);
+  const same = opening.get(id); if (same) return same;
+  const p = openForward(id, namespace, pod, port).finally(() => opening.delete(id)); opening.set(id, p); return p;
+}
+async function openForward(id: string, namespace: string, pod: string, port: number): Promise<Forward> {
   const kc = kubeConfig(); if (!kc) throw new Error('클러스터에 연결되어 있지 않습니다');
-  if (forwards.size >= 10) throw new Error('동시에 열 수 있는 port-forward는 10개까지입니다');
-  const pf = new PortForward(kc);
-  const id = `${namespace}/${pod}:${port}`;
-  if (forwards.has(id)) return forwards.get(id)!.f;
+  if (forwards.size + opening.size >= 10) throw new Error('동시에 열 수 있는 port-forward는 10개까지입니다');
+  const pf = new PortForward(kc), before = closedAll;
   const socks = new Set<net.Socket>();
   const server = net.createServer((sock) => {
     socks.add(sock); sock.on('close', () => socks.delete(sock));
@@ -75,16 +83,17 @@ export async function startForward(namespace: string, pod: string, port: number)
     sock.on('error', () => {});
   });
   let bound = '';
-  for (const h of FORWARD_HOSTS) {
+  for (const h of forwardTo) {
     const failed = await new Promise<any>((res) => { const no = (e: any) => res(e); server.once('error', no); server.listen(0, h, () => { server.off('error', no); res(null); }); });
     if (!failed) { bound = h; break; }
     if (failed.code !== 'EADDRNOTAVAIL' && failed.code !== 'EAFNOSUPPORT') throw failed;
   }
-  if (!bound) throw new Error(`포워딩에 쓸 루프백 주소(${FORWARD_HOSTS.join(', ')})가 이 컴퓨터에 없습니다 (no loopback address besides 127.0.0.1)`);
+  if (!bound) throw new Error(`포워딩에 쓸 루프백 주소가 이 컴퓨터에 없습니다 (${forwardTo.join(', ')}). KAC가 쓰는 주소에는 열지 않습니다. (no loopback address besides KAC's own)`);
   if (!clusterIsLive()) { server.close(); throw new Error('클러스터가 바뀌어 포트를 열지 않았습니다 (cluster changed, port not opened)'); } // stopAllForwards() already ran
+  if (closedAll !== before) { server.close(); throw new Error('그 사이 모든 포워딩이 닫혀 포트를 열지 않았습니다 (all port-forwards were closed meanwhile)'); }
   const f: Forward = { id, namespace, pod, port, localHost: bound.includes(':') ? `[${bound}]` : bound, localPort: (server.address() as net.AddressInfo).port, started: new Date().toISOString(), connections: 0 };
   forwards.set(id, { f, server, socks });
   return f;
 }
 export function stopForward(id: string) { const x = forwards.get(id); if (!x) return false; x.server.close(); for (const s of x.socks) s.destroy(); forwards.delete(id); return true; }
-export function stopAllForwards() { for (const id of [...forwards.keys()]) stopForward(id); }
+export function stopAllForwards() { closedAll++; for (const id of [...forwards.keys()]) stopForward(id); }
