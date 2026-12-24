@@ -43,7 +43,7 @@ const ROUTES: [string, string, string][] = [ // [name, hash, text that must appe
 ];
 const ALLOWED_ERRORS = ['gateway-missing']; // pages that intentionally show an error state
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.KAC_CHROMIUM || undefined });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' });
 const page = await ctx.newPage();
 const consoleErrors: string[] = [];

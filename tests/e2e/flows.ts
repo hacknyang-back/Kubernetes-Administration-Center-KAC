@@ -34,7 +34,7 @@ const up = async () => {
   throw new Error('KAC did not start');
 };
 await up(); let fail = 0;
-const browser = await chromium.launch(); const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' });
+const browser = await chromium.launch({ executablePath: process.env.KAC_CHROMIUM || undefined }); const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' });
 const open = async () => { const p = await ctx.newPage(); p.setDefaultTimeout(8000); await p.goto(`${base}/auth?token=${readFileSync(join(data, 'token'), 'utf8').trim()}`); await p.waitForSelector('.header'); return p; };
 const page = await open();
 const go = (hash: string, p: Page = page) => p.evaluate((h) => { location.hash = h; }, hash);
