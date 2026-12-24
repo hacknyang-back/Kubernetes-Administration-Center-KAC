@@ -1,6 +1,6 @@
 // Browser E2E against a running KAC (default: sample mode on :8003).
 // Usage: npm run sample (other terminal) → node tests/e2e/screens.ts [--base http://127.0.0.1:8003]
-// Saves screenshots to docs/verification/ and fails on console errors or unexpected error boxes.
+// E2E_DESIGN=ember|classic|arena|dense picks the look, E2E_OUT another folder. Saves screenshots to docs/verification/ and fails on console errors or unexpected error boxes.
 import { chromium } from '@playwright/test';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -8,12 +8,13 @@ import { join, resolve } from 'node:path';
 const root = resolve(import.meta.dirname, '../..');
 const base = process.argv.includes('--base') ? process.argv[process.argv.indexOf('--base') + 1] : 'http://127.0.0.1:8003';
 const token = readFileSync(join(process.env.KAC_DATA_DIR || join(root, 'data'), 'token'), 'utf8').trim();
-const out = join(root, 'docs/verification'); mkdirSync(out, { recursive: true });
+const design = process.env.E2E_DESIGN || 'ember'; const out = process.env.E2E_OUT || join(root, 'docs/verification'); mkdirSync(out, { recursive: true });
 
 const ROUTES: [string, string, string][] = [ // [name, hash, text that must appear]
   ['learn-hub', '#/learn', 'Cube 배움터'],
   ['learn-flow-pod', '#/learn/flow/pod', 'kubectl apply부터 Pod Ready까지'],
   ['learn-flow-service', '#/learn/flow/service', 'Service 요청이 Pod에 닿기까지'],
+  ['map', '#/map', '지금 고칠 것'],
   ['topology', '#/topology', '트래픽 따라가기'],
   ['overview', '#/overview', '준비 상태 점검'],
   ['diagnose', '#/diagnose', '확정 원인'],
@@ -45,6 +46,7 @@ const ALLOWED_ERRORS = ['gateway-missing']; // pages that intentionally show an 
 
 const browser = await chromium.launch({ executablePath: process.env.KAC_CHROMIUM || undefined });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' });
+await ctx.addInitScript((d) => { localStorage.setItem('kac.guide', 'done'); localStorage.setItem('kac.design', d); }, design);
 const page = await ctx.newPage();
 const consoleErrors: string[] = [];
 // Failed HTTP responses are tracked by URL instead (console only says "Failed to load resource").
@@ -53,7 +55,7 @@ const EXPECTED_HTTP = [/gateway\.networking\.k8s\.io/]; // not installed in the 
 page.on('response', (r) => { if (r.status() >= 400 && !EXPECTED_HTTP.some((re) => re.test(r.url()))) consoleErrors.push(`HTTP ${r.status()} ${r.url()}`); });
 page.on('pageerror', (e) => consoleErrors.push(String(e)));
 await page.goto(`${base}/auth?token=${token}`);
-await page.waitForSelector('.header');
+await page.waitForSelector('.hn-topbar');
 // pin namespace so lists are focused
 await page.evaluate(() => { localStorage.setItem('kac.ns', 'kac-demo'); localStorage.setItem('kac.density', 'learn'); });
 
@@ -61,7 +63,7 @@ let fail = 0;
 for (const theme of ['light', 'dark']) {
   await page.evaluate((t) => localStorage.setItem('kac.theme', t), theme);
   for (const [name, hash, text] of ROUTES) {
-    if (theme === 'dark' && !['overview', 'network', 'diagnose', 'deployment-detail', 'learn-hub', 'topology', 'learn-netpol', 'learn-rbac', 'learn-storage', 'learn-hpa', 'access'].includes(name)) continue;
+    if (theme === 'dark' && !['map', 'overview', 'network', 'diagnose', 'deployment-detail', 'learn-hub', 'topology', 'learn-netpol', 'learn-rbac', 'learn-storage', 'learn-hpa', 'access'].includes(name)) continue;
     await page.goto(`${base}/${hash}`); await page.reload();
     try { await page.getByText(text, { exact: false }).first().waitFor({ timeout: 8000 }); }
     catch { fail++; console.log(`✗ ${theme} ${name}: "${text}" not found`); }
@@ -191,7 +193,7 @@ await page.screenshot({ path: join(out, 'light-learn-record.png'), fullPage: tru
 // <main> is the scroll container, so the document itself never gets wider
 const mainOverflow = () => page.evaluate(() => { const m = document.querySelector('main')!; return m.scrollWidth - m.clientWidth; });
 await page.setViewportSize({ width: 390, height: 844 });
-await check('phone: menu drawer navigates', async () => { await page.goto(`${base}/#/overview`); await page.reload(); await page.getByRole('button', { name: '메뉴 열기' }).click(); await page.locator('#kac-nav').getByRole('link', { name: '진단 센터' }).click(); await page.waitForURL(/#\/diagnose/); await page.locator('#kac-nav.open').waitFor({ state: 'detached', timeout: 3000 }); return true; });
+await check('phone: menu drawer navigates', async () => { await page.goto(`${base}/#/overview`); await page.reload(); await page.getByRole('button', { name: '메뉴 열기' }).click(); await page.locator('.hn-side .hn-nav').getByRole('link', { name: '진단 센터' }).click(); await page.waitForURL(/#\/diagnose/); await page.locator('.hn-shell.nav-open').waitFor({ state: 'detached', timeout: 3000 }); return true; });
 for (const [name, hash] of [['phone-overview', '#/overview'], ['phone-lesson', '#/learn/hpa'], ['phone-topology', '#/topology'], ['phone-netpol', '#/learn/netpol'],
   ['phone-deployment', '#/o/apps/v1/deployments/kac-demo/web'], ['phone-pod', '#/o/core/v1/pods/kac-demo/api-7c9d8b6f5-h2j4k'], ['phone-statefulset-pod', '#/o/core/v1/pods/kac-demo/db-0'], ['phone-flow', '#/learn/flow/pod']]) {
   // the flow page is widest with every namespace shown (longer names in its Pod picker)

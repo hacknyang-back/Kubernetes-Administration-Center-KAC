@@ -23,7 +23,7 @@ export function Overview() {
     <div className="page">
       <div className="page-head">
         <div className="title"><h1>클러스터 개요</h1><p>API Discovery와 실제 객체로 감지한 구성 요소·준비 상태입니다. 노드 수·역할·버전·CNI 등은 가정하지 않고 감지합니다.</p></div>
-        <div className="actions"><a className="btn" href="#/topology">토폴로지로 보기</a><a className="btn" href="#/learn">Cube 배움터</a><button className="btn" onClick={refresh}><RefreshCw />새로고침</button></div>
+        <div className="actions"><a className="btn" href="#/map">지도로 보기</a><a className="btn" href="#/learn">Cube 배움터</a><button className="btn" onClick={refresh}><RefreshCw />새로고침</button></div>
       </div>
       <ErrorBox error={error} what="개요 조회" />
       {loading && !o && <Loading />}

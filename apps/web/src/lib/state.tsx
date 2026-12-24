@@ -7,7 +7,7 @@ type Rule = { verbs: string[]; apiGroups?: string[]; resources?: string[]; resou
 type Ctx = {
   session: Session | null; reload: () => Promise<void>; authError: boolean; loadError: string | null; stale: boolean;
   ns: string; setNs: (n: string) => void; namespaces: string[]; nsRefused: boolean; setObjNs: (n: string) => void;
-  theme: string; setTheme: (t: string) => void; density: 'learn' | 'ops'; setDensity: (d: 'learn' | 'ops') => void;
+  density: 'learn' | 'ops'; setDensity: (d: 'learn' | 'ops') => void;
   setMode: (m: 'read' | 'admin') => Promise<void>;
   can: (verb: string, group: string, resource: string) => boolean | null; rulesNs: string; rulesIncomplete: boolean;
   toast: (t: Toast) => void; toasts: Toast[];
@@ -26,7 +26,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [ns, setNsState] = useState(ls('ns', ''));
   const [namespaces, setNamespaces] = useState<string[]>([]); const [nsRefused, setNsRefused] = useState(false);
   const [objNs, setObjNs] = useState(''); // namespace of the object on screen: its buttons are judged there, not in the selected namespace
-  const [theme, setThemeState] = useState(ls('theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
   const [density, setDensityState] = useState<'learn' | 'ops'>(ls('density', 'learn') as any);
   const [rules, setRules] = useState<{ rules: Rule[]; ns: string; incomplete: boolean } | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -41,7 +40,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     catch (e: any) { if (e instanceof ApiError && e.status === 401) setAuthError(true); else setLoadError(e.message); }
   }, []);
   useEffect(() => { whenStale(() => setStale(true)); reload(); }, [reload]);
-  useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('kac.theme', theme); }, [theme]);
   useEffect(() => { document.documentElement.dataset.density = density; localStorage.setItem('kac.density', density); }, [density]);
   useEffect(() => {
     setNamespaces([]); setNsRefused(false);
@@ -69,11 +67,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [rules]);
 
   const value = useMemo<Ctx>(() => ({
-    session, reload, authError, loadError, stale, ns, namespaces, nsRefused, setObjNs, theme, density, toast, toasts, can, rulesNs: rules?.ns ?? '', rulesIncomplete: !!rules?.incomplete,
+    session, reload, authError, loadError, stale, ns, namespaces, nsRefused, setObjNs, density, toast, toasts, can, rulesNs: rules?.ns ?? '', rulesIncomplete: !!rules?.incomplete,
     setNs: (n) => { setNsState(n); localStorage.setItem('kac.ns', n); },
-    setTheme: setThemeState, setDensity: setDensityState,
+    setDensity: setDensityState,
     setMode: async (m) => { const r = await post('/mode', { mode: m }); if (r?.closed) toast({ kind: 'info', title: `포트 포워딩 ${r.closed}개를 닫았습니다 · port-forwards closed`, body: '읽기 전용 모드에서는 포워딩을 열어 두지 않습니다.' }); await reload(); },
-  }), [session, reload, authError, loadError, stale, ns, namespaces, nsRefused, theme, density, toast, toasts, can, rules]);
+  }), [session, reload, authError, loadError, stale, ns, namespaces, nsRefused, density, toast, toasts, can, rules]);
   return <C.Provider value={value}>{children}</C.Provider>;
 }
 

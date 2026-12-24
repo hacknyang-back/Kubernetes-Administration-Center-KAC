@@ -22,7 +22,7 @@ export function buildNetwork(s: Record<string, any[]>, opt: { clusterDomain?: st
     const ranges = [...new Set(onNode.flatMap((p) => (p.status.podIPs ?? [{ ip: p.status.podIP }]).map((x: any) => prefix24(x.ip))))];
     const ready = (n.status?.conditions ?? []).find((c: any) => c.type === 'Ready')?.status === 'True';
     return {
-      name: n.metadata.name, roles: nodeRoles(n), ready,
+      name: n.metadata.name, roles: nodeRoles(n), ready, unschedulable: !!n.spec?.unschedulable,
       internalIP: obs(addr('InternalIP'), 'node.status.addresses'), externalIP: obs(addr('ExternalIP'), 'node.status.addresses'), hostname: obs(addr('Hostname'), 'node.status.addresses'),
       podCIDRs: n.spec?.podCIDRs?.length ? obs(n.spec.podCIDRs as string[], 'node.spec.podCIDRs') : { value: [] as string[], source: 'unknown' as const, from: 'node.spec.podCIDRs 비어 있음 (CNI IPAM이 별도 관리할 수 있음)' },
       observedPodRanges: der(ranges, '이 노드의 Pod IP 분포로 계산한 대역(실제 할당 단위와 다를 수 있음)'),

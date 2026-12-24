@@ -53,7 +53,7 @@ function Hub() {
       </div>
       <h2 className="sec-title"><Network />실제 클러스터에서 보기 <Src s="observed" /></h2>
       <div className="lesson-grid">
-        <a className="lesson-card" href="#/topology"><h3>클러스터 토폴로지</h3><p className="small">Control Plane, 노드, 시스템 에이전트, Pod, Service 연결을 한 장에. "트래픽 따라가기"로 Pod→Service 경로를 실제 객체 위에서 재생합니다.</p></a>
+        <a className="lesson-card" href="#/topology"><h3>요청 따라가기</h3><p className="small">Control Plane, 노드, 시스템 에이전트, Pod, Service 연결을 한 장에. "트래픽 따라가기"로 Pod→Service 경로를 실제 객체 위에서 재생합니다.</p></a>
         <a className="lesson-card" href="#/network"><h3>네트워크 3계층</h3><p className="small">Node·Pod·Service 네트워크를 분리해 보고 NetworkPolicy를 시뮬레이션합니다.</p></a>
         <a className="lesson-card" href="#/diagnose"><h3>진단 센터</h3><p className="small">실제 장애의 원인을 근거와 함께 읽는 연습.</p></a>
       </div>

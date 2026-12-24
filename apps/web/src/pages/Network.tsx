@@ -25,7 +25,7 @@ export function NetworkPage({ q }: { q: URLSearchParams }) {
     <div className="page">
       <div className="page-head">
         <div className="title"><h1>네트워크 3계층</h1><p>Node Network · Pod Network · Service Network를 분리해 실제 객체로 보여 줍니다. Service를 선택하면 EndpointSlice가 가리키는 Pod가 노드 위에서 강조됩니다.</p></div>
-        <div className="actions"><a className="btn" href="#/topology">토폴로지 · 트래픽 따라가기 →</a><SourceLegend /></div>
+        <div className="actions"><a className="btn" href="#/topology">요청 따라가기 →</a><SourceLegend /></div>
       </div>
       <ErrorBox error={error} what="네트워크 조회" />
       {loading && !data && <Loading />}

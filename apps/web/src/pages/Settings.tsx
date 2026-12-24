@@ -1,10 +1,11 @@
 import { useApp } from '../lib/state.tsx';
 import { post } from '../lib/api.ts';
+import { HN, useLook } from '../lib/hn-react.tsx';
 import { Card, Cmd, Learn } from '../components/ui.tsx';
 import { KacLogo, CubeMascot } from '../components/Cube.tsx';
 
 export function SettingsPage() {
-  const app = useApp(); const s = app.session;
+  const app = useApp(); const s = app.session; const look = useLook();
   return (
     <div className="page">
       <div className="page-head"><div className="title"><h1>설정</h1><p>클러스터 연결, 작업 모드, 화면 설정입니다.</p></div></div>
@@ -23,7 +24,8 @@ export function SettingsPage() {
             <p className="small">KAC는 항상 읽기 전용으로 시작합니다. 변경 작업은 상단의 모드 버튼으로 관리 모드를 켠 뒤에만 가능하며, dry-run(미리보기)은 읽기 전용에서도 쓸 수 있습니다.</p>
           </Card>
           <Card title="화면">
-            <div className="row"><span>테마</span><button className={`btn sm ${app.theme === 'light' ? 'primary' : ''}`} onClick={() => app.setTheme('light')}>Light</button><button className={`btn sm ${app.theme === 'dark' ? 'primary' : ''}`} onClick={() => app.setTheme('dark')}>Dark</button></div>
+            <div className="row"><span>디자인</span>{HN.getDesigns().map((d) => <button key={d} className={`btn sm ${look.design === d ? 'primary' : ''}`} aria-pressed={look.design === d} onClick={() => look.setDesign(d)}>{{ ember: '엠버', classic: '클래식', arena: '아레나', dense: '한 화면' }[d as string] ?? d}</button>)}</div>
+            <div className="row" style={{ marginTop: 8 }}><span>밝기</span>{([['light', '밝게'], ['dark', '어둡게'], ['system', '기기 설정대로']] as const).map(([t, l]) => <button key={t} className={`btn sm ${look.choice === t ? 'primary' : ''}`} aria-pressed={look.choice === t} onClick={() => look.setTheme(t)}>{l}</button>)}</div>
             <div className="row" style={{ marginTop: 8 }}><span>설명 밀도</span><button className={`btn sm ${app.density === 'learn' ? 'primary' : ''}`} onClick={() => app.setDensity('learn')}>입문 (개념 설명 표시)</button><button className={`btn sm ${app.density === 'ops' ? 'primary' : ''}`} onClick={() => app.setDensity('ops')}>운영 (설명 접기)</button></div>
             <Learn>이 상자처럼 점선 테두리의 개념 설명은 “운영” 모드에서 숨겨집니다.</Learn>
           </Card>

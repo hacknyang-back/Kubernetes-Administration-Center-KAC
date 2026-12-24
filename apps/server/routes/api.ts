@@ -243,6 +243,18 @@ export async function apiRoutes(app: FastifyInstance) {
     return { objects: objs, events: evs.sort((a, b) => String(a.last).localeCompare(String(b.last))) };
   });
 
+  // Names only, for the "go to" window. The API server sends metadata alone, so thousands of Pods stay small.
+  app.get('/names', async (req: any) => {
+    const kinds = ['nodes', 'deployments.apps', 'statefulsets.apps', 'daemonsets.apps', 'pods', 'services', 'configmaps', 'persistentvolumeclaims', 'cronjobs.batch', 'jobs.batch', 'ingresses.networking.k8s.io'];
+    const lists = await Promise.all(kinds.map(async (k) => {
+      const [res, ...g] = k.split('.'); const r = await findResource(g.join('.'), res); if (!r) return [];
+      const read = (ns: string | null) => kreq({ path: resourcePath(r, r.namespaced ? ns : null), accept: 'application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json' });
+      const got = await read(null).catch((e) => { if (e?.status !== 403 || !r.namespaced || !req.query.namespace) return null; return read(String(req.query.namespace)).catch(() => null); });
+      return ((got?.data?.items ?? []) as any[]).map((o) => [`${r.group || 'core'}/${r.version}/${r.resource}`, o.metadata.namespace ?? '', o.metadata.name]);
+    }));
+    return { names: lists.flat() };
+  });
+
   // ── relations / network / diagnosis
   app.get('/graph', async (req: any) => {
     const snap = await snapshot(SNAP_ALL, req.query.namespace || null);
