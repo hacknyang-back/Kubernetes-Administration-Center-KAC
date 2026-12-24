@@ -233,7 +233,7 @@ await check('namespace-only account: network, topology, trace, matrix and simula
 if (await part('lessons')) {
 const show = () => page.getByRole('button', { name: '보여 주기' }).click();
 await check('a lesson that cannot move on says why, and one undo frees it', async () => {
-  await go('#/learn/self-healing'); await page.getByLabel('이미지').selectOption('nginx:1.28-typo'); await show(); await page.waitForTimeout(6000);
+  await go('#/learn/self-healing'); await page.getByRole('button', { name: '더 많은 조작' }).click(); await page.getByLabel('이미지').selectOption('nginx:1.28-typo'); await show(); await page.waitForTimeout(6000);
   const hint = page.getByText('아직 이 단계가 끝나지 않았습니다.'); if (await hint.count()) return false;
   for (let k = 0; k < 3; k++) await show();
   await hint.waitFor(); await page.getByText(/이미지 nginx:1.28-typo/).first().waitFor();
@@ -270,7 +270,7 @@ await check('quiz options are in another order for each attempt, and the right o
   await page.locator('.quiz-q').first().locator('.quiz-o').first().click(); return seen.size > 1 && await page.locator('.quiz-q').first().locator('.quiz-o.right').count() === 1;
 });
 await check('HPA panel prints the calculation it used', async () => {
-  await page.evaluate(() => localStorage.removeItem('kac.learn.save.v4.sandbox')); await page.reload(); await page.getByRole('button', { name: /HPA 만들기/ }).click(); await page.getByRole('button', { name: '1200', exact: true }).click();
+  await page.evaluate(() => localStorage.removeItem('kac.learn.save.v4.sandbox')); await go('#/learn/sandbox'); await page.reload(); await page.getByRole('button', { name: /HPA 만들기/ }).click(); await page.getByRole('button', { name: '1200', exact: true }).click();
   await page.getByRole('button', { name: /재생/ }).first().click(); await page.getByText(/^desired = ceil\(.*준비 중인/).waitFor(); return true;
 });
 }

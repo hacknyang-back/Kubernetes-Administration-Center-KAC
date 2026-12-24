@@ -38,6 +38,11 @@ const ROUTES: [string, string, string][] = [ // [name, hash, text that must appe
   ['learn-rbac', '#/learn/rbac', '요청 — 허용될까?'],
   ['learn-storage', '#/learn/storage', 'StorageClass'],
   ['learn-hpa', '#/learn/hpa', 'HPA 만들기'],
+  ['learn-terminal', '#/learn/configmap', '터미널'],
+  ['repair', '#/repair', '망가진 클러스터를 진찰하고'],
+  ['repair-case', '#/repair/image', '가설'],
+  ['cka', '#/cka', '영역별 실력'],
+  ['cka-problem', '#/cka/p/pv', '채점하기'],
   ['apply', '#/apply', '매니페스트'],
   ['audit', '#/audit', 'KAC 감사 기록'],
   ['settings', '#/settings', '클러스터 연결'],
@@ -63,7 +68,7 @@ let fail = 0;
 for (const theme of ['light', 'dark']) {
   await page.evaluate((t) => localStorage.setItem('kac.theme', t), theme);
   for (const [name, hash, text] of ROUTES) {
-    if (theme === 'dark' && !['map', 'overview', 'network', 'diagnose', 'deployment-detail', 'learn-hub', 'topology', 'learn-netpol', 'learn-rbac', 'learn-storage', 'learn-hpa', 'access'].includes(name)) continue;
+    if (theme === 'dark' && !['map', 'overview', 'network', 'diagnose', 'deployment-detail', 'learn-hub', 'topology', 'learn-netpol', 'learn-rbac', 'learn-storage', 'learn-hpa', 'access', 'learn-terminal', 'repair', 'repair-case', 'cka', 'cka-problem'].includes(name)) continue;
     await page.goto(`${base}/${hash}`); await page.reload();
     try { await page.getByText(text, { exact: false }).first().waitFor({ timeout: 8000 }); }
     catch { fail++; console.log(`✗ ${theme} ${name}: "${text}" not found`); }
@@ -195,7 +200,7 @@ const mainOverflow = () => page.evaluate(() => { const m = document.querySelecto
 await page.setViewportSize({ width: 390, height: 844 });
 await check('phone: menu drawer navigates', async () => { await page.goto(`${base}/#/overview`); await page.reload(); await page.getByRole('button', { name: '메뉴 열기' }).click(); await page.locator('.hn-side .hn-nav').getByRole('link', { name: '진단 센터' }).click(); await page.waitForURL(/#\/diagnose/); await page.locator('.hn-shell.nav-open').waitFor({ state: 'detached', timeout: 3000 }); return true; });
 for (const [name, hash] of [['phone-overview', '#/overview'], ['phone-lesson', '#/learn/hpa'], ['phone-topology', '#/topology'], ['phone-netpol', '#/learn/netpol'],
-  ['phone-deployment', '#/o/apps/v1/deployments/kac-demo/web'], ['phone-pod', '#/o/core/v1/pods/kac-demo/api-7c9d8b6f5-h2j4k'], ['phone-statefulset-pod', '#/o/core/v1/pods/kac-demo/db-0'], ['phone-flow', '#/learn/flow/pod']]) {
+  ['phone-deployment', '#/o/apps/v1/deployments/kac-demo/web'], ['phone-pod', '#/o/core/v1/pods/kac-demo/api-7c9d8b6f5-h2j4k'], ['phone-statefulset-pod', '#/o/core/v1/pods/kac-demo/db-0'], ['phone-flow', '#/learn/flow/pod'], ['phone-terminal', '#/learn/configmap'], ['phone-map', '#/map'], ['phone-repair', '#/repair/image'], ['phone-cka', '#/cka/p/pv']]) {
   // the flow page is widest with every namespace shown (longer names in its Pod picker)
   await page.evaluate((ns) => localStorage.setItem('kac.ns', ns), name === 'phone-flow' ? '' : 'kac-demo');
   await page.goto(`${base}/${hash}`); await page.reload(); await page.waitForTimeout(900);
