@@ -42,11 +42,17 @@ const context = (name: string, p: Page = page) => p.getByLabel('kubeconfig conte
 const admin = async (p: Page = page) => { await p.getByTitle('읽기 전용 / 관리 모드 전환').click(); await p.getByRole('button', { name: '관리 모드 켜기' }).click(); await p.getByText('변경 작업이 실제 클러스터').waitFor(); };
 const gone = (text: string | RegExp, p: Page = page) => p.getByText(text, { exact: false }).count().then((n) => n === 0);
 const check = async (label: string, fn: () => Promise<boolean>) => { const ok = await fn().catch((e) => { console.log(`  (${String(e).split('\n').slice(0, 3).join(' ')})`); return false; }); if (!ok) fail++; console.log(`${ok ? '✓' : '✗'} ${label}`); };
-const part = (name: string) => !process.argv[2] || process.argv[2] === name;
+/** Every part starts as it does when it is run alone: KAC restarted (cluster a, read-only) and no remembered namespace. What an earlier part chose must not decide a later one. */
+const part = async (name: string) => {
+  if (process.argv[2] && process.argv[2] !== name) return false;
+  kac.kill(); await new Promise((r) => kac.once('exit', r)); await up();
+  await page.evaluate(() => localStorage.removeItem('kac.ns')); await page.goto('about:blank'); await page.goto(base); await page.waitForSelector('.header');
+  return true;
+};
 const pod = (n: string) => `#/o/core/v1/pods/kac-demo/${n}`;
 
 // ── one screen, one object
-if (part('objects')) {
+if (await part('objects')) {
 await admin();
 await check('Pod A → Pod B: logs and command output of A are gone', async () => {
   await go(pod('web-6d4cf56db6-k7x2p')); await page.getByRole('button', { name: '실행', exact: true }).click(); await page.getByText('exit 0').waitFor();
@@ -75,7 +81,7 @@ await check('traffic trace: the result disappears when another Service is chosen
 
 }
 // ── two clusters, two tabs
-if (part('clusters')) {
+if (await part('clusters')) {
 await check('cluster switch: a Secret value opened on A is gone on B', async () => {
   await go('#/o/core/v1/secrets/kac-demo/db-credentials'); await page.locator('tr', { hasText: 'password' }).getByRole('button', { name: '보기' }).click();
   await page.getByText('s3cr3t-sample').waitFor(); await context('b'); await page.waitForTimeout(1500); return gone('s3cr3t-sample');
@@ -97,7 +103,7 @@ await check('two tabs: tab 1 still shows A after tab 2 switched to B — it cann
 
 }
 // ── white screens and outages
-if (part('failures')) {
+if (await part('failures')) {
 await check('lab: YAML with a mistake is refused with the field name', async () => {
   await go('#/learn/rbac'); await page.getByLabel('RBAC YAML').fill('kind: RoleBinding\nmetadata: { name: x, namespace: dev }\nsubjects: { kind: User, name: a }\n'); await page.locator('section', { hasText: '직접 작성' }).getByRole('button', { name: '적용' }).last().click();
   await page.getByText('적용하지 않음 (not applied) — subjects').waitFor(); return await page.locator('.header').count() === 1;
@@ -127,7 +133,7 @@ await check('the first connection fails: reason and retry instead of an endless 
 }
 
 // ── lists, answers and servers that are missing or late
-if (part('unread')) {
+if (await part('unread')) {
 await check('one refused list: network, topology, trace and diagnosis say what is unknown', async () => {
   await context('nopolicy'); await page.waitForTimeout(800); const notice = page.getByText('networkpolicies(권한 없음 · forbidden)').first();
   for (const h of ['#/network', '#/topology', '#/diagnose']) { await go(h); await notice.waitFor(); }
@@ -162,7 +168,7 @@ await check('a policy verdict belongs to the destination it was asked for', asyn
 }
 
 // ── the account of deploy/rbac/kac-admin.yaml
-if (part('access')) {
+if (await part('access')) {
 await check('namespace-only account: overview is "unknown", not broken', async () => {
   await context('limited'); await page.waitForTimeout(800); await go('#/overview'); await page.getByText(/미확인 [1-9]/).first().waitFor();
   return !(await page.locator('td .badge.h-err').count());
@@ -180,7 +186,7 @@ await check('namespace-only account: network, topology, trace, matrix and simula
 }
 
 // ── lessons (simulators only)
-if (part('lessons')) {
+if (await part('lessons')) {
 const show = () => page.getByRole('button', { name: '보여 주기' }).click();
 await check('a lesson that cannot move on says why, and one undo frees it', async () => {
   await go('#/learn/self-healing'); await page.getByLabel('이미지').selectOption('nginx:1.28-typo'); await show(); await page.waitForTimeout(6000);
@@ -226,7 +232,7 @@ await check('HPA panel prints the calculation it used', async () => {
 }
 
 // ── "실시간" is what the connection really is
-if (part('live')) {
+if (await part('live')) {
 const api = (method: string, path: string, body?: any) => fetch(`http://127.0.0.1:${fakes.a.port}${path}`, { method, headers: { 'content-type': 'application/merge-patch+json' }, body: body && JSON.stringify(body) });
 const row = (n: string, p: Page = page) => p.locator('table').getByRole('link', { name: n, exact: true }); const badge = (t: string, p: Page = page) => p.locator('.badge', { hasText: t }).first();
 const pods = '#/r/core/v1/pods'; const POD = '/api/v1/namespaces/kac-demo/pods/';
@@ -271,7 +277,7 @@ await check('hidden tabs give their connection back: a seventh tab still opens, 
 }
 
 // ── what a change says about itself
-if (part('changes')) {
+if (await part('changes')) {
 await context('edit'); await page.waitForTimeout(800); await admin(); const sent = (re: RegExp) => seen.edit.filter((x) => re.test(x)).length;
 const apply = async (yaml: string) => { await go('#/apply'); await page.getByLabel('YAML', { exact: true }).fill(yaml); await page.getByRole('button', { name: '적용', exact: true }).click(); };
 await check('two fast clicks on restart send one request, and the message says "requested"', async () => {
@@ -303,7 +309,7 @@ await check('audit page: a cut line is reported, an unfinished change is visible
 }
 
 // ── keyboard only
-if (part('keyboard')) {
+if (await part('keyboard')) {
 const key = async (k: string, n = 1, p: Page = page) => { for (let i = 0; i < n; i++) await p.keyboard.press(k); };
 const inside = (sel: string, p: Page = page) => p.evaluate((s) => { const e = document.activeElement; return !!e?.closest(s); }, sel); const at = (sel: string, p: Page = page) => p.evaluate((s) => !!document.activeElement?.matches(s), sel);
 await check('dialog: Enter opens it with the focus inside and a name, Tab stays in it, Escape closes it and the focus goes back', async () => {
@@ -318,7 +324,8 @@ await check('typed-name dialog over another dialog: starts in the field, Escape 
   await key('Escape'); await page.getByLabel('확인용 이름 입력').waitFor({ state: 'detached' }); await page.waitForTimeout(200); return await del.isVisible() && (await page.evaluate(() => document.activeElement?.textContent)) === '삭제';
 });
 await check('dialog: a press on its own edge or scrollbar keeps it, a press outside closes it, an older message is lifted above it', async () => {
-  await page.keyboard.press('Escape'); await page.getByRole('button', { name: '미리보기' }).first().click(); await page.locator('.toast-wrap .alert').first().waitFor(); await page.evaluate(() => { const t = document.querySelector('.toast-wrap')!; t.addEventListener('toggle', () => { (window as any).raised = !!document.querySelector('dialog:modal') && t.matches(':popover-open'); }, { once: true }); }); // the popover opened last is on top
+  await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('.toast-wrap .alert'), null, { timeout: 15_000 }); // a message of the check before, ending just now, would use up the one event listened for below
+  await page.getByRole('button', { name: '미리보기' }).first().click(); await page.locator('.toast-wrap .alert').first().waitFor(); await page.evaluate(() => { const t = document.querySelector('.toast-wrap')!; t.addEventListener('toggle', () => { (window as any).raised = !!document.querySelector('dialog:modal') && t.matches(':popover-open'); }, { once: true }); }); // the popover opened last is on top
   await page.getByRole('button', { name: '삭제…' }).click(); const d = page.locator('dialog'); await d.waitFor(); await page.waitForTimeout(200); if (!(await page.evaluate(() => (window as any).raised))) return false;
   const inside = async (dx: number) => d.evaluate((e, x) => { const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: r.right + x, clientY: r.top + 40 })); }, dx); await inside(-4); await page.waitForTimeout(200); if (await d.count() !== 1) return false; await inside(30); await d.waitFor({ state: 'detached' }); await page.getByRole('button', { name: '삭제…' }).click(); return true;
 });
