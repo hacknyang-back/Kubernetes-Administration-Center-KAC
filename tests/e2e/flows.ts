@@ -37,6 +37,8 @@ await up(); let fail = 0;
 const browser = await chromium.launch({ executablePath: process.env.KAC_CHROMIUM || undefined }); const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' });
 await ctx.addInitScript((d) => { localStorage.setItem('kac.guide', 'done'); localStorage.setItem('kac.design', d); }, process.env.E2E_DESIGN || 'ember');
 const open = async () => { const p = await ctx.newPage(); p.setDefaultTimeout(8000); await p.goto(`${base}/auth?token=${readFileSync(join(data, 'token'), 'utf8').trim()}`); await p.waitForSelector('.hn-topbar'); return p; };
+/** KAC starts again: every login has ended, one new login in any tab lets all tabs go on. */
+const back = async () => { await up(); await (await open()).close(); };
 const page = await open();
 const go = (hash: string, p: Page = page) => p.evaluate((h) => { location.hash = h; }, hash);
 const context = (name: string, p: Page = page) => p.getByLabel('kubeconfig context').selectOption(name);
@@ -155,7 +157,7 @@ await check('KAC goes away and comes back: edited text, menu and last values sur
   await go('#/o/core/v1/configmaps/kac-demo/web-config'); await page.getByRole('button', { name: '편집' }).click(); await page.getByLabel('YAML 편집').fill('my: edit');
   kac.kill(); await new Promise((r) => kac.once('exit', r)); await page.getByRole('button', { name: '새로고침' }).click(); await page.getByText('마지막 조회').waitFor();
   const kept = await page.getByLabel('YAML 편집').inputValue() === 'my: edit' && await page.locator('.hn-side .hn-nav').isVisible();
-  await go('#/events'); await page.getByText('KAC 서버에 연결할 수 없습니다').waitFor(); await up(); await page.getByRole('button', { name: '다시 시도' }).click(); await page.getByText('FailedScheduling').first().waitFor(); return kept;
+  await go('#/events'); await page.getByText('KAC 서버에 연결할 수 없습니다').waitFor(); await back(); await page.getByRole('button', { name: '다시 시도' }).click(); await page.getByText('FailedScheduling').first().waitFor(); return kept;
 });
 await check('an object that was deleted is called deleted, its last content stays readable', async () => {
   await go('#/o/core/v1/configmaps/kac-demo/web-config'); await page.locator('h1', { hasText: 'web-config' }).waitFor();
@@ -274,7 +276,7 @@ const row = (n: string, p: Page = page) => p.locator('table').getByRole('link', 
 const pods = '#/r/core/v1/pods'; const POD = '/api/v1/namespaces/kac-demo/pods/';
 await check('KAC restarts while a list is open: a row deleted meanwhile disappears within 5 seconds', async () => {
   await go(pods); await row('mem-hog').waitFor(); await badge('실시간').waitFor();
-  kac.kill(); await new Promise((r) => kac.once('exit', r)); await badge('정지').waitFor(); await api('DELETE', POD + 'mem-hog'); await up();
+  kac.kill(); await new Promise((r) => kac.once('exit', r)); await badge('정지').waitFor(); await api('DELETE', POD + 'mem-hog'); await back();
   await row('mem-hog').waitFor({ state: 'detached', timeout: 5000 }); await badge('실시간').waitFor(); return true;
 });
 await check('changes that never pause: the list is still read again every 2 seconds', async () => {
@@ -298,7 +300,7 @@ await check('a tab opened in the background, and a list that failed first: up to
   await context('flaky'); await page.waitForTimeout(800); await go('#/audit'); down = true; await go(pods); await page.locator('.alert.err').first().waitFor(); down = false; await row('db-0').waitFor({ timeout: 12_000 }); await context('a'); await page.waitForTimeout(800); return true;
 });
 await check('KAC itself is off: the hint names KAC, not the cluster', async () => {
-  await go('#/audit'); await page.waitForTimeout(500); kac.kill(); await new Promise((r) => kac.once('exit', r)); await go('#/events'); await page.getByText('KAC를 실행한 터미널을 확인하세요').waitFor(); const wrong = await page.getByText('VPN').count(); await up(); return wrong === 0;
+  await go('#/audit'); await page.waitForTimeout(500); kac.kill(); await new Promise((r) => kac.once('exit', r)); await go('#/events'); await page.getByText('KAC를 실행한 터미널을 확인하세요').waitFor(); const wrong = await page.getByText('VPN').count(); await back(); return wrong === 0;
 });
 await check('a remembered namespace that this cluster does not have is said on every page, one click shows all', async () => {
   await page.evaluate(() => localStorage.setItem('kac.ns', 'team-old')); await page.reload(); await go('#/diagnose'); const note = page.getByRole('status').filter({ hasText: 'team-old' }); await note.waitFor(); await note.getByRole('button').click();

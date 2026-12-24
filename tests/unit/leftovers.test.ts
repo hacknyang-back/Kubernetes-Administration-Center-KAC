@@ -14,6 +14,11 @@ describe('drain', () => {
   });
 });
 describe('templates', () => {
+  it('an address cannot write YAML: only names are taken from it', () => {
+    const plain = templateFor(null, null, '');
+    for (const [k, g] of [['ConfigMap\n---\nkind: Secret', null], ['Widget', 'x\nkind: Secret/v1/widgets'], ['constructor x', null], ['Widget', 'a.b/v1\ndata: {}/widgets']] as const) expect(templateFor(k, g, '')).toBe(plain);
+    expect(YAML.parse(templateFor('constructor', null, '')).kind).toBe('constructor');
+  });
   it('each is one valid document of its kind, in the namespace that was chosen', () => {
     for (const k of Object.keys(TEMPLATES)) { const docs = YAML.parseAllDocuments(templateFor(k, null, 'team-a')); for (const d of docs) expect(d.errors, k).toEqual([]); if (docs.length > 1) continue; const o = docs[0].toJS(); const kd = KINDS.find((x) => x.kind === k)!; expect(o.kind).toBe(k); expect(o.apiVersion).toBe(kd.group ? `${kd.group}/${kd.version}` : kd.version); expect(o.metadata.namespace).toBe(kd.namespaced ? 'team-a' : undefined); }
   });

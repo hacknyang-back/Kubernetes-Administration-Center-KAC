@@ -69,7 +69,7 @@ function Shell() {
     document.getElementById('hn-main')?.scrollTo(0, 0);
   }, [here]);
 
-  if (app.authError) return <Gate title="KAC 접속 토큰이 필요합니다"><p>KAC 서버를 시작한 터미널에 출력된 <b>접속 주소(토큰 포함)</b>로 여세요.</p><Cmd cmd="npm start   # 또는 npm run sample (샘플 데이터)" /></Gate>;
+  if (app.authError) return <Gate title="KAC 접속 토큰이 필요합니다"><p>KAC 서버를 시작한 터미널에 출력된 <b>접속 주소(토큰 포함)</b>로 여세요. KAC를 다시 켜면 예전 로그인은 끝납니다.</p><Cmd cmd="npm start   # 또는 npm run sample (샘플 데이터)" /></Gate>;
   if (!session && app.loadError) return <Gate title="KAC 서버에 연결하지 못했습니다"><p>{app.loadError}</p><p><button className="btn" onClick={app.reload}>다시 시도</button></p></Gate>;
   if (!session) return <Gate title="KAC 서버에 연결하는 중…" />;
 

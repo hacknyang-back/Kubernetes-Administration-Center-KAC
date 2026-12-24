@@ -1,5 +1,5 @@
 // The sign-in: the cookie is not the access token, it ends on the server too, and alone it opens nothing.
-import { it, expect, beforeAll, afterAll } from 'vitest';
+import { it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -38,6 +38,10 @@ it('a changed end time, another signature or another token is refused', async ()
   const [end, id, sig] = newSession(TOKEN).split('.');
   for (const bad of [`${+end + 9999}.${id}.${sig}`, `${end}.${'0'.repeat(16)}.${sig}`, `${end}.${id}.${'0'.repeat(64)}`, `${end}.${id}`, `${end}.${id}.${sig}.1`, '', '..']) expect(await status(`kac_token=${bad}`, key)).toBe(401);
   expect(validSession('b'.repeat(48), `${end}.${id}.${sig}`)).toBe(false);
+});
+it('a login ends when KAC stops: what was gathered on the address meanwhile is worth nothing', async () => {
+  const one = await import('../../apps/server/lib/session.ts'); vi.resetModules(); const again = await import('../../apps/server/lib/session.ts');
+  const s = one.newSession(TOKEN); expect(one.validSession(TOKEN, s)).toBe(true); expect(again.validSession(TOKEN, s)).toBe(false); expect(again.pageKey(TOKEN, s)).not.toBe(one.pageKey(TOKEN, s));
 });
 it('own SHA-256 and HMAC agree with node on every length and on text that is not ASCII', () => {
   for (let n = 0; n < 200; n++) { const t = randomBytes(n).toString('latin1') + '가🙂', k = randomBytes(n % 90).toString('hex'); expect(digest(t)).toBe(createHash('sha256').update(t).digest('hex')); expect(hmac(k, t)).toBe(createHmac('sha256', k).update(t).digest('hex')); }

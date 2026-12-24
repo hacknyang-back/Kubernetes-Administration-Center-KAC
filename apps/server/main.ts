@@ -51,7 +51,7 @@ export async function build() {
       const [, url, inUrl] = /^(.*?)(?:[?&]proof=([\w.]+))?$/.exec(req.url)!, proof = String(req.headers['x-kac-proof'] ?? inUrl ?? ''); // EventSource cannot send a header
       const body = cookies.filter((c) => validSession(TOKEN, c)).map((c) => provenBody(pageKey(TOKEN, c), proof, req.method, host, url)).find(Boolean);
       if (body) promised.set(req, body);
-      if (!script && !body) return reply.code(401).send({ error: 'unauthorized', message: 'KAC 접속 토큰이 필요합니다. 서버 콘솔에 출력된 접속 주소로 여세요.' });
+      if (!script && !body) return reply.code(401).send({ error: 'unauthorized', message: 'KAC에 로그인해야 합니다. KAC를 다시 켰거나 12시간이 지나면 로그인이 끝납니다. KAC를 실행한 터미널에 나온 접속 주소를 새 탭에서 여세요. 그러면 이 탭도 이어서 쓸 수 있습니다.' });
       if (req.method !== 'GET' && req.headers['x-kac-request'] !== '1') return reply.code(403).send({ error: 'csrf', message: 'X-KAC-Request 헤더 없음' });
     }
     reply.header('X-Frame-Options', 'DENY').header('Referrer-Policy', 'no-referrer');

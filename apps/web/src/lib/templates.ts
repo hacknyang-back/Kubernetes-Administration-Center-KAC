@@ -35,8 +35,9 @@ export const TEMPLATES: Record<string, string> = {
 };
 /** The template of a kind, in the namespace that is chosen. A kind without one gets its first lines, so nothing has to be looked up. */
 export function templateFor(kind: string | null, gvr: string | null, ns: string): string {
-  if (!kind) return TEMPLATES['Deployment + Service'];
-  const known = TEMPLATES[kind]; if (known) return ns && kind !== 'Deployment + Service' ? known.replaceAll('namespace: kac-lab', `namespace: ${ns}`) : known;
+  // both come from the address, which a link may have written: only names are taken, never lines of YAML
+  if (!kind || !(Object.hasOwn(TEMPLATES, kind) || /^[A-Za-z][A-Za-z0-9]{0,62}$/.test(kind)) || (gvr && !/^[a-z0-9.-]+\/v\d+(?:(?:alpha|beta)\d+)?\/[a-z0-9-]+$/.test(gvr))) return TEMPLATES['Deployment + Service'];
+  const known = Object.hasOwn(TEMPLATES, kind) && TEMPLATES[kind]; if (known) return ns && kind !== 'Deployment + Service' ? known.replaceAll('namespace: kac-lab', `namespace: ${ns}`) : known;
   const [g, v] = (gvr ?? '').split('/'), api = g && v ? (g === 'core' ? v : `${g}/${v}`) : 'v1';
   return head(api, kind, `my-${kind.toLowerCase()}`, KINDS.find((k) => k.kind === kind && (k.group || 'core') === g)?.namespaced ?? true).replace('namespace: kac-lab', `namespace: ${ns || 'default'}`) + '# spec:\n';
 }
