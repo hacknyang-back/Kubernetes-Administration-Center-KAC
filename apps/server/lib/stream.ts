@@ -88,7 +88,7 @@ async function openForward(id: string, namespace: string, pod: string, port: num
     const input = new Transform({ transform(c, _e, cb) { const go = () => (up && up.readyState === 1 && up.bufferedAmount > HIGH ? setTimeout(go, 20) : cb(null, c)); go(); } }); sock.pipe(input);
     const pf = new PortForward(kc, true, guarded(kc, 15000, (ws) => {
       up = ws; const gone = () => { if (ws.readyState === 0) ws.terminate(); }; if (sock.destroyed) setImmediate(gone); else sock.on('close', gone);
-      ws.on('message', () => { if (sock.writableNeedDrain && !ws.isPaused && !sock.destroyed) { ws.pause(); sock.once('drain', () => ws.resume()); } });
+      let waiting = false; ws.on('message', () => { if (sock.writableNeedDrain && !waiting && !sock.destroyed) { waiting = true; ws.pause(); sock.once('drain', () => { waiting = false; ws.resume(); }); } });
     }));
     pf.portForward(namespace, pod, [port], sock, null, input).then((ws: any) => {
       if (sock.destroyed) { ws.close?.(); return; }
