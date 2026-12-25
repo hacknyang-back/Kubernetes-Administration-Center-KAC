@@ -4,7 +4,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
 import http from 'node:http';
 import net from 'node:net';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { startFake } from '../fixtures/fake-kube.ts';
@@ -59,6 +59,29 @@ describe('the printed address works', () => {
   it.each(['a b', '127.0.0.1:8003', 'http://127.0.0.1', '203.0.113.7'])('KAC_HOST=%s: says what is wrong and ends', async (host) => {
     const k = await start(host); expect(await k.ended).toBe(1); expect(k.out()).toContain('KAC_HOST'); expect(k.out()).not.toContain('token=');
   }, 20_000);
+});
+
+describe('while KAC is off another program may answer on its address', () => {
+  it('nothing that a page, the last sign-in address or a script sends there opens KAC once it is back; the new address and the token file do', async () => {
+    const KAC_DATA_DIR = mkdtempSync(join(tmpdir(), 'kac-off-')), KAC_PORT = String(await freePort()), file = () => readFileSync(join(KAC_DATA_DIR, 'token'), 'utf8'); const at = (p: string) => `http://127.0.0.1:${KAC_PORT}${p}`;
+    let k = await start('127.0.0.1', { KAC_DATA_DIR, KAC_PORT }); const first = k.link, as = await signIn(first), script = { cookie: `kac_token=${file()}` }; const raw = (path: string, headers: any) => new Promise<number>((ok, no) => http.get(at(path), { agent: false, headers }, (r) => { r.resume(); ok(r.statusCode!); }).on('error', no));
+    expect(await raw('/api/audit', script)).toBe(200); running.at(-1)!.kill(); await k.ended;
+    const heard: any[] = []; const other = http.createServer((q, s) => { heard.push({ url: q.url, headers: { cookie: q.headers.cookie ?? '', 'x-kac-proof': q.headers['x-kac-proof'] ?? '' } }); s.end(); }); await new Promise<void>((r) => other.listen(+KAC_PORT, '127.0.0.1', r));
+    await ask(at('/api/audit'), { as }); await ask(first); await raw('/api/audit', script); expect(heard).toHaveLength(3); await new Promise((r) => other.close(r));
+    k = await start('127.0.0.1', { KAC_DATA_DIR, KAC_PORT }); expect(k.link).not.toBe(first); for (const h of heard) expect(await raw(h.url, h.headers), h.url).toBe(401);
+    await signIn(k.link); expect(await raw('/api/audit', { cookie: `kac_token=${file()}` })).toBe(200);
+  }, 30_000);
+  it('a second KAC that finds the port taken leaves the token file of the first alone', async () => {
+    const KAC_DATA_DIR = mkdtempSync(join(tmpdir(), 'kac-two-')), KAC_PORT = String(await freePort()); await start('127.0.0.1', { KAC_DATA_DIR, KAC_PORT }); const token = readFileSync(join(KAC_DATA_DIR, 'token'), 'utf8');
+    const two = await start('127.0.0.1', { KAC_DATA_DIR, KAC_PORT }); expect(await two.ended).toBe(1); expect(two.out()).not.toContain('token='); expect(readFileSync(join(KAC_DATA_DIR, 'token'), 'utf8')).toBe(token);
+  }, 30_000);
+  it('KAC takes the other address that localhost may lead to, answers there like on its own, and says so when it is taken', async () => {
+    const { alsoHeld, kacAddress } = await import('../../apps/server/lib/address.ts'); expect(['127.0.0.1', 'localhost', '0.0.0.0', '::1', '127.0.0.2', '192.168.0.10'].map((h) => alsoHeld(kacAddress(h)))).toEqual([['::1'], ['::1'], ['::1'], ['127.0.0.1'], [], []]);
+    process.env.KAC_DATA_DIR = mkdtempSync(join(tmpdir(), 'kac-also-')); vi.resetModules(); const { build, listenAlso } = await import('../../apps/server/main.ts'); const app = await build(); const port = await freePort(); await app.listen({ port, host: '127.0.0.1' });
+    expect(await listenAlso(app as any, '127.0.0.4', port)).toBe(null); expect((await ask(`http://localhost:8003/auth?token=x`.replace('8003', String(port)), { connect: '127.0.0.4' })).status).toBe(421); // the same rules: this app was built for port 8003
+    expect(await listenAlso(app as any, '127.0.0.4', port)).toBe('EADDRINUSE'); await app.close(); const s = net.createServer(); await new Promise<void>((r) => s.listen(port, '127.0.0.4', r)); s.close(); // given back with KAC
+  }, 20_000);
+  it.runIf(v6)('with IPv6: localhost at ::1 is KAC, too', async () => { const k = await start('127.0.0.1'); const r = await ask(k.link.replace('127.0.0.1', 'localhost'), { connect: '::1' }); expect(r.status).toBe(302); expect(r.headers.location).toBe(k.link); }, 20_000);
 });
 
 describe("a port-forward never opens on an address that has KAC's cookie", () => {

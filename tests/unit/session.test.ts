@@ -3,13 +3,14 @@ import { it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import net from 'node:net';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { digest, hmac, makeProof } from '../../packages/core/proof.ts';
 
-let app: any, TOKEN = ''; const host = '127.0.0.1:8003';
+let app: any, store: any, TOKEN = ''; const host = '127.0.0.1:8003';
 beforeAll(async () => {
   const dir = mkdtempSync(join(tmpdir(), 'kac-session-')); process.env.KAC_DATA_DIR = dir; process.env.KAC_KUBECONFIG = join(dir, 'none');
-  TOKEN = (await import('../../apps/server/lib/store.ts')).TOKEN; app = await (await import('../../apps/server/main.ts')).build();
+  store = await import('../../apps/server/lib/store.ts'); TOKEN = store.TOKEN; app = await (await import('../../apps/server/main.ts')).build();
 });
 afterAll(() => app.close());
 const signIn = async () => { const h = (await app.inject({ url: `/auth?token=${TOKEN}`, headers: { host } })).headers; return { set: h['set-cookie'] as string, cookie: (h['set-cookie'] as string).split(';')[0], key: String(h.location).replace('/#k=', '').split('.')[0] }; };
@@ -64,7 +65,11 @@ it('the page takes the key out of the address, keeps it for its own origin and n
   try {
     const { signed, takeKey } = await import('../../apps/web/src/lib/key.ts'); const { api, clusterParam } = await import('../../apps/web/src/lib/api.ts'); const { key } = await signIn();
     const history = { replaceState: (_s: any, _t: string, u: string) => { past.push(u); } } as any;
-    takeKey({ hash: '#/overview' }, history); expect(past).toEqual([]); takeKey({ hash: `#k=${key}.${Date.now() + 3600_000}` }, history); expect(past).toEqual(['/']); expect(Object.values(kept)[0]).toMatch(new RegExp(`^${key}\\.\\d+$`));
+    await takeKey({ hash: '#/overview' }, history); expect(past).toEqual([]); await takeKey({ hash: `#k=${key}.${Date.now() + 3600_000}` }, history); expect(past).toEqual(['/']); expect(Object.values(kept)[0]).toMatch(new RegExp(`^${key}\\.\\d+$`));
+    const made = `#k=${'0'.repeat(64)}.${Date.now()}`, before = { ...kept }; const answer = g.fetch; // a web site leads here with a made-up key: the user stays signed in
+    g.fetch = async () => new Response('{}', { status: 401 }); await takeKey({ hash: made }, history); expect(kept).toEqual(before); expect(past).toEqual(['/', '/']);
+    g.fetch = async () => new Response('{}'); const again = (await signIn()).key; await takeKey({ hash: `#k=${again}.${Date.now()}` }, history); expect(Object.values(kept)[0]).toContain(again); // a real sign-in replaces the key of the last one
+    Object.assign(kept, before); g.fetch = answer;
     await api('/audit'); const proof = sent[0][1]['X-KAC-Proof']; expect(JSON.stringify(sent)).not.toContain(key); expect(+proof.split('.')[0]).toBeGreaterThan(Date.now() + 3500_000); // KAC's clock, learned at the sign-in
     expect(proof).toBe(makeProof(key, +proof.split('.')[0], 'GET', host, '/api/audit')); expect(clusterParam()).toBe(''); expect(signed('/api/watch?gvr=a')).toMatch(/^\/api\/watch\?gvr=a&proof=\d{13}\.[a-f0-9]{64}\.[a-f0-9]{64}$/); expect(signed('/api/watch?gvr=a')).not.toContain(key);
   } finally { g.fetch = old.fetch; g.location = old.location; Object.defineProperty(g, 'localStorage', { configurable: true, value: old.localStorage }); }
@@ -73,6 +78,24 @@ it('the page takes the key out of the address, keeps it for its own origin and n
 it('what another program left on this address does not stay: cached pages, a worker, scripts from elsewhere', async () => {
   const get = (url: string, more = {}) => app.inject({ url, headers: { host, ...more } });
   expect((await get(`/auth?token=${TOKEN}`)).headers['clear-site-data']).toBe('"cache"'); // not "storage": learning progress is kept there
+  expect(app.server.requestTimeout).toBeGreaterThan(0);
   const worker = await get('/sw.js', { 'service-worker': 'script' }); expect(worker.headers['content-type']).toContain('javascript'); expect(worker.body).toContain('unregister()'); expect(worker.body).not.toContain('fetch');
   const csp = String((await get('/')).headers['content-security-policy']); expect(csp).toContain("script-src 'self';"); expect(csp).toContain("connect-src 'self'"); expect(csp).not.toMatch(/script-src[^;]*unsafe/);
+});
+
+it('a worker that another program left saw the sign-in first: its visit ends every sign-in, the address and the token at once', async () => {
+  TOKEN = store.TOKEN; const s = await signIn(), old = TOKEN; expect(await status(s.cookie, s.key)).toBe(200); store.setMode('admin'); const said = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try { await app.inject({ url: '/any.js', headers: { host, 'service-worker': 'script' } }); expect(said.mock.calls.join()).toContain(`/auth?token=${store.TOKEN}`); } finally { said.mockRestore(); }
+  expect(store.TOKEN).not.toBe(old); expect(store.getMode()).toBe('read'); expect(await status(s.cookie, s.key)).toBe(401); expect((await app.inject({ url: `/auth?token=${old}`, headers: { host } })).statusCode).toBe(401); expect(await status(`kac_token=${old}`)).toBe(401);
+  TOKEN = store.TOKEN; const n = await signIn(); expect(await status(n.cookie, n.key)).toBe(200); expect(store.readAudit()[0].action).toBe('login.renewed');
+});
+it('every kind of answer has the protecting headers, refusals too, and nothing of the cluster or the sign-in is stored by the browser', async () => {
+  const s = await signIn(); const proof = (url: string) => ({ cookie: s.cookie, 'x-kac-proof': makeProof(s.key, Date.now(), 'GET', host, url) });
+  const table: [string, object, number][] = [[`/auth?token=${TOKEN}`, {}, 302], ['/auth?token=x', {}, 401], ['/api/audit', {}, 401], ['/api/audit', proof('/api/audit'), 200], ['/api/audit', { ...proof('/api/audit'), origin: 'http://evil.example' }, 403], ['/api/audit', { host: 'evil.example' }, 421]];
+  for (const [url, headers, code] of table) { const r = await app.inject({ url, headers: { host, ...headers } }); expect(r.statusCode, url).toBe(code); expect(r.headers['content-security-policy'], url).toContain("default-src 'none'"); expect(r.headers).toMatchObject({ 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' }); }
+});
+it('content for an address that KAC does not have is refused before it is read', async () => {
+  await app.listen({ port: 0, host: '127.0.0.1' }); const { port } = app.server.address(); const started = Date.now();
+  const said = await new Promise<string>((done) => { let got = ''; const c = net.connect(port, '127.0.0.1', () => c.write(`POST /zz HTTP/1.1\r\nHost: ${host}\r\nContent-Type: application/json\r\nContent-Length: 5000000\r\n\r\n{"a":`)); c.on('data', (x) => (got += x)); c.on('close', () => done(got)); });
+  expect(said).toMatch(/^HTTP\/1\.1 404/); expect(Date.now() - started).toBeLessThan(2000);
 });

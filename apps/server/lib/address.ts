@@ -29,6 +29,9 @@ export function allowedHostList(a: Address, port: number, extra = process.env.KA
   return all;
 }
 
+/** `localhost` leads a browser to 127.0.0.1 or to ::1, whichever answers. KAC takes the other one too, so that no other program can answer there in its name. */
+export const alsoHeld = (a: Address): string[] => (a.bind === '::1' ? ['127.0.0.1'] : ['127.0.0.1', '0.0.0.0'].includes(a.bind) ? ['::1'] : []);
+
 /** Loopback addresses for port-forwards, best first, without those that KAC itself may be opened on. macOS has only ::1 unless 127.0.0.2 is added. */
 export function forwardHosts(a: Address, allowed: Iterable<string>): string[] {
   const own = new Set([a.host, '127.0.0.1', ...[...allowed].map(hostOf)]);

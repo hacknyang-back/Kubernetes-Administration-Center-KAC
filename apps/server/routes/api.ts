@@ -99,7 +99,7 @@ async function mutate(o: MutateOpts) {
 }
 
 /** Closes every port-forward and records each, as if it had been stopped by hand. */
-function closeForwards(why: string) {
+export function closeForwards(why: string) {
   const open = listForwards(); stopAllForwards();
   for (const f of open) audit({ action: 'pod.portforward.stop', target: f.id, result: 'ok', message: why, identity: identity.get(), context: configInfo().current });
   return open.length;
@@ -142,6 +142,9 @@ const drainOutcome = ({ results }: any): Outcome => {
 const execOutcome = (r: any): Outcome => (r.exitCode === null ? { result: 'error', message: ['Timeout', 'Closed'].includes(r.status) ? r.message : '명령을 시작하지 못했거나 종료 코드를 받지 못했습니다 (no exit code)' } : { result: 'ok', message: `exit code ${r.exitCode}` });
 /** A paused Deployment accepts these changes, but nothing rolls out until it is resumed; kubectl refuses them too. */
 const refusePaused = (dep: any, what: string) => { if (dep.spec?.paused) throw new HttpError(409, 'paused', `이 Deployment는 일시 중지(paused) 상태라 ${what} 요청을 보내도 아무것도 바뀌지 않습니다. 먼저 kubectl rollout resume deployment/${dep.metadata.name} -n ${dep.metadata.namespace}`); };
+
+/** An answer that is written piece by piece, with the headers that every answer gets (main.ts). */
+const directly = (reply: FastifyReply) => { reply.raw.setHeaders(new Map(Object.entries(reply.getHeaders()).map(([k, v]) => [k, String(v)]))); return reply.raw; };
 
 export async function apiRoutes(app: FastifyInstance) {
   app.setErrorHandler((err: any, req, reply) => {
@@ -497,7 +500,7 @@ export async function apiRoutes(app: FastifyInstance) {
     const { namespace, name, container, previous, follow, tailLines } = req.query;
     const left = new AbortController(); reply.raw.on('close', () => left.abort()); // the tab may close before the API server answers
     const up = await kstream({ signal: left.signal, path: `/api/v1/namespaces/${seg(namespace, 'namespace')}/pods/${seg(name)}/log`, query: { container, previous: previous === '1' ? 'true' : undefined, follow: follow === '1' ? 'true' : undefined, tailLines: tailLines || 500, timestamps: 'true' }, accept: '*/*' });
-    reply.raw.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    directly(reply).writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     pipeline(up, reply.raw, () => {}); // also ends the answer when the API connection dies
     return reply;
   });
@@ -526,7 +529,7 @@ export async function apiRoutes(app: FastifyInstance) {
 
   app.get('/watch', async (req: any, reply: FastifyReply) => {
     const r = await gvr(req.query);
-    relayWatch(resourcePath(r, r.namespaced ? req.query.namespace || null : null), req.query.resourceVersion, reply.raw);
+    relayWatch(resourcePath(r, r.namespaced ? req.query.namespace || null : null), req.query.resourceVersion, directly(reply));
     return reply;
   });
 }

@@ -1,5 +1,5 @@
 // KAC local state: data dir, access token, read-only/admin mode, audit log (JSONL, no secret values).
-import { closeSync, existsSync, fstatSync, openSync, readSync, writeSync, mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readSync, writeSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { clean } from './record.ts';
@@ -9,12 +9,18 @@ export const DATA = resolve(process.env.KAC_DATA_DIR || join(ROOT, 'data'));
 mkdirSync(DATA, { recursive: true, mode: 0o700 });
 
 const tokenFile = join(DATA, 'token');
-// An empty or damaged token (disk full on the first start) would weaken or break access, so treat it as missing.
-if (!existsSync(tokenFile) || !/^[a-f0-9]{48,}$/.test(readFileSync(tokenFile, 'utf8').trim())) {
-  writeFileSync(tokenFile + '.tmp', randomBytes(24).toString('hex'), { mode: 0o600 }); renameSync(tokenFile + '.tmp', tokenFile);
+const newToken = () => randomBytes(24).toString('hex');
+/** The access token of this run. It is never read from the file: while KAC is off another program may answer on its address, and whatever
+ *  a browser or a script sent there (the sign-in address of the last run, too) must open nothing once KAC is back. */
+export let TOKEN = newToken();
+/** For scripts, which read the file. Written when KAC has its address: a second KAC that finds the port taken must not replace the token of the first.
+ *  Returns why it could not be written; signing in does not need the file. */
+export function saveToken(): string | null {
+  const tmp = `${tokenFile}.${process.pid}.tmp`;
+  try { rmSync(tmp, { force: true }); writeFileSync(tmp, TOKEN, { mode: 0o600, flag: 'wx' }); renameSync(tmp, tokenFile); return null; } catch (e: any) { return e.message; }
 }
-chmodSync(tokenFile, 0o600);
-export const TOKEN = readFileSync(tokenFile, 'utf8').trim();
+/** Ends every sign-in, the sign-in address and the token of scripts at once. */
+export function renewToken() { TOKEN = newToken(); return saveToken(); }
 
 // Every start is read-only; admin mode must be switched on explicitly (master prompt §10).
 let mode: 'read' | 'admin' = 'read';
