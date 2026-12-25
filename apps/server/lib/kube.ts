@@ -13,7 +13,7 @@ import { delimiter, join } from 'node:path';
 export const FIELD_MANAGER = 'hacknyang-kac';
 
 export class KubeError extends Error {
-  status: number; reason: string; kind: string; details?: any;
+  status: number; reason: string; kind: string; details?: any; /** the whole request had left when it failed: a change may have been made */ sent?: boolean;
   constructor(status: number, reason: string, message: string, details?: any) {
     super(message);
     this.status = status; this.reason = reason; this.details = details;
@@ -139,6 +139,11 @@ export function credentials(): Promise<any> {
   ]).finally(() => clearTimeout(timer));
 }
 
+/** Admission webhooks may take 30 s. A change that is given up earlier may still be made, and would be recorded as failed. */
+export const WRITE = { limitMs: 60_000 };
+/** Largest answer that is read: one text cannot hold more than 512 MB, and trying would end KAC. */
+export const ANSWER = { maxBytes: 256 * 1024 * 1024 };
+
 async function open(r: Req): Promise<http.IncomingMessage> {
   const u = buildUrl(r.path, r.query);
   const opts: any = { method: r.method ?? 'GET', signal: r.signal, headers: { Accept: r.accept ?? 'application/json', 'User-Agent': 'hacknyang-kac/0.7' } };
@@ -152,9 +157,10 @@ async function open(r: Req): Promise<http.IncomingMessage> {
   }
   const mod = u.protocol === 'https:' ? https : http;
   return new Promise((resolve, reject) => {
-    const req = mod.request(u, opts, resolve);
-    req.setTimeout(r.timeoutMs ?? 15000, () => req.destroy(new KubeError(0, 'timeout', `API 서버 응답 시간 초과 (${r.timeoutMs ?? 15000}ms)`)));
-    req.on('error', (e: any) => reject(e instanceof KubeError ? e : new KubeError(0, 'network', `API 서버 연결 실패: ${e.code ?? ''} ${e.message}`)));
+    const req = mod.request(u, opts, resolve); let sent = false; req.once('finish', () => { sent = true; });
+    const limit = r.timeoutMs ?? 15_000;
+    req.setTimeout(limit, () => req.destroy(new KubeError(0, 'timeout', `API 서버 응답 시간 초과 (${limit}ms)`)));
+    req.on('error', (e: any) => reject(Object.assign(e instanceof KubeError ? e : new KubeError(0, 'network', `API 서버 연결 실패: ${e.code ?? ''} ${e.message}`), { sent })));
     if (payload) req.write(payload);
     req.end();
   });
@@ -162,10 +168,10 @@ async function open(r: Req): Promise<http.IncomingMessage> {
 
 function readAll(res: http.IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    res.on('data', (c) => chunks.push(c));
-    res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    res.on('error', reject);
+    const chunks: Buffer[] = []; let size = 0; const fail = (e: any) => reject(e instanceof KubeError ? e : Object.assign(new KubeError(0, 'network', `API 서버 연결이 답 도중에 끊김: ${e.code ?? ''} ${e.message}`), { sent: true }));
+    res.on('data', (c) => { chunks.push(c); if ((size += c.length) > ANSWER.maxBytes) { chunks.length = 0; res.destroy(new KubeError(0, 'too_large', `API 서버의 답이 ${Math.round(ANSWER.maxBytes / 1048576)}MB보다 큽니다. 네임스페이스를 골라 다시 보세요. (answer too large, choose a namespace)`)); } });
+    res.on('end', () => { try { resolve(Buffer.concat(chunks).toString('utf8')); } catch (e) { fail(e); } });
+    res.on('error', fail);
   });
 }
 

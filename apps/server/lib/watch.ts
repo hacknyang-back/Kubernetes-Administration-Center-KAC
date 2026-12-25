@@ -3,7 +3,7 @@
 // To the browser: RESYNC = read the list again · LIVE = connected now · ERROR = not connected (a retry follows) · otherwise a change.
 import type { ServerResponse } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { KubeError, kget, kstream } from './kube.ts';
+import { ANSWER, KubeError, kget, kstream } from './kube.ts';
 
 /** The API server ends a watch after 240 s and sends bookmarks about once a minute; longer silence is a dead connection. */
 export const WATCH = { silentMs: 270_000, /** wait for the answer to a new watch */ openMs: 30_000, /** a watch that lasted this long was a working one */ longMs: 10_000 };
@@ -27,10 +27,10 @@ export async function relayWatch(path: string, from: string | undefined, out: Se
         const end = () => { clearTimeout(silent); resolve(); };
         heard(); let buf = ''; up.setEncoding('utf8');
         up.on('data', (c: string) => {
-          heard(); buf += c; let i;
+          heard(); buf += c; let i; if (buf.length > ANSWER.maxBytes && !c.includes('\n')) { why = '끝나지 않는 줄 (endless line)'; buf = ''; up.destroy(); return; }
           while ((i = buf.indexOf('\n')) >= 0) {
             const line = buf.slice(0, i); buf = buf.slice(i + 1); if (!line.trim()) continue;
-            let ev: any; try { ev = JSON.parse(line); } catch { reject(new KubeError(0, 'error', 'API 서버가 JSON이 아닌 답을 보냈습니다 (중간의 프록시나 로그인 화면일 수 있습니다).')); up.destroy(); return; }
+            let ev: any; try { ev = JSON.parse(line); } catch {} if (!ev || typeof ev !== 'object') { reject(new KubeError(0, 'error', 'API 서버가 JSON이 아닌 답을 보냈습니다 (중간의 프록시나 로그인 화면일 수 있습니다).')); up.destroy(); return; }
             if (ev.type === 'ERROR') { reject(new KubeError(ev.object?.code ?? 0, ev.object?.reason ?? 'error', ev.object?.message ?? 'watch 오류')); up.destroy(); return; }
             rv = ev.object?.metadata?.resourceVersion ?? rv;
             if (ev.type !== 'BOOKMARK') send({ type: ev.type, name: ev.object?.metadata?.name, namespace: ev.object?.metadata?.namespace, resourceVersion: rv });

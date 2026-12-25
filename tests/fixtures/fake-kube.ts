@@ -24,7 +24,7 @@ const deepMerge = (a: any, b: any): any => {
   return o;
 };
 
-export function startFake(port = 0, opts: { cluster?: ReturnType<typeof sampleCluster>; readonly?: boolean; intercept?: (method: string, path: string, res: http.ServerResponse, url: URL) => number | void | Promise<number | void>; upgrade?: (url: URL, sock: import('node:stream').Duplex) => boolean } = {}) { // intercept: delay a request, answer it through res, or return a status ≥ 400 to make it fail · upgrade: true = handled
+export function startFake(port = 0, opts: { cluster?: ReturnType<typeof sampleCluster>; readonly?: boolean; intercept?: (method: string, path: string, res: http.ServerResponse, url: URL) => number | void | Promise<number | void>; upgrade?: (url: URL, sock: import('node:stream').Duplex, req: http.IncomingMessage) => boolean } = {}) { // intercept: delay a request, answer it through res, or return a status ≥ 400 to make it fail · upgrade: true = handled
   const c = opts.cluster ?? sampleCluster();
   const store: Record<string, any[]> = c.objects;
   store.events = store.events ?? [];
@@ -150,7 +150,7 @@ export function startFake(port = 0, opts: { cluster?: ReturnType<typeof sampleCl
   // Sample behaviour only: a few canned commands, and every forwarded port answers one HTTP response.
   const wss = new WebSocketServer({ noServer: true, handleProtocols: (ps) => (ps.has('v4.channel.k8s.io') ? 'v4.channel.k8s.io' : false) });
   server.on('upgrade', (req, sock, head) => {
-    const u = new URL(req.url!, 'http://x'); if (opts.upgrade?.(u, sock)) return; const m = /^\/api\/v1\/namespaces\/([^/]+)\/pods\/([^/]+)\/(exec|portforward)$/.exec(u.pathname);
+    const u = new URL(req.url!, 'http://x'); if (opts.upgrade?.(u, sock, req)) return; const m = /^\/api\/v1\/namespaces\/([^/]+)\/pods\/([^/]+)\/(exec|portforward)$/.exec(u.pathname);
     const pod = m && (store.pods ?? []).find((x: any) => x.metadata.namespace === m[1] && x.metadata.name === m[2]);
     if (!m || !pod) { sock.end('HTTP/1.1 404 Not Found\r\n\r\n'); return; }
     if (readonly) { sock.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }

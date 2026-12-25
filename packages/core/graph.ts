@@ -189,14 +189,14 @@ export function podRefs(p: any): PodRef[] {
 /** Sub-graph reachable from `id` within `depth` hops, following edges both up and down. */
 export function neighborhood(g: Graph, id: string, depth = 2): Graph {
   const keep = new Set([id]);
-  let frontier = [id];
+  let frontier = new Set([id]);
   for (let d = 0; d < depth; d++) {
     const next: string[] = [];
     for (const e of g.edges) {
-      if (frontier.includes(e.from) && !keep.has(e.to)) { keep.add(e.to); next.push(e.to); }
-      if (frontier.includes(e.to) && !keep.has(e.from)) { keep.add(e.from); next.push(e.from); }
+      if (frontier.has(e.from) && !keep.has(e.to)) { keep.add(e.to); next.push(e.to); }
+      if (frontier.has(e.to) && !keep.has(e.from)) { keep.add(e.from); next.push(e.from); }
     }
-    frontier = next;
+    frontier = new Set(next);
   }
   return { nodes: g.nodes.filter((n) => keep.has(n.id)), edges: g.edges.filter((e) => keep.has(e.from) && keep.has(e.to)) };
 }

@@ -8,3 +8,10 @@ kubeconfig*
 *.pem
 *.key
 *.crt
+.env.*
+!.env.example
+admin.conf
+# files of a KAC_DATA_DIR that somebody puts inside this folder
+/**/token
+audit.jsonl
+sample-kubeconfig

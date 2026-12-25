@@ -35,7 +35,9 @@ export function commandShape(argv: string[]): string {
 
 /** The parts of an API server's or webhook's message that never hold a value. */
 const PHRASES = [/expected [a-z]+(?=, got)/, /Invalid value/, /Required value/, /Unsupported value/, /Duplicate value/, /Too long/, /Too many/, /Forbidden/, /field is immutable/, /already exists/, /not found/, /object has been modified/, /exceeded quota/,
-  /violates PodSecurity "[a-z]+:[\w.]+"/, /admission webhook "[\w.-]{1,120}" denied the request/, /cannot [a-z]+ resource "[a-z]+(?:\/[a-z]+)?"/, /conflicts? with "[\w.-]{1,60}"/];
+  /violates PodSecurity "[a-z]+:[\w.]+"/, /admission webhook "[\w.-]{1,120}" denied the request/, /cannot [a-z]+ resource "[a-z]+(?:\/[a-z]+)?"/];
+/** Two field managers disagree (server-side apply). Any other sentence of this shape may quote a value. */
+const MANAGER = /conflicts? with "[\w.-]{1,60}"/;
 /** Sentences of the API server itself. A webhook writes what it likes into a warning, also the value it warns about. */
 const WARNINGS = [/would violate PodSecurity "[a-z]+:[\w.]+"/, /(?:[a-z0-9.-]{1,80}\/)?v\d+(?:(?:alpha|beta)\d+)? [A-Z][A-Za-z]{1,60} is deprecated in v1\.\d+\+(?:, unavailable in v1\.\d+\+)?/, /unknown field/, /duplicate field/];
 /** Warnings of a change that worked: the known part of known ones, and how many others there were. */
@@ -44,9 +46,12 @@ export function warningsKept(all: unknown, secret: boolean): string[] | undefine
   const known = secret ? [] : all.flatMap((w) => WARNINGS.flatMap((p) => p.exec(String(w))?.[0] ?? []).slice(0, 1)), rest = all.length - known.length;
   return [...known, ...(rest ? [`경고 ${rest}개 (내용은 기록하지 않음 · warnings not logged)`] : [])];
 }
-const reasonOf = (e: any) => [e?.reason, e?.code].find((x) => typeof x === 'string' && /^[A-Za-z_]{1,40}$/.test(x)) ?? 'error';
+/** Reasons of the API server (metav1.StatusReason), and the codes of KAC and of node. A webhook may answer with a reason of its own, which can be anything. */
+const REASONS = new Set('Unauthorized Forbidden NotFound AlreadyExists Conflict Gone Invalid ServerTimeout StoreReadError Timeout TooManyRequests BadRequest MethodNotAllowed NotAcceptable RequestEntityTooLarge UnsupportedMediaType InternalError Expired ServiceUnavailable error timeout network config no_config too_large bad_path invalid not_found not_running bad_container bad_command bad_target drain_blocked paused read_only confirm_required discovery_failed not_served wrong_kind masked_secret ECONNREFUSED ECONNRESET ENOTFOUND ETIMEDOUT EHOSTUNREACH ENETUNREACH EPIPE'.split(' '));
+const ROOTS = /^(metadata|spec|status|data|stringData|binaryData|immutable|type|kind|apiVersion|rules|subjects|roleRef|aggregationRule|secrets|imagePullSecrets|automountServiceAccountToken|webhooks|provisioner|parameters|reclaimPolicy|volumeBindingMode|value|template|endpoints|subsets|ports|addressType)(?=[.[]|$)/;
+const reasonOf = (e: any) => [e?.reason, e?.code].find((x) => typeof x === 'string' && REASONS.has(x)) ?? 'error';
 const fieldsOf = (e: any): string[] => (Array.isArray(e?.details?.causes) ? e.details.causes : [])
-  .map((c: any) => String(c?.field ?? '').replace(/\[(?!\d+\])[^\]]*\]/g, '[…]')).filter((f: string) => /^[A-Za-z][\w.\[\]…-]{0,160}$/.test(f)).slice(0, 5); // a key in brackets is typed text too
+  .map((c: any) => String(c?.field ?? '').replace(/\[(?!\d+\])[^\]]*\]/g, '[…]')).filter((f: string) => ROOTS.test(f) && /^[\w.\[\]…-]{1,160}$/.test(f)).slice(0, 5); // a key in brackets is typed text too
 
 /** Why a change failed. The API server and webhooks quote what they refuse, a login tool prints what it likes: of those only known words are kept.
  *  Sentences that KAC wrote itself are kept whole. `note` is added by KAC to an error from elsewhere. */
@@ -56,7 +61,7 @@ export function failure(e: any, secret: boolean): string {
   if (e?.reason === 'config') return `자격 증명/TLS 설정 오류 (내용은 기록하지 않음 · credential error, details not logged)${note}`;
   const outside = !(e instanceof Error) || (typeof (e as any).status === 'number' && (e as any).status > 0) || /^(Syntax|Type|Range|Reference)Error$/.test(e.name);
   if (!outside) return e.message + note;
-  const said = String(e?.message ?? ''), known = PHRASES.flatMap((p) => p.exec(said)?.[0] ?? []), fields = fieldsOf(e);
+  const said = String(e?.message ?? ''), known = [...PHRASES, ...(e?.reason === 'Conflict' ? [MANAGER] : [])].flatMap((p) => p.exec(said)?.[0] ?? []), fields = fieldsOf(e);
   if (!known.length && !fields.length) return `${reasonOf(e)} (내용은 기록하지 않음 · details not logged)${note}`;
   return `${reasonOf(e)}: ${[...known, fields.length && `필드 ${fields.join(', ')}`].filter(Boolean).join(' · ')}${note}`;
 }

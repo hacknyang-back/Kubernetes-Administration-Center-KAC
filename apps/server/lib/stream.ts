@@ -1,20 +1,29 @@
 // pods/exec (one-shot, no TTY) and pods/portforward over the Kubernetes WebSocket channel protocol.
 // https://kubernetes.io/docs/reference/kubectl/generated/kubectl_exec/  ·  …/kubectl_port-forward/
 import net from 'node:net';
-import { Writable, PassThrough } from 'node:stream';
+import { Writable, Transform } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { Exec, PortForward } from '@kubernetes/client-node';
+import { WebSocketHandler } from '@kubernetes/client-node/dist/web-socket-handler.js';
+import WebSocket from 'ws';
 import { clusterIsLive, credentials, kubeConfig } from './kube.ts';
 import { forwardHosts, kacAddress } from './address.ts';
 
 export type ExecResult = { stdout: string; stderr: string; exitCode: number | null; status: string; message?: string; truncated: boolean; ms: number };
 const CAP = 64 * 1024;
 
+/** The library throws inside its message listener on a frame it does not expect; there nobody could catch it and KAC would end. */
+const guarded = (kc: any, limitMs: number, made?: (ws: any) => void) => new (WebSocketHandler as any)(kc, (uri: string, protocols: string[], opts: any) => {
+  const ws: any = new WebSocket(uri, protocols, { ...opts, handshakeTimeout: limitMs, maxPayload: 16 << 20 }); made?.(ws);
+  Object.defineProperty(ws, 'onmessage', { set: (f: any) => ws.addEventListener('message', (e: any) => { try { f(e); } catch { ws.terminate(); } }) });
+  return ws;
+}, { stdin: { pause() {} }, stdout: { end() {} }, stderr: { end() {} } });
+
 /** Run a command in a container and collect its output (capped, with a timeout). */
 export async function execOnce(ns: string, pod: string, container: string, command: string[], timeoutMs = 15000): Promise<ExecResult> {
   const kc = kubeConfig(); if (!kc) throw new Error('클러스터에 연결되어 있지 않습니다');
   const t0 = Date.now(); let out = '', err = '', truncated = false;
-  const sink = (add: (s: string) => void) => { const dec = new StringDecoder('utf8'); return new Writable({ write(c, _e, cb) { add(dec.write(c)); cb(); } }); }; // a character may be split over two frames
+  const sink = (add: (s: string) => void) => { const dec = new StringDecoder('utf8'); return new Writable({ write(c, _e, cb) { add(dec.write(c)); cb(); } }).on('error', () => {}); }; // a character may be split over two frames
   const take = (s: string, cur: string) => { if (cur.length + s.length > CAP) { truncated = true; return cur + s.slice(0, Math.max(0, CAP - cur.length)); } return cur + s; };
   return new Promise<ExecResult>((resolve, reject) => {
     let done = false; let ws: any;
@@ -22,11 +31,11 @@ export async function execOnce(ns: string, pod: string, container: string, comma
     const timer = setTimeout(() => finish({ exitCode: null, status: 'Timeout', message: `${timeoutMs / 1000}초 안에 끝나지 않아 연결을 닫았습니다` }), timeoutMs);
     // the library offers no way to cancel a connection that is still being opened, so its WebSocket gets the same limit
     const limited = Object.assign(Object.create(kc), { applyToHTTPSOptions: async (o: any) => { Object.assign(o, await credentials(), { handshakeTimeout: timeoutMs }); } });
-    new Exec(limited).exec(ns, pod, container, command, sink((s) => (out = take(s, out))), sink((s) => (err = take(s, err))), null, false, (st: any) => {
+    new Exec(limited, guarded(limited, timeoutMs)).exec(ns, pod, container, command, sink((s) => (out = take(s, out))), sink((s) => (err = take(s, err))), null, false, (st: any) => {
       // the status channel carries a metav1.Status: Success, or Failure with reason NonZeroExitCode + causes[ExitCode]
-      const code = st?.status === 'Success' ? 0 : Number(st?.details?.causes?.find((c: any) => c.reason === 'ExitCode')?.message ?? NaN);
+      const code = st?.status === 'Success' ? 0 : Number([st?.details?.causes].flat().find((c: any) => c?.reason === 'ExitCode')?.message ?? NaN);
       finish({ exitCode: Number.isNaN(code) ? null : code, status: st?.status ?? 'Unknown', message: st?.message });
-    }).then((w) => { ws = w; w.on('close', () => setTimeout(() => finish({ exitCode: null, status: 'Closed', message: '상태 응답 없이 연결이 닫혔습니다' }), 50)); },
+    }).then((w) => { ws = w; if (done) return w.close(); w.on('close', () => setTimeout(() => finish({ exitCode: null, status: 'Closed', message: '상태 응답 없이 연결이 닫혔습니다' }), 50)); },
       (e: any) => { if (!done) { done = true; clearTimeout(timer); reject(Object.assign(new Error(wsError(e)), { status: e?.statusCode ?? 502 })); } });
   });
 }
@@ -70,15 +79,20 @@ export function startForward(namespace: string, pod: string, port: number): Prom
 async function openForward(id: string, namespace: string, pod: string, port: number): Promise<Forward> {
   const kc = kubeConfig(); if (!kc) throw new Error('클러스터에 연결되어 있지 않습니다');
   if (forwards.size + opening.size >= 10) throw new Error('동시에 열 수 있는 port-forward는 10개까지입니다');
-  const pf = new PortForward(kc), before = closedAll;
+  const before = closedAll;
   const socks = new Set<net.Socket>();
   const server = net.createServer((sock) => {
     socks.add(sock); sock.on('close', () => socks.delete(sock));
     const f = forwards.get(id)?.f; if (f) f.connections++;
-    const input = new PassThrough(); sock.pipe(input);
+    let up: any; const HIGH = 1 << 20; // whoever sends faster than the other side reads has to wait; otherwise what is under way fills the memory of KAC
+    const input = new Transform({ transform(c, _e, cb) { const go = () => (up && up.readyState === 1 && up.bufferedAmount > HIGH ? setTimeout(go, 20) : cb(null, c)); go(); } }); sock.pipe(input);
+    const pf = new PortForward(kc, true, guarded(kc, 15000, (ws) => {
+      up = ws; const gone = () => { if (ws.readyState === 0) ws.terminate(); }; if (sock.destroyed) setImmediate(gone); else sock.on('close', gone);
+      ws.on('message', () => { if (sock.writableNeedDrain && !ws.isPaused && !sock.destroyed) { ws.pause(); sock.once('drain', () => ws.resume()); } });
+    }));
     pf.portForward(namespace, pod, [port], sock, null, input).then((ws: any) => {
       if (sock.destroyed) { ws.close?.(); return; }
-      ws.on?.('close', () => sock.end()); sock.on('close', () => { try { ws.close?.(); } catch {} });
+      ws.on?.('close', () => sock.end()); sock.on('close', () => { try { ws.resume?.(); ws.close?.(); } catch {} });
     }, () => sock.destroy());
     sock.on('error', () => {});
   });

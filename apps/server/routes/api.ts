@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream';
 import { relayWatch } from '../lib/watch.ts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import YAML from 'yaml';
-import { kreq, kget, kstream, KubeError, loadConfig, configInfo, connected, pinCluster, perCluster, FIELD_MANAGER } from '../lib/kube.ts';
+import { kreq, kget, kstream, KubeError, type KubeResult, type Req, WRITE, loadConfig, configInfo, connected, clusterIsLive, pinCluster, perCluster, FIELD_MANAGER } from '../lib/kube.ts';
 import { discover, resourcePath, type ApiResource } from '../lib/discovery.ts';
 import { snapshot, listEvents, findResource, METADATA } from '../lib/snapshot.ts';
 import { audit, readAudit, getMode, setMode } from '../lib/store.ts';
@@ -15,7 +15,7 @@ import { analyzeCluster, detectClusterDomain, detectKubeProxy } from '../../../p
 import { tracePath } from '../../../packages/core/trace.ts';
 import { buildGraph, neighborhood, nid } from '../../../packages/core/graph.ts';
 import { buildNetwork, accessPath } from '../../../packages/core/network.ts';
-import { canJudge, evaluateTraffic } from '../../../packages/core/netpol.ts';
+import { canJudge, evaluateTraffic, type Known } from '../../../packages/core/netpol.ts';
 import { diagnose } from '../../../packages/core/diagnose.ts';
 import { eventsFor } from '../../../packages/core/events.ts';
 import { planDrain, evictionBody, rollbackPatch, restartPatch, deploymentHistory, daemonSetPlacement, type DrainOpts } from '../../../packages/core/ops.ts';
@@ -77,7 +77,9 @@ async function whoami() {
 }
 
 type Outcome = { result: 'ok' | 'partial' | 'error'; message?: string };
-type MutateOpts = { action: string; target: string; dryRun?: boolean; confirmNeeded?: string | null; confirm?: string; fn: () => Promise<any>; /** how a call that did not throw really ended */ outcome?: (r: any) => Outcome };
+/** Sends a change. The mode is asked again right before, because everything read until then took time in which read-only mode may have come back. */
+type Send = (r: Req) => Promise<KubeResult>;
+type MutateOpts = { action: string; target: string; dryRun?: boolean; confirmNeeded?: string | null; confirm?: string; /** `send` is the only way to write from here */ fn: (send: Send) => Promise<any>; /** how a call that did not throw really ended */ outcome?: (r: any) => Outcome };
 function mayChange(o: Pick<MutateOpts, 'target' | 'dryRun' | 'confirmNeeded' | 'confirm'>) {
   if (o.dryRun) return;
   if (getMode() !== 'admin') throw new HttpError(403, 'read_only', '읽기 전용 모드입니다. 상단에서 관리 모드로 전환한 뒤 다시 시도하세요.');
@@ -90,8 +92,11 @@ async function mutate(o: MutateOpts) {
   const id = o.dryRun ? undefined : randomUUID().slice(0, 8);
   const secret = o.target.startsWith('Secret ');
   const lost = [id ? audit({ id, ...base, result: 'started' }) : null];
+  const send: Send = (r) => { if (clusterIsLive()) mayChange(o); /* a job that runs while another cluster is chosen ends on its own one */ return kreq({ timeoutMs: WRITE.limitMs, ...r }).catch((e) => {
+    if (e instanceof KubeError && e.status === 0 && e.sent && !o.dryRun) e.message += ' · 요청은 이미 전달돼 적용됐을 수 있습니다. 객체를 다시 읽어 확인하세요. (result unknown, it may have been applied)';
+    throw e; }); };
   let r: any;
-  try { r = await o.fn(); }
+  try { r = await o.fn(send); }
   catch (e: any) { audit({ id, ...base, result: 'error', status: e.status ?? e.statusCode, message: failure(e, secret) }); throw e; }
   lost.push(audit({ id, ...base, ...(o.outcome?.(r) ?? { result: 'ok' }), warnings: warningsKept(r?.warnings, secret) }));
   const why = lost.find(Boolean);
@@ -307,8 +312,9 @@ export async function apiRoutes(app: FastifyInstance) {
     const ns = String(req.query.namespace || 'default');
     const [pods, { nps, nsLabels }] = await Promise.all([kget(`/api/v1/namespaces/${encodeURIComponent(ns)}/pods`), policiesOf([ns])]);
     const list = pods.items.filter((p: any) => p.status?.podIP && !p.spec?.hostNetwork).slice(0, 30); // shortcut: 30×30 cap keeps the table readable; add paging if asked
+    const known: Known = { of: new Map(), peers: new Map() };
     return { namespace: ns, pods: list.map((p: any) => p.metadata.name), truncated: pods.items.length > list.length, policies: nps.map((x: any) => x.metadata.name),
-      cells: list.map((a: any) => list.map((b: any) => (a === b ? null : evaluateTraffic(nps, nsLabels, a, b).allowed))), enforcement: cniCache.get() ?? null };
+      cells: list.map((a: any) => list.map((b: any) => (a === b ? null : evaluateTraffic(nps, nsLabels, a, b, undefined, 'TCP', known).allowed))), enforcement: cniCache.get() ?? null };
   });
   app.get('/rbac/graph', async (req: any) => {
     const ns = req.query.namespace ? String(req.query.namespace) : null;
@@ -367,9 +373,9 @@ export async function apiRoutes(app: FastifyInstance) {
     for (const { o, r, ns, path, target } of plan) {
       if (stopped) { results.push({ target, status: 'skipped' }); continue; }
       try {
-        const res: any = await mutate({ action: dryRun ? 'apply.dry-run' : 'apply', target, dryRun, fn: async () => {
+        const res: any = await mutate({ action: dryRun ? 'apply.dry-run' : 'apply', target, dryRun, fn: async (send) => {
           let current: any = null; try { current = await kget(path); } catch (e: any) { if (e.status !== 404) throw e; }
-          const out = await kreq({ method: 'PATCH', path, body: JSON.stringify(o), contentType: 'application/apply-patch+yaml', query: { fieldManager: FIELD_MANAGER, force: force ? 'true' : undefined, dryRun: dryRun ? 'All' : undefined } });
+          const out = await send({ method: 'PATCH', path, body: JSON.stringify(o), contentType: 'application/apply-patch+yaml', query: { fieldManager: FIELD_MANAGER, force: force ? 'true' : undefined, dryRun: dryRun ? 'All' : undefined } });
           const before = current ? YAML.stringify(stripForDiff(maskSecret({ ...current, kind: r.kind }))) : '';
           const after = YAML.stringify(stripForDiff(maskSecret({ ...out.data, kind: r.kind })));
           return { target, status: dryRun ? 'checked' : 'saved', created: !current, diff: lineDiff(before, after), warnings: out.warnings, object: maskSecret({ ...out.data, kind: r.kind }) };
@@ -389,7 +395,7 @@ export async function apiRoutes(app: FastifyInstance) {
     const r = await gvr(req.body); const { namespace, name, dryRun, confirm } = req.body;
     if (!name || (r.namespaced && !namespace)) throw new HttpError(422, 'invalid', '지울 객체의 이름(네임스페이스에 속하면 네임스페이스도)이 필요합니다. (name required)');
     const target = ref(r.kind, r.namespaced && namespace, name);
-    const out = await mutate({ action: 'delete', target, dryRun, confirmNeeded: name, confirm, fn: () => kreq({ method: 'DELETE', path: resourcePath(r, namespace, name), query: { dryRun: dryRun ? 'All' : undefined, propagationPolicy: 'Background' } }) });
+    const out = await mutate({ action: 'delete', target, dryRun, confirmNeeded: name, confirm, fn: (send) => send({ method: 'DELETE', path: resourcePath(r, namespace, name), query: { dryRun: dryRun ? 'All' : undefined, propagationPolicy: 'Background' } }) });
     return { accepted: out.data?.kind !== 'Status', /* the object itself = it still has to end */ warnings: out.warnings, kubectl: kubectlFor('delete', { kind: r.kind, name, namespace }) };
   });
 
@@ -397,14 +403,14 @@ export async function apiRoutes(app: FastifyInstance) {
     const r = await gvr(req.body); const { namespace, name, replicas, dryRun, confirm } = req.body;
     need(name); if (!Number.isInteger(replicas) || replicas < 0) throw new HttpError(422, 'invalid', 'replicas는 0 이상의 정수여야 합니다.');
     const out = await mutate({ action: 'scale', target: `${ref(r.kind, r.namespaced && namespace, name)} → ${replicas}`, dryRun, confirmNeeded: replicas === 0 ? name : impactConfirm(r, namespace, name), confirm,
-      fn: () => kreq({ method: 'PATCH', path: resourcePath(r, namespace, name) + '/scale', body: { spec: { replicas } }, contentType: 'application/merge-patch+json', query: { fieldManager: FIELD_MANAGER, dryRun: dryRun ? 'All' : undefined } }) });
+      fn: (send) => send({ method: 'PATCH', path: resourcePath(r, namespace, name) + '/scale', body: { spec: { replicas } }, contentType: 'application/merge-patch+json', query: { fieldManager: FIELD_MANAGER, dryRun: dryRun ? 'All' : undefined } }) });
     return { accepted: true, warnings: out.warnings, kubectl: kubectlFor('scale', { kind: r.kind, name, namespace, replicas }) };
   });
   app.post('/action/restart', async (req: any) => {
     const r = await gvr(req.body); const { namespace, name, dryRun, confirm } = req.body;
     need(name); if (!['Deployment', 'StatefulSet', 'DaemonSet'].includes(r.kind)) throw new HttpError(422, 'unsupported', `${r.kind}는 rollout restart를 지원하지 않습니다.`);
     const out = await mutate({ action: 'restart', target: ref(r.kind, r.namespaced && namespace, name), dryRun, confirmNeeded: impactConfirm(r, namespace, name), confirm,
-      fn: async () => { if (r.kind === 'Deployment') refusePaused(await kget(resourcePath(r, namespace, name)), '재시작'); return kreq({ method: 'PATCH', path: resourcePath(r, namespace, name), body: restartPatch(), contentType: 'application/strategic-merge-patch+json', query: { fieldManager: FIELD_MANAGER, dryRun: dryRun ? 'All' : undefined } }); } });
+      fn: async (send) => { if (r.kind === 'Deployment') refusePaused(await kget(resourcePath(r, namespace, name)), '재시작'); return send({ method: 'PATCH', path: resourcePath(r, namespace, name), body: restartPatch(), contentType: 'application/strategic-merge-patch+json', query: { fieldManager: FIELD_MANAGER, dryRun: dryRun ? 'All' : undefined } }); } });
     return { accepted: true, warnings: out.warnings, kubectl: kubectlFor('restart', { kind: r.kind, name, namespace }) };
   });
   app.get('/history', async (req: any) => {
@@ -415,11 +421,11 @@ export async function apiRoutes(app: FastifyInstance) {
   app.post('/action/rollback', async (req: any) => {
     const { namespace, name, revision, dryRun, confirm } = req.body; need(namespace, 'namespace'); need(name);
     if (revision && !(Number.isInteger(revision) && revision > 0)) throw new HttpError(422, 'invalid', 'revision은 1 이상의 정수여야 합니다. (revision must be a positive integer)');
-    const out = await mutate({ action: 'rollback', target: `${ref('Deployment', namespace, name)}${revision ? ` → rev ${revision}` : ''}`, dryRun, outcome: (r) => ({ result: 'ok', message: `rev ${r.revision}` }), confirmNeeded: SYSTEM_NS.has(namespace) ? name : null, confirm, fn: async () => {
+    const out = await mutate({ action: 'rollback', target: `${ref('Deployment', namespace, name)}${revision ? ` → rev ${revision}` : ''}`, dryRun, outcome: (r) => ({ result: 'ok', message: `rev ${r.revision}` }), confirmNeeded: SYSTEM_NS.has(namespace) ? name : null, confirm, fn: async (send) => {
       const [dep, rss] = await Promise.all([kget(`/apis/apps/v1/namespaces/${seg(namespace)}/deployments/${seg(name)}`), kget(`/apis/apps/v1/namespaces/${seg(namespace)}/replicasets`)]);
       refusePaused(dep, '되돌리기');
       const p = rollbackPatch(dep, rss.items, revision || undefined);
-      const res = await kreq({ method: 'PATCH', path: `/apis/apps/v1/namespaces/${seg(namespace)}/deployments/${seg(name)}`, body: p.patch, contentType: 'application/json-patch+json', query: { fieldManager: FIELD_MANAGER, dryRun: dryRun ? 'All' : undefined } });
+      const res = await send({ method: 'PATCH', path: `/apis/apps/v1/namespaces/${seg(namespace)}/deployments/${seg(name)}`, body: p.patch, contentType: 'application/json-patch+json', query: { fieldManager: FIELD_MANAGER, dryRun: dryRun ? 'All' : undefined } });
       return { ...res, revision: p.revision };
     } });
     return { accepted: true, revision: out.revision, warnings: out.warnings, kubectl: kubectlFor('rollback', { kind: 'Deployment', name, namespace, revision }) };
@@ -428,7 +434,7 @@ export async function apiRoutes(app: FastifyInstance) {
   app.post('/action/cordon', async (req: any) => {
     const { name, on, dryRun } = req.body; need(name);
     const out = await mutate({ action: on ? 'cordon' : 'uncordon', target: ref('Node', null, name), dryRun,
-      fn: () => kreq({ method: 'PATCH', path: `/api/v1/nodes/${seg(name)}`, body: { spec: { unschedulable: on ? true : null } }, contentType: 'application/merge-patch+json', query: { fieldManager: FIELD_MANAGER, dryRun: dryRun ? 'All' : undefined } }) });
+      fn: (send) => send({ method: 'PATCH', path: `/api/v1/nodes/${seg(name)}`, body: { spec: { unschedulable: on ? true : null } }, contentType: 'application/merge-patch+json', query: { fieldManager: FIELD_MANAGER, dryRun: dryRun ? 'All' : undefined } }) });
     return { warnings: out.warnings, kubectl: kubectlFor(on ? 'cordon' : 'uncordon', { kind: 'Node', name }) };
   });
   app.post('/drain/plan', async (req: any) => {
@@ -437,16 +443,16 @@ export async function apiRoutes(app: FastifyInstance) {
   });
   app.post('/drain', async (req: any) => {
     const { name, opts, confirm } = req.body; need(name);
-    const made = await mutate({ action: 'drain', target: ref('Node', null, name), confirmNeeded: name, confirm, outcome: drainOutcome, fn: async () => {
+    const made = await mutate({ action: 'drain', target: ref('Node', null, name), confirmNeeded: name, confirm, outcome: drainOutcome, fn: async (send) => {
       const read = () => readDrain(name, opts);
       const refuse = (n: number, more = '') => { throw new HttpError(409, 'drain_blocked', `진행할 수 없는 Pod ${n}개가 있습니다. 미리보기에서 옵션을 확인하세요.${more}`); };
       const before = await read(); if (before.blocked) refuse(before.blocked);
-      await kreq({ method: 'PATCH', path: `/api/v1/nodes/${seg(name)}`, body: { spec: { unschedulable: true } }, contentType: 'application/merge-patch+json', query: { fieldManager: FIELD_MANAGER } });
+      await send({ method: 'PATCH', path: `/api/v1/nodes/${seg(name)}`, body: { spec: { unschedulable: true } }, contentType: 'application/merge-patch+json', query: { fieldManager: FIELD_MANAGER } });
       const cordoned = ' 노드는 이미 cordon되었습니다. (node already cordoned)';
       const plan = await read().catch((e) => { e.message += cordoned; e.note = cordoned; throw e; }); if (plan.blocked) refuse(plan.blocked, cordoned); // a Pod may have been placed until the cordon
       const results: any[] = [];
       for (const it of plan.items.filter((i) => i.action === 'evict')) {
-        try { await kreq({ method: 'POST', path: `/api/v1/namespaces/${seg(it.namespace)}/pods/${seg(it.name)}/eviction`, body: evictionBody(it.namespace, it.name) }); results.push({ ...it, result: 'evicted' }); }
+        try { await send({ method: 'POST', path: `/api/v1/namespaces/${seg(it.namespace)}/pods/${seg(it.name)}/eviction`, body: evictionBody(it.namespace, it.name) }); results.push({ ...it, result: 'evicted' }); }
         catch (e: any) { results.push(e.status === 404 ? { ...it, result: 'evicted', message: '이미 없는 Pod (already gone)' } : { ...it, result: e.status === 429 ? 'pdb_blocked' : 'error', message: e.message }); }
       }
       return { cordoned: true, results, warnings: [], accepted: true };
@@ -482,6 +488,7 @@ export async function apiRoutes(app: FastifyInstance) {
     const c = await runnablePod(src?.namespace, src?.name, src?.container);
     let script: string[]; try { script = probeScript(String(host ?? ''), Number(port)); } catch (e: any) { throw new HttpError(400, 'bad_target', e.message); }
     return mutate({ action: 'pod.netcheck', target: `${ref('Pod', src.namespace, src.name)} → ${host}:${Number(port)}`, confirmNeeded: src.namespace === 'kube-system' ? src.name : null, confirm: req.body?.confirm,
+      outcome: (r) => (r.result === 'exec-failed' ? { result: 'error', message: '검사 명령을 실행하지 못함 (probe did not run)' } : { result: 'ok', message: r.result }),
       fn: async () => { const r = await execOnce(src.namespace, src.name, c, script, 12000); return { container: c, host, port: Number(port), ms: r.ms, ...parseProbe(r) }; } });
   });
   app.get('/portforwards', async () => ({ forwards: listForwards() }));

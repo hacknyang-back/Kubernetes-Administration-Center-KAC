@@ -34,9 +34,12 @@ const inNs = (list: any[] | undefined, ns: string): any[] => {
 const podR = (p: any) => ({ kind: 'Pod', namespace: p.metadata.namespace, name: p.metadata.name });
 const k = (ns: string | undefined) => (ns ? ` -n ${ns}` : '');
 
+/** Messages come from the cluster, and whoever makes a Pod chooses part of them. Searching a very long one would hold up all of KAC. */
+const cut = (s: string) => s.slice(0, 4000);
+
 /** Split a FailedScheduling message ("0/4 nodes are available: 1 node(s) had untolerated taint ..., 3 Insufficient cpu.") */
 export function schedulingCauses(msg: string): { cause: string; text: string }[] {
-  const body = msg.replace(/^.*?nodes are available:\s*/, '').replace(/\s*preemption:.*$/, '').replace(/\.\s*$/, '');
+  const body = cut(msg).replace(/^.*?nodes are available:\s*/, '').replace(/\s*preemption:.*$/, '').replace(/\.\s*$/, '');
   return body.split(/,\s*(?=\d+\s)/).map((part) => {
     const t = part.trim();
     const cause =
@@ -68,9 +71,9 @@ const PULL: [RegExp, string][] = [
 /** The text without the words that only name the image: a repository called "denied-page" is not a refusal. */
 const withoutImage = (text: string, image: string) => {
   const names: string[] = [];
-  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const parts = image.replace(/@.*$/, '').replace(/:[^:/]*$/, '').split('/'); if (parts.length > 1 && /[.:]|^localhost$/.test(parts[0])) names.unshift(parts.shift()!); names.unshift(parts.join('/'));
-  return names.reduce((t, n) => t.replace(new RegExp(`\\S*(?<![\\w.-])${esc(n)}(?![\\w-])\\S*`, 'g'), ' '), text);
+  const hasName = (word: string, n: string) => { for (let i = n ? word.indexOf(n) : -1; i >= 0; i = word.indexOf(n, i + 1)) if (!/[\w.-]/.test(word[i - 1] ?? ' ') && !/[\w-]/.test(word[i + n.length] ?? ' ')) return true; return false; };
+  return text.split('\n').map((l) => cut(l).split(/\s+/).filter((w) => !names.some((n) => hasName(w, n))).join(' ')).join('\n');
 };
 
 export const RULES: Rule[] = [
