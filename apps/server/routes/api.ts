@@ -139,6 +139,10 @@ async function readDrain(name: string, opts: DrainOpts) {
   return planDrain(name, pods.items, pdbs.items, opts, sets);
 }
 
+/** Answers that stay open: they were allowed by a sign-in, and end when all sign-ins do. */
+const open = new Set<FastifyReply['raw']>();
+const endsWithSignIn = (reply: FastifyReply) => { open.add(reply.raw); reply.raw.on('close', () => open.delete(reply.raw)); };
+export const closeAnswers = () => { for (const r of open) r.destroy(); };
 const drainOutcome = ({ results }: any): Outcome => {
   const done = results.filter((x: any) => x.result === 'evicted').length, all = results.length;
   return done === all ? { result: 'ok' } : done ? { result: 'partial', message: `일부만 축출 요청됨 (${done}/${all}) · partly evicted` } : { result: 'error', message: `하나도 축출하지 못함 (0/${all}) — 노드는 cordon된 상태입니다 · nothing evicted` };
@@ -507,7 +511,7 @@ export async function apiRoutes(app: FastifyInstance) {
     const { namespace, name, container, previous, follow, tailLines } = req.query;
     const left = new AbortController(); reply.raw.on('close', () => left.abort()); // the tab may close before the API server answers
     const up = await kstream({ signal: left.signal, path: `/api/v1/namespaces/${seg(namespace, 'namespace')}/pods/${seg(name)}/log`, query: { container, previous: previous === '1' ? 'true' : undefined, follow: follow === '1' ? 'true' : undefined, tailLines: tailLines || 500, timestamps: 'true' }, accept: '*/*' });
-    directly(reply).writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    endsWithSignIn(reply); directly(reply).writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     pipeline(up, reply.raw, () => {}); // also ends the answer when the API connection dies
     return reply;
   });
@@ -535,6 +539,7 @@ export async function apiRoutes(app: FastifyInstance) {
   });
 
   app.get('/watch', async (req: any, reply: FastifyReply) => {
+    endsWithSignIn(reply);
     const r = await gvr(req.query);
     relayWatch(resourcePath(r, r.namespaced ? req.query.namespace || null : null), req.query.resourceVersion, directly(reply));
     return reply;

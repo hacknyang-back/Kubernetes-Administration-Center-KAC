@@ -92,7 +92,7 @@ async function openForward(id: string, namespace: string, pod: string, port: num
     }));
     pf.portForward(namespace, pod, [port], sock, null, input).then((ws: any) => {
       if (sock.destroyed) { ws.close?.(); return; }
-      ws.on?.('close', () => sock.end()); sock.on('close', () => { try { ws.resume?.(); ws.close?.(); } catch {} });
+      ws.on?.('close', () => sock.end()); sock.on('close', () => { const bye = () => { try { ws.resume?.(); ws.close?.(); } catch {} }; if (input.writableEnded && !input.readableEnded) input.once('end', bye); else bye(); }); // what waited for a slow Pod still goes there
     }, () => sock.destroy());
     sock.on('error', () => {});
   });

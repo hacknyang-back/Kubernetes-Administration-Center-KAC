@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { audit, renewToken, ROOT, saveToken, setMode, TOKEN } from './lib/store.ts';
 import { loadConfig } from './lib/kube.ts';
-import { apiRoutes, closeForwards } from './routes/api.ts';
+import { apiRoutes, closeAnswers, closeForwards } from './routes/api.ts';
 import { allowedHostList, alsoHeld, forwardHosts, insteadOfLocalhost, kacAddress } from './lib/address.ts';
 import { createHash } from 'node:crypto';
 import net from 'node:net';
@@ -35,9 +35,14 @@ export const listenAlso = (app: FastifyInstance, host: string, port: number) => 
 
 /** A program that had this address while KAC was off left a worker in the browser. It sees each address that is opened here before KAC does,
  *  the one of the sign-in too. The browser asks for its script soon after, and then all it may have learned ends. */
+let ended = 0, told = 0, again: NodeJS.Timeout | undefined, times = 0;
+/** At once, and then every ten seconds at most: anybody who can connect can ask for this. The last one asked for always follows. */
+export const RENEW = { everyMs: 10_000, /** one line in the audit log for all of this time */ tellMs: 60_000 };
 function endSignIns() {
-  const lost = renewToken(); setMode('read'); closeForwards('login.renewed');
-  audit({ action: 'login.renewed', target: 'kac', result: 'ok', message: '다른 프로그램이 이 주소에 남긴 서비스 워커를 지우고 모든 로그인을 끝냄 (foreign service worker)' });
+  times++; if (again) return;
+  const wait = ended + RENEW.everyMs - Date.now(); if (wait > 0) { again = setTimeout(() => { again = undefined; times--; endSignIns(); }, wait); again.unref(); return; }
+  ended = Date.now(); const lost = renewToken(); setMode('read'); closeForwards('login.renewed'); closeAnswers();
+  if (ended - told >= RENEW.tellMs) { told = ended; audit({ action: 'login.renewed', target: 'kac', result: 'ok', message: `다른 프로그램이 이 주소에 남긴 서비스 워커를 지우고 모든 로그인을 끝냄 (foreign service worker${times > 1 ? `, ${times}번 요청됨` : ''})` }); times = 0; }
   console.warn(`\n  ⚠ KAC가 꺼진 사이 이 주소를 쓴 다른 프로그램이 브라우저에 서비스 워커를 남겼습니다. 지우게 했고, 새어 나갔을 수 있는 로그인을 모두 끝냈습니다.\n  새 접속 주소 (토큰 포함): ${signInAddress()}\n`);
   if (lost) console.warn(`⚠ 토큰 파일을 쓰지 못했습니다 (token file not written): ${lost}`);
 }
@@ -106,7 +111,7 @@ if (import.meta.main) {
   const app = await build();
   try { await app.listen({ port: PORT, host: ADDRESS.bind }); }
   catch (e: any) {
-    if (e.code === 'EADDRINUSE') { console.error(`포트 ${PORT}이(가) 이미 사용 중입니다. 다른 포트로 실행하세요: KAC_PORT=8013 npm ${process.env.KAC_SAMPLE === '1' ? 'run sample' : 'start'} (port in use)`); process.exit(1); }
+    if (e.code === 'EADDRINUSE') { console.error(`포트 ${PORT}이(가) 이미 사용 중입니다. 다른 포트로 실행하세요: ${process.env.KAC_SAMPLE === '1' ? 'KAC_PORT=8013 npm run sample' : 'KAC_PORT=8013 KAC_DATA_DIR=./data-8013 npm start — 데이터 폴더도 나누어야 토큰 파일이 섞이지 않습니다'} (port in use)`); process.exit(1); }
     if (['EADDRNOTAVAIL', 'ENOTFOUND', 'EAFNOSUPPORT'].includes(e.code)) { console.error(`KAC_HOST=${ADDRESS.bind}은(는) 이 컴퓨터의 주소가 아닙니다. (not an address of this computer)`); process.exit(1); }
     throw e;
   }

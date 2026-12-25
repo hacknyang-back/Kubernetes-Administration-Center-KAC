@@ -7,10 +7,10 @@ import net from 'node:net';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { digest, hmac, makeProof } from '../../packages/core/proof.ts';
 
-let app: any, store: any, TOKEN = ''; const host = '127.0.0.1:8003';
+let app: any, store: any, RENEW: any, TOKEN = ''; const host = '127.0.0.1:8003';
 beforeAll(async () => {
   const dir = mkdtempSync(join(tmpdir(), 'kac-session-')); process.env.KAC_DATA_DIR = dir; process.env.KAC_KUBECONFIG = join(dir, 'none');
-  store = await import('../../apps/server/lib/store.ts'); TOKEN = store.TOKEN; app = await (await import('../../apps/server/main.ts')).build();
+  store = await import('../../apps/server/lib/store.ts'); TOKEN = store.TOKEN; const main = await import('../../apps/server/main.ts'); RENEW = main.RENEW; app = await main.build();
 });
 afterAll(() => app.close());
 const signIn = async () => { const h = (await app.inject({ url: `/auth?token=${TOKEN}`, headers: { host } })).headers; return { set: h['set-cookie'] as string, cookie: (h['set-cookie'] as string).split(';')[0], key: String(h.location).replace('/#k=', '').split('.')[0] }; };
@@ -84,10 +84,18 @@ it('what another program left on this address does not stay: cached pages, a wor
 });
 
 it('a worker that another program left saw the sign-in first: its visit ends every sign-in, the address and the token at once', async () => {
+  Object.assign(RENEW, { everyMs: 0, tellMs: 0 }); // the test before this one already asked
   TOKEN = store.TOKEN; const s = await signIn(), old = TOKEN; expect(await status(s.cookie, s.key)).toBe(200); store.setMode('admin'); const said = vi.spyOn(console, 'warn').mockImplementation(() => {});
   try { await app.inject({ url: '/any.js', headers: { host, 'service-worker': 'script' } }); expect(said.mock.calls.join()).toContain(`/auth?token=${store.TOKEN}`); } finally { said.mockRestore(); }
   expect(store.TOKEN).not.toBe(old); expect(store.getMode()).toBe('read'); expect(await status(s.cookie, s.key)).toBe(401); expect((await app.inject({ url: `/auth?token=${old}`, headers: { host } })).statusCode).toBe(401); expect(await status(`kac_token=${old}`)).toBe(401);
   TOKEN = store.TOKEN; const n = await signIn(); expect(await status(n.cookie, n.key)).toBe(200); expect(store.readAudit()[0].action).toBe('login.renewed');
+});
+it('asking for that over and over neither wears the sign-ins out faster nor fills the audit log, and the last one asked for still counts', async () => {
+  Object.assign(RENEW, { everyMs: 400, tellMs: 60_000 }); const said = vi.spyOn(console, 'warn').mockImplementation(() => {}), ask = () => app.inject({ url: '/any.js', headers: { host, 'service-worker': 'script' } }), lines = () => store.readAudit().filter((e: any) => e.action === 'login.renewed').length;
+  try {
+    await new Promise((r) => setTimeout(r, 450)); const was = lines(), first = store.TOKEN; await ask(); const second = store.TOKEN; expect(second).not.toBe(first); for (let i = 0; i < 50; i++) await ask(); expect(store.TOKEN).toBe(second); expect(lines()).toBe(was);
+    await vi.waitFor(() => expect(store.TOKEN).not.toBe(second), 2000); expect(said.mock.calls.length).toBe(2); expect(said.mock.calls.join()).toContain(`/auth?token=${store.TOKEN}`); const third = store.TOKEN; await new Promise((r) => setTimeout(r, 500)); expect(store.TOKEN).toBe(third);
+  } finally { said.mockRestore(); TOKEN = store.TOKEN; }
 });
 it('every kind of answer has the protecting headers, refusals too, and nothing of the cluster or the sign-in is stored by the browser', async () => {
   const s = await signIn(); const proof = (url: string) => ({ cookie: s.cookie, 'x-kac-proof': makeProof(s.key, Date.now(), 'GET', host, url) });

@@ -1,11 +1,12 @@
 // A cluster that answers slowly, strangely or far too much, and objects made to be hard to judge: KAC goes on, and its record stays true.
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { mkdtempSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import type { Duplex } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WebSocketServer, type WebSocket } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import { startFake } from '../fixtures/fake-kube.ts';
 import { diagnose } from '../../packages/core/diagnose.ts';
 import { evaluateTraffic } from '../../packages/core/netpol.ts';
@@ -59,6 +60,24 @@ describe('streams end, and do not pile up', () => {
     upgrades = (_u, s) => { track(s); return true; }; const r = await stream.execOnce(D, POD, 'web', ['ls'], 300).catch((e: any) => e); expect(r.exitCode ?? null).toBe(null); await vi.waitFor(() => expect(open).toBe(0));
     const f = await stream.startForward(D, POD, 80); const cs = Array.from({ length: 20 }, () => net.connect(f.localPort, f.localHost).on('error', () => {})); await vi.waitFor(() => expect(open).toBe(20)); for (const c of cs) c.destroy(); await vi.waitFor(() => expect(open).toBe(0), 3000); stream.stopForward(f.id);
   }, 15_000);
+});
+
+it('what a program sends just before it closes still reaches a slow Pod', async () => {
+  let ours: any, pod!: WebSocket, got = 0, over = false, n = 0; const send = WebSocket.prototype.send; const spy = vi.spyOn(WebSocket.prototype, 'send').mockImplementation(function (this: any, ...a: any[]) { if (!this._isServer) ours = this; return (send as any).apply(this, a); });
+  try {
+    talk = (ws) => { pod = ws; ws.send(Buffer.from([0, 80, 0])); ws.send(Buffer.from([1, 80, 0])); ws.on('message', (d: Buffer) => { if (d[0] === 0) got += d.length - 1; }); ws.on('close', () => { over = true; }); };
+    const f = await stream.startForward(D, POD, 80), c = net.connect(f.localPort, f.localHost).on('error', () => {}); c.resume(); await vi.waitFor(() => expect(pod).toBeDefined()); await wait(150); pod.pause();
+    while (!(ours?.bufferedAmount > 1 << 20)) { c.write(Buffer.alloc(16384)); n += 16384; await wait(1); } await wait(50); c.end(Buffer.alloc(5000)); n += 5000; await wait(400); pod.resume(); await vi.waitFor(() => expect(over).toBe(true), 5000); expect(got).toBe(n); stream.stopForward(f.id);
+  } finally { spy.mockRestore(); }
+}, 20_000);
+
+it('answers that stay open end with the sign-in that opened them', async () => {
+  const said = vi.spyOn(console, 'warn').mockImplementation(() => {}); hook = (_m, p, r) => { if (p.endsWith('/log')) { r.writeHead(200, { 'Content-Type': 'text/plain' }); r.write('2026-01-01T00:00:00Z a\n'); } };
+  try {
+    await app.listen({ port: 0, host: '127.0.0.1' }); const port = app.server.address().port, over: string[] = [];
+    for (const url of ['/api/watch?gvr=core/v1/pods', `/api/logs?namespace=${D}&name=${POD}&container=web&follow=1`]) await new Promise<void>((ok, no) => http.get({ port, host: '127.0.0.1', path: url, headers: h() }, (r) => { expect(r.statusCode).toBe(200); r.on('error', () => {}).on('close', () => over.push(url)).once('data', () => ok()); }).on('error', no));
+    expect(over).toEqual([]); await app.inject({ url: '/sw.js', headers: { host: '127.0.0.1:8003', 'service-worker': 'script' } }); await vi.waitFor(() => expect(over).toHaveLength(2));
+  } finally { said.mockRestore(); }
 });
 
 describe('back to read-only while a change is being prepared', () => {

@@ -5,18 +5,24 @@ export class Unsupported extends Error {}
 
 // ── patterns that somebody typed
 /** Repeats that hold repeats try every way to share the text between them: thirty letters are enough to stop the page, and a Pod that prints them stops it again after each reload.
- *  Returns how much a pattern repeats; more than `MOST`, or a repeat without end around another choice, is not run. */
+ *  Returns how much a pattern repeats and chooses; more than `MOST`, or a repeat without end around another one, is not run. */
 const MOST = 12;
+/** A group that can be repeated without that danger: words that begin differently, or one repeat with a mark at its side that it cannot take itself: `(Error|Fail)`, `(-[a-z0-9]+)`, `([0-9]+\.)`. */
+const MARK = String.raw`(\\[.\-/]|[-/:,;=_ @])`, SOME = String.raw`(\[\^?[^\]\\]+\]|\\[dw]|[A-Za-z0-9])(?:[*+]|\{\d+(?:,\d*)?\})`;
+function harmless(body: string): boolean {
+  const words = body.split('|'); if (words.every((x) => /^[\w-]+$/.test(x))) return new Set(words.map((x) => x[0].toLowerCase())).size === words.length;
+  const m = new RegExp(`^${MARK}${SOME}$`).exec(body), n = new RegExp(`^${SOME}${MARK}$`).exec(body), [mark, set] = m ? [m[1], m[2]] : n ? [n[2], n[1]] : ['', '']; return !!mark && !new RegExp(set, 'i').test(mark.at(-1)!);
+}
 function weight(src: string): number {
-  type Group = { n: number; choice: boolean }; const open: Group[] = [{ n: 0, choice: false }]; let last: Group = { n: 0, choice: false };
+  type Group = { n: number; choice: boolean; from: number; ok?: boolean }; const none = (): Group => ({ n: 0, choice: false, from: 0 }), open: Group[] = [none()]; let last = none();
   for (let i = 0; i < src.length; i++) {
     const c = src[i], top = open.at(-1)!; const m = /^(?:[*+?]|\{(\d+)(,?)(\d*)\})\??/.exec(src.slice(i, i + 24));
-    if (m && i > 0 && src[i - 1] !== '(') { const max = m[1] === undefined ? (c === '?' ? 1 : Infinity) : m[2] && !m[3] ? Infinity : +(m[3] || m[1]), inside = last.n + +last.choice; if (inside && max > 1) { if (max === Infinity) return Infinity; top.n += inside * max; } else top.n += m[2] === '' ? 0 : 1; last = { n: 0, choice: false }; i += m[0].length - 1; continue; }
-    if (c === '\\') { i++; last = { n: 0, choice: false }; continue; }
-    if (c === '[') { i += /^\[\^?\]?/.exec(src.slice(i))![0].length; while (i < src.length && src[i] !== ']') i += src[i] === '\\' ? 2 : 1; last = { n: 0, choice: false }; continue; }
-    if (c === '(') { open.push({ n: 0, choice: false }); if (src[i + 1] === '?') i += 2; continue; }
-    if (c === ')' && open.length > 1) { last = open.pop()!; const up = open.at(-1)!; up.n += last.n; up.choice ||= last.choice; continue; }
-    if (c === '|') top.choice = true; last = { n: 0, choice: false };
+    if (m && i > 0 && src[i - 1] !== '(') { const max = m[1] === undefined ? (c === '?' ? 1 : Infinity) : m[2] && !m[3] ? Infinity : +(m[3] || m[1]), inside = last.n; if (inside && max > 1) { if (max === Infinity && !last.ok) return Infinity; top.n += max === Infinity ? 1 : inside * max; } else top.n += m[2] === '' ? 0 : 1; last = none(); i += m[0].length - 1; continue; }
+    if (c === '\\') { i++; last = none(); continue; }
+    if (c === '[') { i++; while (i < src.length && src[i] !== ']') i += src[i] === '\\' ? 2 : 1; last = none(); continue; }
+    if (c === '(') { open.push({ n: 0, choice: false, from: i + 1 }); if (src[i + 1] === '?') i += 2; continue; }
+    if (c === ')' && open.length > 1) { last = open.pop()!; last.ok = harmless(src.slice(last.from, i)); last.n += +last.choice; open.at(-1)!.n += last.n; continue; }
+    if (c === '|') top.choice = true; last = none();
   }
   return open.reduce((n, g) => n + g.n, 0);
 }
