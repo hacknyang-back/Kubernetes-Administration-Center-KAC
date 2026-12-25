@@ -44,7 +44,7 @@ export function ResourceList({ gvr, q }: { gvr: string; q: URLSearchParams }) {
   const text = useDeferredValue(filter); // typing stays quick, the list follows
   const items = useMemo(() => (text ? sorted.filter((o: any) => o.metadata.name.includes(text)) : sorted), [sorted, text]);
   const win = useRows(items.length);
-  const cols = COLUMNS[kd?.kind ?? data?.resource?.kind] ?? [];
+  const known = kd?.kind ?? data?.resource?.kind ?? '', cols = Object.hasOwn(COLUMNS, known) ? COLUMNS[known] : [];
   const kind = kd?.kind ?? data?.resource?.kind ?? res;
   const namespaced = data?.resource?.namespaced ?? kd?.namespaced ?? true;
 

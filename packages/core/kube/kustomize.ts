@@ -3,7 +3,7 @@ import YAML from 'yaml';
 import { b64, hash } from './world.ts';
 import { merge, jsonPatch } from './patch.ts';
 import { Usage } from './flags.ts';
-import { Unsupported } from './sh.ts';
+import { pattern, Unsupported } from './sh.ts';
 
 type Files = { read: (p: string) => string | null; files: (dir: string) => string[] | null };
 const KNOWN = ['apiVersion', 'kind', 'metadata', 'resources', 'bases', 'namespace', 'namePrefix', 'nameSuffix', 'labels', 'commonLabels', 'commonAnnotations', 'images', 'replicas', 'configMapGenerator', 'secretGenerator', 'generatorOptions', 'patches', 'patchesStrategicMerge'];
@@ -40,7 +40,8 @@ function load(dir: string, io: Files, seen: string[] = []): any[] {
   };
   /** Puts `next` in the place of an object that others hold on to. */
   const become = (o: any, next: any) => { for (const f of Object.keys(o)) delete o[f]; Object.assign(o, next); };
-  const fits = (o: any, t: any) => (!t.kind || new RegExp(`^(${t.kind})$`).test(o.kind)) && (!t.name || new RegExp(`^(${t.name})$`).test(o['#name'] ?? o.metadata.name)) && (!t.labelSelector || t.labelSelector.split(',').every((x: string) => { const [a, b] = x.split('='); return o.metadata.labels?.[a] === b; }));
+  const like = (src: any, text: any) => { if (!src) return true; const p = pattern(`^(${src})$`); return p.re.test(p.ready(String(text))); };
+  const fits = (o: any, t: any) => like(t.kind, o.kind) && like(t.name, o['#name'] ?? o.metadata.name) && (!t.labelSelector || t.labelSelector.split(',').every((x: string) => { const [a, b] = x.split('='); return o.metadata.labels?.[a] === b; }));
   for (const p of k.patchesStrategicMerge ?? []) patch(docs(p.includes('\n') ? p : need(p)), null); for (const p of k.patches ?? []) { const t = p.patch ?? need(p.path), d = docs(t); patch(d.length === 1 ? d[0] : d, p.target ?? null); }
   for (const i of k.images ?? []) for (const o of all) for (const c of boxes(o)) { const m = /^(.+?)(:[^:/@]+)?(@.+)?$/.exec(c.image)!; if (m[1] === i.name) c.image = `${i.newName ?? m[1]}${i.digest ? `@${i.digest}` : i.newTag !== undefined ? `:${i.newTag}` : m[2] ?? ''}`; } for (const r of k.replicas ?? []) for (const o of all) if (o.metadata.name === r.name && o.spec && ['Deployment', 'StatefulSet', 'ReplicaSet'].includes(o.kind)) o.spec.replicas = r.count;
   const label = (pairs: any, sel: boolean, tmpl: boolean) => { for (const o of all) { o.metadata.labels = { ...o.metadata.labels, ...pairs }; const t = podOf(o); if ((sel || tmpl) && t && t !== o) t.metadata = { ...t.metadata, labels: { ...t.metadata?.labels, ...pairs } }; if (!sel) continue; if (o.kind === 'Service' && o.spec?.selector) o.spec.selector = { ...o.spec.selector, ...pairs }; if (['Deployment', 'StatefulSet', 'DaemonSet', 'ReplicaSet', 'PodDisruptionBudget'].includes(o.kind)) o.spec.selector = { ...o.spec.selector, matchLabels: { ...o.spec.selector?.matchLabels, ...pairs } }; } };

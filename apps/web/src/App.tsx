@@ -41,8 +41,10 @@ const Apply = named(() => import('./pages/Apply.tsx'), 'Apply', true);
 
 export type Route = { path: string[]; q: URLSearchParams };
 export const go = (h: string) => { location.hash = h; };
+/** A cut or mistyped address (`#/%`) is shown as it is; throwing here would leave an empty window, also after a reload. */
+const decoded = (x: string) => { try { return decodeURIComponent(x); } catch { return x; } };
 function useRoute(): Route {
-  const parse = () => { const [p, q] = location.hash.replace(/^#\/?/, '').split('?'); return { path: p ? p.split('/').map(decodeURIComponent) : [], q: new URLSearchParams(q ?? '') }; };
+  const parse = () => { const [p, q] = location.hash.replace(/^#\/?/, '').split('?'); return { path: p ? p.split('/').map(decoded) : [], q: new URLSearchParams(q ?? '') }; };
   const [r, setR] = useState(parse);
   useEffect(() => { const f = () => setR(parse()); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f); }, []);
   return r;
@@ -135,7 +137,7 @@ function Shell() {
       {family && route.path[0] !== 'o' && <nav className="tabs fam" aria-label={`${labelOf(place)} 안에서`}>{family.map(([to, label]) => <a key={to} href={`#/${to}`} aria-current={here === to ? 'page' : undefined}>{label}</a>)}</nav>}
       {say && route.path[0] !== 'o' && !(place === 'learn' && route.path.length > 1) && <CubeSay text={say} />}
       {/* one screen, one object on one cluster: a new key drops everything the previous screen held */}
-      <Boundary key={`${session.config.id}|${here}`} lesson={route.path[0] === 'learn' && route.path.length === 2 ? route.path[1] : undefined}>{page}</Boundary>
+      <Boundary key={`${session.config.id}|${here}`} lesson={savedAs(route.path)}>{page}</Boundary>
       {finding && <Palette onClose={() => setFinding(false)} onGuide={() => setGuide(true)} />}
       {guide && session.connected && <Guide onClose={() => setGuide(false)} />}
       {modeAsk && (
@@ -157,6 +159,9 @@ function NsInput() {
     <input className="input sm mono" aria-label="네임스페이스" list="kac-ns" value={v} onChange={(e) => { setV(e.target.value); if (names.includes(e.target.value)) setNs(e.target.value); }} onBlur={() => setNs(v.trim())} placeholder={own ? `예: ${own}` : '네임스페이스 입력'} title="네임스페이스 목록을 읽을 수 없어 직접 입력합니다 (비우면 전체)" />
     <datalist id="kac-ns">{names.map((n) => <option key={n} value={n} />)}</datalist></form>;
 }
+
+/** Under which name an exercise is kept (progress.ts), so that a damaged one can be thrown away alone. */
+const savedAs = ([page, a, b]: string[]) => (page === 'learn' && a && !b ? a : page === 'repair' && a ? `repair.${a}` : page === 'cka' && a === 'p' && b ? `cka.${b}` : undefined);
 
 /** A page that throws while drawing must not take the menu with it. */
 class Boundary extends Component<{ lesson?: string; children: ReactNode }, { error: Error | null }> {

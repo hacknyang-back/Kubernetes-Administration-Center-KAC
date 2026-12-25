@@ -219,8 +219,8 @@ export function SecretSummary({ o }: P) {
     <div className="stack">
       <div className="alert info"><Eye /><div>base64는 암호화가 아닙니다. KAC는 Secret 값을 기본 마스킹하고, “보기”는 명시적 동작으로만 표시하며 감사 기록에는 <b>값 없이</b> 남깁니다.</div></div>
       <table className="t"><thead><tr><th>키</th><th>값</th><th /></tr></thead><tbody>
-        {Object.entries(o.data ?? {}).map(([k, v]) => <tr key={k}><td className="mono">{k}</td><td className="mono small">{shown[k] ?? String(v)}</td>
-          <td>{shown[k] === undefined ? <button className="btn sm" onClick={async () => { try { const r = await post('/secret/reveal', { namespace: o.metadata.namespace, name: o.metadata.name, key: k }); setShown((s) => ({ ...s, [k]: r.value })); } catch (e: any) { toast({ kind: 'err', title: '표시 실패', body: e.message }); } }}><Eye />보기</button> : <button className="btn sm" onClick={() => setShown(({ [k]: _, ...s }) => s)}>숨기기</button>}</td></tr>)}
+        {Object.entries(o.data ?? {}).map(([k, v]) => <tr key={k}><td className="mono">{k}</td><td className="mono small">{Object.hasOwn(shown, k) ? shown[k] : String(v)}</td>
+          <td>{!Object.hasOwn(shown, k) ? <button className="btn sm" onClick={async () => { try { const r = await post('/secret/reveal', { namespace: o.metadata.namespace, name: o.metadata.name, key: k }); setShown((s) => Object.fromEntries([...Object.entries(s), [k, r.value]])); } catch (e: any) { toast({ kind: 'err', title: '표시 실패', body: e.message }); } }}><Eye />보기</button> : <button className="btn sm" onClick={() => setShown(({ [k]: _, ...s }) => s)}>숨기기</button>}</td></tr>)}
       </tbody></table>
       <Learn refs={['k8s-secret']}>Secret 접근은 RBAC로 제한하고, etcd 암호화(EncryptionConfiguration)를 함께 검토하세요.</Learn>
     </div>

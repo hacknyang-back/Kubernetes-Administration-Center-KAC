@@ -50,7 +50,7 @@ function replicasets(w: World) {
 function statefulsets(w: World) {
   for (const s of [...list(w, 'statefulsets')]) {
     const sp = s.spec, name = s.metadata.name, ns = s.metadata.namespace, rev = `${name}-${hash(bare(sp.template))}`, pods = ownedBy(w, 'pods', s), at = (i: number) => pods.find((p) => p.metadata.name === `${name}-${i}`), n = sp.replicas, inOrder = sp.podManagementPolicy !== 'Parallel'; let busy = false;
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < Math.min(n, 200); i++) { // no more Pods than that fit here (world.ts), and the numbers above would be asked for every second
       const p = at(i); if (p && over(p)) { drop(w, 'pods', p); busy = true; if (inOrder) break; continue; } if (!p) {
         for (const t of sp.volumeClaimTemplates ?? []) { const c = `${t.metadata.name}-${name}-${i}`; if (!get(w, 'persistentvolumeclaims', ns, c)) try { create(w, { apiVersion: 'v1', kind: 'PersistentVolumeClaim', metadata: { name: c, namespace: ns, labels: sp.selector.matchLabels }, spec: t.spec }, { by: 'ctl' }); say(w, 'Normal', 'SuccessfulCreate', s, `create Claim ${c} Pod ${name}-${i} in StatefulSet ${name} success`, 'statefulset-controller'); } catch (e) { if (!(e instanceof ApiErr)) throw e; say(w, 'Warning', 'FailedCreate', s, `create Claim ${c} failed error: ${e.message}`, 'statefulset-controller'); } }
         const vols = [...(sp.template.spec.volumes ?? []).filter((v: any) => !(sp.volumeClaimTemplates ?? []).some((t: any) => t.metadata.name === v.name)), ...(sp.volumeClaimTemplates ?? []).map((t: any) => ({ name: t.metadata.name, persistentVolumeClaim: { claimName: `${t.metadata.name}-${name}-${i}` } }))];
