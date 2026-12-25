@@ -1,6 +1,6 @@
 # PROJECT STATUS
 
-기준일 2026-12-24 · 발행한 버전 0.7.0 ([CHANGELOG](CHANGELOG.md))
+기준일 2026-12-25 · 발행한 버전 0.7.0 · 다음 버전의 보안 수정은 브랜치 `security/kac-review-20261225`에 있음 ([CHANGELOG](CHANGELOG.md))
 
 ## 이어받기 (다른 컴퓨터에서 이어 할 때)
 
@@ -15,7 +15,7 @@
 2. `git clone https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC.git`. 발행 전이면 `git switch feat/renewal`.
 3. `npm ci && npm run build`
 4. 브라우저 시험용 Chromium: `npx playwright install chromium`. 이미 있으면 `KAC_CHROMIUM=실행 파일 경로`로 알려 준다.
-5. 접속 토큰(`data/token`)과 감사 기록은 저장소에 없다. KAC를 처음 켤 때 새로 만들어진다. 배움터 진행 기록은 브라우저에 있어 옮겨 가지 않는다.
+5. 접속 토큰(`data/token`)과 감사 기록은 저장소에 없다. 토큰은 KAC를 켤 때마다 새로 만들어진다. 배움터 진행 기록은 브라우저에 있어 옮겨 가지 않는다.
 
 **시험 명령** (시간이 걸리므로 한 번에 하나씩)
 - `npm run typecheck`, `npm test`, `npm run contrast`, `npm run check-refs`, `npm audit`
@@ -67,6 +67,13 @@
   - 0.6 고장 수리소: 사건 20개, 판 바꾸기, 등급, 되돌아보기 ([ADR 0010](docs/adr/0010-repair-shop.md))
   - 0.7 CKA 연습장: 문제 22개, 상태로 채점, 모의시험 ([ADR 0011](docs/adr/0011-cka-room.md))
   - 독립 검토 셋(보안 4차, 쿠버네티스 정확성, 학생 눈높이)과 수정. 무엇이 잘못됐고 어떻게 고쳤는지는 [개발 기록](docs/DEVELOPMENT_LOG.md)
+
+- [x] 5차 보안 점검 (2026-12-25, 아직 발행하지 않음): 꺼진 사이 주소를 빼앗겨도 로그인이 새지 않게 하고, 전체를 점검해 13개 수정 ([보안 점검 기록](docs/SECURITY_LESSONS.md), [개발 기록](docs/DEVELOPMENT_LOG.md))
+
+### 바로 다음: 보안 수정을 내기
+1. [ ] PR을 검토한다. 새 시험은 v0.7.0에서 실패하고 이 브랜치에서 통과해야 한다.
+2. [ ] 브라우저가 있는 VM에서 [직접 확인할 항목](docs/TO_VERIFY.md)의 “5차 보안 점검” 표를 확인하고, 동선·화면·로그인 시험을 돌린다.
+3. [ ] 병합하고 버전을 정해 발행한다. 접속 주소가 켤 때마다 바뀐다는 말을 릴리스 노트의 맨 앞에 적는다.
 
 ### 다음: 1.0 — 진짜 클러스터에서 (2027년 2~3월)
 1. [ ] [직접 확인할 항목](docs/TO_VERIFY.md)을 VM과 시험용 클러스터에서 한 번에 확인한다.
