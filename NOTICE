@@ -1,0 +1,24 @@
+HackNyang KAC (Kubernetes Administration Center)
+Copyright 2026 HackNyang
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Parts that come with this repository and keep their own licence files:
+- HackNyang Shared Foundation 1.3.0     apps/web/public/hn/LICENSE and NOTICE (Apache-2.0, unmodified dist files without fonts;
+                                        versions and checksums: apps/web/public/hn/hn-foundation.lock.json).
+                                        apps/web/src/lib/hn-react.tsx is its React example; only one import differs
+- HackNyang Dev Kit 0.1.0, release gate  memory/LICENSE (Apache-2.0, memory/gate.sh unmodified)
+
+Parts that `npm ci` downloads and `npm run build` puts into dist/web. They are not in this repository; each keeps its licence:
+- React and React DOM (MIT)             Copyright (c) Meta Platforms, Inc. and affiliates
+- Lucide icons (ISC, some parts MIT)    node_modules/lucide-react/LICENSE
+- yaml (ISC)                            Copyright Eemeli Aro
+- Pretendard font (SIL OFL 1.1)         Copyright (c) 2021, Kil Hyung-jin, with Reserved Font Name Pretendard
+- JetBrains Mono font (SIL OFL 1.1)     Copyright 2020 The JetBrains Mono Project Authors
+
+The server also runs with these npm packages, downloaded by `npm ci`:
+- Fastify and @fastify/static (MIT), ws (MIT), @kubernetes/client-node (Apache-2.0)
+The licence of every package, also of those that these need, is in package-lock.json.
+
+The pictures of Cube (docs/brand, apps/web/public/img, docs/images/kac.svg) come from the HackNyang home page: docs/brand/PROVENANCE.md.
+Kubernetes is a registered trademark of The Linux Foundation. KAC is not made or endorsed by The Linux Foundation or the CNCF.
