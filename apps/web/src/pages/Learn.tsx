@@ -28,7 +28,7 @@ function Hub() {
   return (
     <div className="page">
       <div className="learn-hero">
-        <CubeMascot size={96} mood="happy" />
+        <CubeMascot size={96} />
         <div>
           <h1>Cube 배움터</h1>
           <p>Kubernetes가 <b>왜</b> 그렇게 움직이는지 직접 눌러 보며 익힙니다. 샌드박스는 브라우저 안의 <b>개념 시뮬레이터</b>라 실제 클러스터에 아무 영향이 없고, 흐름 재생은 연결된 클러스터의 <b>실제 Event·조건</b>을 증거로 붙여 보여 줍니다.</p>

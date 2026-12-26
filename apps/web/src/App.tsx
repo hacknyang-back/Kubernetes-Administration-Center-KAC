@@ -3,7 +3,7 @@ import { ShieldAlert, ShieldCheck, GraduationCap, Wrench } from 'lucide-react';
 import { AppProvider, useApp } from './lib/state.tsx';
 import { post } from './lib/api.ts';
 import { clearState } from './lib/progress.ts';
-import { CubeMascot, CubeSay } from './components/Cube.tsx';
+import { CUBE_SMALL, CubeMascot, CubeSay } from './components/Cube.tsx';
 import { HnShell } from './lib/hn-react.tsx';
 import { CUBE, FAMILIES, labelOf, NAV, placeOf } from './lib/nav.ts';
 import { Palette } from './components/Palette.tsx';
@@ -51,7 +51,7 @@ function useRoute(): Route {
 }
 
 // the frame draws again when one of these is a new object: they never are
-const BRAND = { name: 'KAC', family: 'HackNyang', href: '#/map', mascot: { src: '/favicon.svg', alt: '', fit: 'contain' as const } };
+const BRAND = { name: 'KAC', family: 'HackNyang', href: '#/map', mascot: { src: CUBE_SMALL, alt: '', fit: 'contain' as const } };
 const LOOK_PICKER = { system: true };
 const useMedia = (query: string) => { const [on, setOn] = useState(() => matchMedia(query).matches); useEffect(() => { const m = matchMedia(query), f = () => setOn(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, [query]); return on; };
 
@@ -184,7 +184,7 @@ function NotConnected() {
   const { session, reload } = useApp();
   return (
     <div className="page"><div className="card" style={{ maxWidth: 760 }}><div className="card-b row" style={{ alignItems: 'flex-start', gap: 20 }}>
-      <CubeMascot size={110} mood="alert" />
+      <CubeMascot size={110} />
       <div className="stack" style={{ flex: 1, gap: 8 }}>
         <h1>클러스터에 연결되지 않았습니다</h1>
         <div className="alert err"><div className="mono small">{session?.error ?? '알 수 없는 오류'}</div></div>

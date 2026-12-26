@@ -46,7 +46,7 @@ export function Diagnose() {
       {data && (
         <div className="stack">
           <div className="card"><div className="card-b row" style={{ gap: 16 }}>
-            <CubeMascot size={72} mood={n('err') ? 'alert' : f.length || partial ? 'calm' : 'happy'} />
+            <CubeMascot size={72} />
             <div style={{ flex: 1 }}>
               <div style={{ fontWeight: 700, fontSize: 16 }}>{n('err') ? `오류 ${n('err')}건 · 주의 ${n('warn')}건 · 정보 ${n('info')}건` : f.length ? `주의 ${n('warn')}건 · 정보 ${n('info')}건` : partial ? '확인한 범위에서는 발견된 문제가 없습니다' : '발견된 문제가 없습니다'}{partial && ' · 일부 확인 못 함 (partly unknown)'}</div>
               <div className="small muted">범위: {app.ns || '모든 네임스페이스'} · 이벤트 {data.eventCount}건 확인{data.retainedEvents ? ` (그중 ${data.retainedEvents}건은 API 서버에서 만료되어 KAC가 보관한 것)` : ''} · 이벤트 기본 보존 1시간(--event-ttl)이라 오래된 근거는 없을 수 있습니다.</div>
@@ -54,7 +54,7 @@ export function Diagnose() {
           </div></div>
           <Unread lists={data.unavailable} />
           <More items={f} step={25} what="문제">{(some) => some.map((x: any, i: number) => <FindingCard key={i} f={x} />)}</More>
-          {!f.length && <Card><Empty title="진단 규칙에 걸린 항목이 없습니다" mood={partial ? 'calm' : 'happy'}>문제가 있는데 보이지 않으면 범위(네임스페이스)와 권한을 확인하세요.</Empty></Card>}
+          {!f.length && <Card><Empty title="진단 규칙에 걸린 항목이 없습니다">문제가 있는데 보이지 않으면 범위(네임스페이스)와 권한을 확인하세요.</Empty></Card>}
           <Learn refs={['k8s-debug-pods', 'k8s-debug-service', 'k8s-debug-running-pod', 'k8s-debug-cluster']}>진단 규칙: Pod Pending(스케줄러 메시지 해석), ImagePullBackOff, CrashLoopBackOff(exit code 의미), OOMKilled, CreateContainerConfigError, Readiness 실패로 엔드포인트 제외, selector 불일치, 롤아웃 정체, replicas 미충족, PVC Pending(WaitForFirstConsumer는 정상), Node NotReady·압박 조건, NetworkPolicy 전면 차단, 노드에 들어갈 수 없는 requests.</Learn>
         </div>
       )}

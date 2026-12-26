@@ -42,7 +42,8 @@ describe('cluster map', () => {
     expect(nextInDirection(at, 'a', 'ArrowRight')).toBe('b'); expect(nextInDirection(at, 'a', 'ArrowDown')).toBe('c'); expect(nextInDirection(at, 'a', 'ArrowUp')).toBe(null);
   });
   it('Cube says what the picture shows', () => {
-    expect(sayMap(big(2, 3)).text).toContain('1개가 도움이 필요해요'); expect(sayMap({ ...big(2, 3), nodes: [{ id: 'n0', cp: false, ready: false, cordoned: false }] }).text).toContain('대답하지 않아요');
-    expect(sayMap({ nodes: [], pods: [], services: [] }).mood).toBe('calm');
+    expect(sayMap(big(2, 3))).toContain('1개가 도움이 필요해요'); expect(sayMap({ ...big(2, 3), nodes: [{ id: 'n0', cp: false, ready: false, cordoned: false }] })).toContain('대답하지 않아요');
+    expect(sayMap({ nodes: [], pods: [], services: [] })).toContain('아직 보이는');
+    const well = big(2, 3); expect(sayMap({ ...well, pods: well.pods.map((p) => ({ ...p, tone: 'ok' as const })) })).toContain('모두 건강해요');
   });
 });

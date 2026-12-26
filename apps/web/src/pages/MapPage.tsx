@@ -52,7 +52,7 @@ export function MapPage({ q, tracing = false }: { q: URLSearchParams; tracing?: 
 
   return (
     <div className="page wide">
-      <div className="page-head map-head"><div className="title"><h1>{tracing ? '요청 따라가기' : '클러스터 지도'}</h1>{tracing && <p>Pod에서 Service로 보낸 요청이 어디를 거치는지, 실제 객체로 계산해 지도 위에 그립니다.</p>}</div>{whole && !tracing && <CubeSay {...sayMap(whole)} />}</div>
+      <div className="page-head map-head"><div className="title"><h1>{tracing ? '요청 따라가기' : '클러스터 지도'}</h1>{tracing && <p>Pod에서 Service로 보낸 요청이 어디를 거치는지, 실제 객체로 계산해 지도 위에 그립니다.</p>}</div>{whole && !tracing && <CubeSay text={sayMap(whole)} />}</div>
       <ErrorBox error={error} what="네트워크 정보" />{loading && !data && <Loading />}
       {data && model && <>
         <Unread lists={data.unavailable} />

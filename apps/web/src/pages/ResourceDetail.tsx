@@ -89,7 +89,7 @@ export function ResourceDetail({ gvr, ns, name }: { gvr: string; ns: string; nam
         <Sec k="diagnosis" n={8} title="진단 결과"><div className="stack">
           <ErrorBox error={diag.error} />
           <Unread lists={diag.data?.unavailable} />
-          {diag.data && !findings.length && !Object.keys(diag.data.unavailable ?? {}).length && <Card><Empty title="이 리소스에 대해 발견된 문제가 없습니다" mood="happy">진단 규칙은 관찰된 조건·이벤트·필드를 근거로만 판단합니다.</Empty></Card>}
+          {diag.data && !findings.length && !Object.keys(diag.data.unavailable ?? {}).length && <Card><Empty title="이 리소스에 대해 발견된 문제가 없습니다">진단 규칙은 관찰된 조건·이벤트·필드를 근거로만 판단합니다.</Empty></Card>}
           {findings.map((f: any, i: number) => <FindingCard key={i} f={f} />)}
         </div></Sec>
       </div>

@@ -13,7 +13,7 @@ export function Usage() {
       <div className="page-head"><div className="title"><h1>리소스 사용량</h1><p>Metrics API(metrics.k8s.io — v1 우선, 없으면 v1beta1)의 현재 사용량입니다. 이력이 아니라 최근 측정값입니다.</p></div></div>
       <ErrorBox error={error} />
       {loading && !data && <Loading />}
-      {data && !data.available && <div className="card"><Empty title="Metrics API를 사용할 수 없습니다" mood="alert">{data.reason}</Empty><div className="card-b"><Learn refs={['k8s-metrics', 'k8s-hpa']}>Metrics API는 Kubernetes에 기본 포함된 구현이 아니라 <b>metrics-server</b> 같은 구현체를 설치해야 제공됩니다. 없으면 <code>kubectl top</code>과 CPU/메모리 기반 HPA가 동작하지 않습니다. 설치는 클러스터 범위 변경이므로 KAC는 자동 설치하지 않습니다.</Learn><div style={{ marginTop: 8 }}><Cmd cmd="kubectl get apiservices | grep metrics" /></div></div></div>}
+      {data && !data.available && <div className="card"><Empty title="Metrics API를 사용할 수 없습니다">{data.reason}</Empty><div className="card-b"><Learn refs={['k8s-metrics', 'k8s-hpa']}>Metrics API는 Kubernetes에 기본 포함된 구현이 아니라 <b>metrics-server</b> 같은 구현체를 설치해야 제공됩니다. 없으면 <code>kubectl top</code>과 CPU/메모리 기반 HPA가 동작하지 않습니다. 설치는 클러스터 범위 변경이므로 KAC는 자동 설치하지 않습니다.</Learn><div style={{ marginTop: 8 }}><Cmd cmd="kubectl get apiservices | grep metrics" /></div></div></div>}
       {data?.available && (
         <div className="stack">
           <div className="small muted">metrics.k8s.io/{data.version}</div>

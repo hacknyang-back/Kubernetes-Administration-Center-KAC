@@ -79,8 +79,8 @@ export function PickFrom({ options, value, onChange, max = 200, ...rest }: { opt
 
 export const Loading = ({ text = '불러오는 중…' }: { text?: string }) => <div className="skeleton row"><Loader2 className="spin" size={16} /> {text}</div>;
 
-export function Empty({ title, children, mood = 'calm' }: { title: string; children?: ReactNode; mood?: 'calm' | 'alert' | 'happy' }) {
-  return <div className="empty"><CubeMascot size={80} mood={mood} /><div style={{ fontWeight: 650, color: 'var(--text-2)' }}>{title}</div>{children && <div className="small" style={{ marginTop: 4 }}>{children}</div>}</div>;
+export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+  return <div className="empty"><CubeMascot size={88} /><div style={{ fontWeight: 650, color: 'var(--text-2)' }}>{title}</div>{children && <div className="small" style={{ marginTop: 4 }}>{children}</div>}</div>;
 }
 
 export function Cmd({ cmd }: { cmd: string }) {
