@@ -3,7 +3,7 @@ import { ShieldAlert, ShieldCheck, GraduationCap, Wrench } from 'lucide-react';
 import { AppProvider, useApp } from './lib/state.tsx';
 import { post } from './lib/api.ts';
 import { clearState } from './lib/progress.ts';
-import { CubeMascot, CubeSay } from './components/Cube.tsx';
+import { CUBE_SMALL, CubeMascot, CubeSay } from './components/Cube.tsx';
 import { HnShell } from './lib/hn-react.tsx';
 import { CUBE, FAMILIES, labelOf, NAV, placeOf } from './lib/nav.ts';
 import { Palette } from './components/Palette.tsx';
@@ -41,15 +41,17 @@ const Apply = named(() => import('./pages/Apply.tsx'), 'Apply', true);
 
 export type Route = { path: string[]; q: URLSearchParams };
 export const go = (h: string) => { location.hash = h; };
+/** A cut or mistyped address (`#/%`) is shown as it is; throwing here would leave an empty window, also after a reload. */
+const decoded = (x: string) => { try { return decodeURIComponent(x); } catch { return x; } };
 function useRoute(): Route {
-  const parse = () => { const [p, q] = location.hash.replace(/^#\/?/, '').split('?'); return { path: p ? p.split('/').map(decodeURIComponent) : [], q: new URLSearchParams(q ?? '') }; };
+  const parse = () => { const [p, q] = location.hash.replace(/^#\/?/, '').split('?'); return { path: p ? p.split('/').map(decoded) : [], q: new URLSearchParams(q ?? '') }; };
   const [r, setR] = useState(parse);
   useEffect(() => { const f = () => setR(parse()); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f); }, []);
   return r;
 }
 
 // the frame draws again when one of these is a new object: they never are
-const BRAND = { name: 'KAC', family: 'HackNyang', href: '#/map', mascot: { src: '/favicon.svg', alt: '', fit: 'contain' as const } };
+const BRAND = { name: 'KAC', family: 'HackNyang', href: '#/map', mascot: { src: CUBE_SMALL, alt: '', fit: 'contain' as const } };
 const LOOK_PICKER = { system: true };
 const useMedia = (query: string) => { const [on, setOn] = useState(() => matchMedia(query).matches); useEffect(() => { const m = matchMedia(query), f = () => setOn(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, [query]); return on; };
 
@@ -135,7 +137,7 @@ function Shell() {
       {family && route.path[0] !== 'o' && <nav className="tabs fam" aria-label={`${labelOf(place)} 안에서`}>{family.map(([to, label]) => <a key={to} href={`#/${to}`} aria-current={here === to ? 'page' : undefined}>{label}</a>)}</nav>}
       {say && route.path[0] !== 'o' && !(place === 'learn' && route.path.length > 1) && <CubeSay text={say} />}
       {/* one screen, one object on one cluster: a new key drops everything the previous screen held */}
-      <Boundary key={`${session.config.id}|${here}`} lesson={route.path[0] === 'learn' && route.path.length === 2 ? route.path[1] : undefined}>{page}</Boundary>
+      <Boundary key={`${session.config.id}|${here}`} lesson={savedAs(route.path)}>{page}</Boundary>
       {finding && <Palette onClose={() => setFinding(false)} onGuide={() => setGuide(true)} />}
       {guide && session.connected && <Guide onClose={() => setGuide(false)} />}
       {modeAsk && (
@@ -158,6 +160,9 @@ function NsInput() {
     <datalist id="kac-ns">{names.map((n) => <option key={n} value={n} />)}</datalist></form>;
 }
 
+/** Under which name an exercise is kept (progress.ts), so that a damaged one can be thrown away alone. */
+const savedAs = ([page, a, b]: string[]) => (page === 'learn' && a && !b ? a : page === 'repair' && a ? `repair.${a}` : page === 'cka' && a === 'p' && b ? `cka.${b}` : undefined);
+
 /** A page that throws while drawing must not take the menu with it. */
 class Boundary extends Component<{ lesson?: string; children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
@@ -179,7 +184,7 @@ function NotConnected() {
   const { session, reload } = useApp();
   return (
     <div className="page"><div className="card" style={{ maxWidth: 760 }}><div className="card-b row" style={{ alignItems: 'flex-start', gap: 20 }}>
-      <CubeMascot size={110} mood="alert" />
+      <CubeMascot size={110} />
       <div className="stack" style={{ flex: 1, gap: 8 }}>
         <h1>클러스터에 연결되지 않았습니다</h1>
         <div className="alert err"><div className="mono small">{session?.error ?? '알 수 없는 오류'}</div></div>

@@ -159,6 +159,7 @@ await check('a saved lesson that cannot be drawn: the menu stays, and only that 
 });
 await check('KAC goes away and comes back: edited text, menu and last values survive, retry works', async () => {
   await go('#/o/core/v1/configmaps/kac-demo/web-config'); await page.getByRole('button', { name: '편집' }).click(); await page.getByLabel('YAML 편집').fill('my: edit');
+  await page.waitForFunction(() => performance.getEntriesByType('resource').some((r) => /\/Events-[^/]*\.js$/.test(r.name))); // the files of the other pages come 1.5 s after the start; without them the next page rightly says something else
   kac.kill(); await new Promise((r) => kac.once('exit', r)); await page.getByRole('button', { name: '새로고침' }).click(); await page.getByText('마지막 조회').waitFor();
   const kept = await page.getByLabel('YAML 편집').inputValue() === 'my: edit' && await page.locator('.hn-side .hn-nav').isVisible();
   await go('#/events'); await page.getByText('KAC 서버에 연결할 수 없습니다').waitFor(); 

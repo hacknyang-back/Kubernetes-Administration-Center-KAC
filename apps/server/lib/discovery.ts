@@ -26,7 +26,7 @@ async function readAll(): Promise<Discovery> {
   const resources: ApiResource[] = [];
   const push = (group: string, version: string, list: any) => {
     for (const r of list.resources ?? []) {
-      if (r.name.includes('/')) continue; // subresources
+      if (typeof r?.name !== 'string' || typeof r.kind !== 'string' || r.name.includes('/')) continue; // subresources, and entries that name nothing
       resources.push({ group, version, resource: r.name, kind: r.kind, namespaced: !!r.namespaced, verbs: r.verbs ?? [], shortNames: r.shortNames ?? [] });
     }
   };

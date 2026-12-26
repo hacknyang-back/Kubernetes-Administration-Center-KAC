@@ -3,6 +3,36 @@
 // What it does not know is said (Unsupported), never silently skipped.
 export class Unsupported extends Error {}
 
+// ── patterns that somebody typed
+/** Repeats that hold repeats try every way to share the text between them: thirty letters are enough to stop the page, and a Pod that prints them stops it again after each reload.
+ *  Returns how much a pattern repeats and chooses; more than `MOST`, or a repeat without end around another one, is not run. */
+const MOST = 12;
+/** A group that can be repeated without that danger: words that begin differently, or one repeat with a mark at its side that it cannot take itself: `(Error|Fail)`, `(-[a-z0-9]+)`, `([0-9]+\.)`. */
+const MARK = String.raw`(\\[.\-/]|[-/:,;=_ @])`, SOME = String.raw`(\[\^?[^\]\\]+\]|\\[dw]|[A-Za-z0-9])(?:[*+]|\{\d+(?:,\d*)?\})`;
+function harmless(body: string): boolean {
+  const words = body.split('|'); if (words.every((x) => /^[\w-]+$/.test(x))) return new Set(words.map((x) => x[0].toLowerCase())).size === words.length;
+  const m = new RegExp(`^${MARK}${SOME}$`).exec(body), n = new RegExp(`^${SOME}${MARK}$`).exec(body), [mark, set] = m ? [m[1], m[2]] : n ? [n[2], n[1]] : ['', '']; return !!mark && !new RegExp(set, 'i').test(mark.at(-1)!);
+}
+function weight(src: string): number {
+  type Group = { n: number; choice: boolean; from: number; ok?: boolean }; const none = (): Group => ({ n: 0, choice: false, from: 0 }), open: Group[] = [none()]; let last = none();
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i], top = open.at(-1)!; const m = /^(?:[*+?]|\{(\d+)(,?)(\d*)\})\??/.exec(src.slice(i, i + 24));
+    if (m && i > 0 && src[i - 1] !== '(') { const max = m[1] === undefined ? (c === '?' ? 1 : Infinity) : m[2] && !m[3] ? Infinity : +(m[3] || m[1]), inside = last.n; if (inside && max > 1) { if (max === Infinity && !last.ok) return Infinity; top.n += max === Infinity ? 1 : inside * max; } else top.n += m[2] === '' ? 0 : 1; last = none(); i += m[0].length - 1; continue; }
+    if (c === '\\') { i++; last = none(); continue; }
+    if (c === '[') { i++; while (i < src.length && src[i] !== ']') i += src[i] === '\\' ? 2 : 1; last = none(); continue; }
+    if (c === '(') { open.push({ n: 0, choice: false, from: i + 1 }); if (src[i + 1] === '?') i += 2; continue; }
+    if (c === ')' && open.length > 1) { last = open.pop()!; last.ok = harmless(src.slice(last.from, i)); last.n += +last.choice; open.at(-1)!.n += last.n; continue; }
+    if (c === '|') top.choice = true; last = none();
+  }
+  return open.reduce((n, g) => n + g.n, 0);
+}
+/** The pattern, and a check to call with each text before it is used there: longer and longer beginnings are tried, so a slow one shows while it is still quick. */
+export function pattern(src: string, flags = ''): { re: RegExp; ready: (text: string) => string } {
+  const re = new RegExp(src, flags), probe = new RegExp(src, flags.replace('g', '')); const no = (): never => { throw new Unsupported('너무 오래 걸릴 수 있는 패턴 (반복 안의 반복)'); };
+  const repeats = weight(src), began = performance.now(); if (src.length > 1000 || repeats > MOST) no();
+  return { re, ready: (text) => { if (text.length > 200_000) throw new Unsupported('20만 자보다 긴 줄에서 찾기'); const slow = (n: number) => { const t = performance.now(); probe.test(text.slice(0, n)); return performance.now() - t > 40; }; if (repeats) for (let n = 8; n < text.length; n = Math.ceil(n * 1.25)) if (slow(n) && slow(n)) no(); if (performance.now() - began > 2000) no(); return text; } };
+}
+
 type Part = { t: 'lit' | 'var' | 'sub'; v: string; q: boolean };
 type Word = Part[];
 type Tok = { w: Word } | { o: string };
@@ -88,11 +118,13 @@ export type Env = {
 };
 export const start = (vars: Record<string, string> = {}): Place => ({ ip: 0, rc: 0, wake: 0, vars, loops: {} });
 
+/** Own names only: every object also has a `constructor` and a `toString`, and those are no variables. */
+const valueOf = (at: Place, e: Env, n: string): string => (Object.hasOwn(at.vars, n) ? at.vars[n] : Object.hasOwn(e.env, n) ? e.env[n] : undefined) ?? '';
 function expand(w: Word, e: Env, at: Place): string[] {
   let parts: string[] = [''], any = false;
   for (const p of w) {
     if (p.t === 'lit') { parts[parts.length - 1] += p.v; any ||= p.q || !!p.v; continue; }
-    const v = p.t === 'var' ? (p.v === '?' ? String(at.rc) : at.vars[p.v] ?? e.env[p.v] ?? '') : collect(p.v, e).replace(/\n+$/, '');
+    const v = p.t === 'var' ? (p.v === '?' ? String(at.rc) : valueOf(at, e, p.v)) : collect(p.v, e).replace(/\n+$/, '');
     if (p.q) { parts[parts.length - 1] += v; any = true; continue; }
     const [first, ...rest] = v.split(/\s+/); parts[parts.length - 1] += first; parts.push(...rest); any ||= !!v;
   }
@@ -120,8 +152,8 @@ export function tool(a: string[], input: string, read: (p: string) => string | n
     case 'grep': case 'egrep': {
       let after = 0, before = 0; const left: string[] = []; for (let i = 0; i < rest.length; i++) { const m = /^-([ABC])(\d*)$/.exec(rest[i]); if (m) { const n = +(m[2] || rest[++i]); if (m[1] !== 'B') after = n; if (m[1] !== 'A') before = n; } else if (rest[i] === '-e') left.push(rest[++i]); else if (!/^-[a-zA-Z]/.test(rest[i])) left.push(rest[i]); }
       if (!left.length) return { rc: 2, err: 'usage: grep [-i] [-v] [-A 줄] PATTERN [FILE]\n' };
-      let re: RegExp; try { re = new RegExp(has('F') ? left[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : left[0].replace(/\\\|/g, '|'), has('i') ? 'i' : ''); } catch { return { rc: 2, err: `grep: Invalid regular expression\n` }; }
-      const r = text(left.slice(1)); if (r.e) return { rc: 2, err: r.e }; const l = lines(r.t), hit = l.map((x) => re.test(x) !== has('v')); const n = hit.filter(Boolean).length;
+      let p: ReturnType<typeof pattern>; try { p = pattern(has('F') ? left[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : left[0].replace(/\\\|/g, '|'), has('i') ? 'i' : ''); } catch (e) { if (e instanceof Unsupported) throw e; return { rc: 2, err: `grep: Invalid regular expression\n` }; }
+      const r = text(left.slice(1)); if (r.e) return { rc: 2, err: r.e }; const l = lines(r.t), re = p.re, hit = l.map((x) => re.test(p.ready(x)) !== has('v')); const n = hit.filter(Boolean).length;
       if (has('q')) return { rc: n ? 0 : 1 }; if (has('c')) return { rc: n ? 0 : 1, out: `${n}\n` }; if (has('o')) return { rc: n ? 0 : 1, out: join(l.filter((_, i) => hit[i]).map((x) => re.exec(x)?.[0] ?? '')) };
       return { rc: n ? 0 : 1, out: join(l.filter((_, i) => hit.slice(Math.max(0, i - after), i + before + 1).some(Boolean))) };
     }
@@ -155,7 +187,7 @@ export function step(steps: Step[], at: Place, e: Env): Stepped {
   let stdin: string | null = null, seen = '';
   for (const [i, c] of s.cmds.entries()) {
     let argv = c.words.flatMap((w) => expand(w, e, at)); const last = i === s.cmds.length - 1;
-    if (c.here) stdin = c.here.raw ? c.here.text : c.here.text.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (_, n) => at.vars[n] ?? e.env[n] ?? '');
+    if (c.here) stdin = c.here.raw ? c.here.text : c.here.text.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (_, n) => valueOf(at, e, n));
     if (c.in) { const p = expand(c.in, e, at)[0], t = e.read(p); if (t === null) { at.rc = 1; return { out: `sh: ${p}: No such file or directory\n` }; } stdin = t; }
     if (argv.length === 1 && /^[A-Za-z_]\w*=/.test(argv[0])) { const [k, ...v] = argv[0].split('='); at.vars[k] = v.join('='); at.rc = 0; continue; }
     if (argv[0] === 'export' && argv[1]?.includes('=')) { const [k, ...v] = argv[1].split('='); at.vars[k] = v.join('='); at.rc = 0; continue; }

@@ -4,6 +4,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import * as HN from '../../apps/web/public/hn/dist/hn-foundation.esm.js';
 import { CUBE, FAMILIES, ICONS, NAV, placeOf } from '../../apps/web/src/lib/nav.ts';
+import { CUBE_LARGE, CUBE_SMALL } from '../../apps/web/src/components/Cube.tsx';
 import { KINDS } from '../../packages/core/kinds.ts';
 
 const hn = resolve(import.meta.dirname, '../../apps/web/public/hn');
@@ -17,6 +18,10 @@ describe('shared foundation (HSF)', () => {
   it('the menu is one the frame accepts, and every entry has a line from Cube', () => {
     HN.registerIcons(ICONS); expect(HN.validateAdapter({ brand: { name: 'KAC' }, nav: NAV })).toEqual([]);
     for (const i of NAV.flatMap((s) => s.items!)) if (i.id !== 'map') expect(CUBE[i.id], i.id).toBeTruthy();
+  });
+  it('every picture of Cube is there: a missing one would be answered with the page itself', () => {
+    const web = resolve(hn, '../..'), html = readFileSync(join(web, 'index.html'), 'utf8'), src = [CUBE_SMALL, CUBE_LARGE, ...[...html.matchAll(/<link rel="(?:icon|apple-touch-icon)" href="([^"]+)"/g)].map((m) => m[1])];
+    expect(src).toHaveLength(5); for (const f of src) expect(readFileSync(join(web, 'public', f)).subarray(1, 4).toString(), f).toBe('PNG');
   });
   it('index.html and main.tsx give the look the same values', () => {
     const html = readFileSync(resolve(hn, '../../index.html'), 'utf8'), main = readFileSync(resolve(hn, '../../src/main.tsx'), 'utf8');

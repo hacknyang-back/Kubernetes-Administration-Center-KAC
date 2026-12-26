@@ -1,3 +1,4 @@
+// Shared rule of every secret here: it is born with this run of KAC and dies with it, so nothing has to be taken back afterwards.
 // The sign-in cookie. It is not the access token: a cookie goes to every port of its address and may be seen by another program there,
 // so it only holds an end time that KAC signed. It ends on the server after 12 hours, and all of them end with the token and when KAC stops:
 // whatever another program gathers on this address while KAC is off is worth nothing once KAC is back.

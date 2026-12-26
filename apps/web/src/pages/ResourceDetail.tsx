@@ -31,7 +31,7 @@ export function ResourceDetail({ gvr, ns, name }: { gvr: string; ns: string; nam
   const diag = useFetch<any>(rv ? `/diagnose${ns ? `?namespace=${encodeURIComponent(ns)}` : ''}` : null, [rv]);
   const [again, setAgain] = useState(0); const refreshAll = () => { refresh(); graph.refresh(); diag.refresh(); setAgain((n) => n + 1); }; // asked for by the user: not slowed down
   const findings = (diag.data?.findings ?? []).filter((f: any) => f.resource.kind === kind && f.resource.name === name && (f.resource.namespace ?? '') === ns);
-  const Summary = SUMMARY[kind] ?? GenericSummary;
+  const Summary = Object.hasOwn(SUMMARY, kind) ? SUMMARY[kind] : GenericSummary;
   const [del, setDel] = useState(false);
   useEffect(() => { app.setObjNs(ns); return () => app.setObjNs(''); }, [ns]);
 
@@ -89,7 +89,7 @@ export function ResourceDetail({ gvr, ns, name }: { gvr: string; ns: string; nam
         <Sec k="diagnosis" n={8} title="진단 결과"><div className="stack">
           <ErrorBox error={diag.error} />
           <Unread lists={diag.data?.unavailable} />
-          {diag.data && !findings.length && !Object.keys(diag.data.unavailable ?? {}).length && <Card><Empty title="이 리소스에 대해 발견된 문제가 없습니다" mood="happy">진단 규칙은 관찰된 조건·이벤트·필드를 근거로만 판단합니다.</Empty></Card>}
+          {diag.data && !findings.length && !Object.keys(diag.data.unavailable ?? {}).length && <Card><Empty title="이 리소스에 대해 발견된 문제가 없습니다">진단 규칙은 관찰된 조건·이벤트·필드를 근거로만 판단합니다.</Empty></Card>}
           {findings.map((f: any, i: number) => <FindingCard key={i} f={f} />)}
         </div></Sec>
       </div>
@@ -123,7 +123,7 @@ function Timeline({ gvr, ns, name, rv, again }: { gvr: string; ns: string; name:
   return (
     <div style={{ marginTop: 14 }}>
       <div className="small muted" style={{ marginBottom: 4 }}>실제로 일어난 일 — 이 객체와 하위 객체(ReplicaSet·Pod 등)의 이벤트를 시간순으로 <Src s="observed" /></div>
-      {data.events.map((e: any) => <div key={e.uid} className="ev tl"><span className="tg small muted nowrap">{fmtTime(e.last)}</span><span className="chip">{e.kind}/{e.name}</span><span><b className="mono small">{e.reason}</b> {e.message}{MEAN[e.reason] && <span className="small learn-only" style={{ color: 'var(--accent-text)' }}> — {MEAN[e.reason]}</span>}</span></div>)}
+      {data.events.map((e: any) => <div key={e.uid} className="ev tl"><span className="tg small muted nowrap">{fmtTime(e.last)}</span><span className="chip">{e.kind}/{e.name}</span><span><b className="mono small">{e.reason}</b> {e.message}{Object.hasOwn(MEAN, e.reason) && <span className="small learn-only" style={{ color: 'var(--accent-text)' }}> — {MEAN[e.reason]}</span>}</span></div>)}
     </div>
   );
 }

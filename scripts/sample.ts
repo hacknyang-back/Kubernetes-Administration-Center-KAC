@@ -7,7 +7,7 @@ import { startFake } from '../tests/fixtures/fake-kube.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const data = resolve(process.env.KAC_DATA_DIR || join(root, 'data'));
-mkdirSync(data, { recursive: true });
+mkdirSync(data, { recursive: true, mode: 0o700 }); // as in store.ts: this may be the first start
 const fake = await startFake(+(process.env.FAKE_PORT || 0));
 const kc = join(data, 'sample-kubeconfig');
 writeFileSync(kc, `apiVersion: v1

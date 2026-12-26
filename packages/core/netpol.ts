@@ -18,13 +18,12 @@ export function policiesFor(pod: any, policies: any[]) {
 /** A verdict needs the policies, and the namespace labels (null = not readable) when a policy selects by them. */
 export const canJudge = (policies: any[] | undefined, nsLabels: object | null) => !!policies && (!!nsLabels || !JSON.stringify(policies).includes('namespaceSelector'));
 
+const toBig = (a: string) => a.includes(':') ? v6(a) : a.split('.').reduce((n, o) => (n << 8n) + BigInt(+o), 0n);
+const nets = new Map<string, { six: boolean; shift: bigint; net: bigint }>(), addresses = new Map<string, bigint>(); // read once: a policy may hold thousands
+const once = <T,>(m: Map<string, T>, k: string, make: () => T): T => { let v = m.get(k); if (v === undefined) { if (m.size > 50_000) m.clear(); m.set(k, v = make()); } return v; };
 function ipInCidr(ip: string, cidr: string): boolean {
-  const [net, bitsS] = cidr.split('/'); const bits = +bitsS;
-  if (ip.includes(':') !== net.includes(':')) return false;
-  const toBig = (a: string) => a.includes(':') ? v6(a) : a.split('.').reduce((n, o) => (n << 8n) + BigInt(+o), 0n);
-  const width = ip.includes(':') ? 128 : 32;
-  const shift = BigInt(width - bits);
-  return (toBig(ip) >> shift) === (toBig(net) >> shift);
+  const c = once(nets, cidr, () => { const [net, bits] = cidr.split('/'), six = net.includes(':'), shift = BigInt((six ? 128 : 32) - +bits); return { six, shift, net: toBig(net) >> shift }; });
+  return ip.includes(':') === c.six && once(addresses, ip, () => toBig(ip)) >> c.shift === c.net;
 }
 function v6(a: string): bigint {
   const [h, t] = a.split('::'); const hs = h ? h.split(':') : []; const ts = t !== undefined && t ? t.split(':') : [];
@@ -35,9 +34,9 @@ function v6(a: string): bigint {
 /** Does a NetworkPolicyPeer list match the remote pod? (empty `from`/`to` = all) */
 function peerMatches(peers: any[] | undefined, policyNs: string, remote: any, nsLabels: Record<string, Record<string, string>>): boolean {
   if (!peers || peers.length === 0) return true;
+  const ips: string[] = [...new Set<string>([...(remote.status?.podIPs ?? []).map((x: any) => x.ip), remote.status?.podIP].filter(Boolean))];
   return peers.some((p) => {
     if (p.ipBlock) {
-      const ips: string[] = (remote.status?.podIPs ?? []).map((x: any) => x.ip).concat(remote.status?.podIP ? [remote.status.podIP] : []);
       return ips.some((ip) => ipInCidr(ip, p.ipBlock.cidr) && !(p.ipBlock.except ?? []).some((e: string) => ipInCidr(ip, e)));
     }
     const rns = remote.metadata.namespace;
@@ -63,12 +62,17 @@ function portMatches(ports: any[] | undefined, port: number | undefined, protoco
 
 export type Verdict = { allowed: boolean; ingress: { isolated: boolean; allowedBy: string[] }; egress: { isolated: boolean; allowedBy: string[] } };
 
+/** What was already worked out for the same policies, Pods and labels. A table of Pods asks the same of each pair. */
+export type Known = { of: Map<any, any[]>; peers: Map<any, Map<any, boolean>> };
+
 /** Would traffic src→dst:port be allowed by NetworkPolicy spec semantics? */
-export function evaluateTraffic(policies: any[], nsLabels: Record<string, Record<string, string>>, src: any, dst: any, port?: number, protocol = 'TCP'): Verdict {
-  const ing = policiesFor(dst, policies).policies.filter((np) => policyTypes(np).includes('Ingress'));
-  const eg = policiesFor(src, policies).policies.filter((np) => policyTypes(np).includes('Egress'));
-  const ingAllowed = ing.filter((np) => (np.spec.ingress ?? []).some((r: any) => peerMatches(r.from, np.metadata.namespace, src, nsLabels) && portMatches(r.ports, port, protocol, dst)));
-  const egAllowed = eg.filter((np) => (np.spec.egress ?? []).some((r: any) => peerMatches(r.to, np.metadata.namespace, dst, nsLabels) && portMatches(r.ports, port, protocol, dst)));
+export function evaluateTraffic(policies: any[], nsLabels: Record<string, Record<string, string>>, src: any, dst: any, port?: number, protocol = 'TCP', known: Known = { of: new Map(), peers: new Map() }): Verdict {
+  const kept = <K, T>(m: Map<K, T>, k: K, make: () => T): T => { let v = m.get(k); if (v === undefined) m.set(k, v = make()); return v; };
+  const of = (pod: any) => kept(known.of, pod, () => policiesFor(pod, policies).policies), meets = (rule: any, side: 'from' | 'to', np: any, pod: any) => kept(kept(known.peers, rule, () => new Map<any, boolean>()), pod, () => peerMatches(rule[side], np.metadata.namespace, pod, nsLabels));
+  const ing = of(dst).filter((np) => policyTypes(np).includes('Ingress'));
+  const eg = of(src).filter((np) => policyTypes(np).includes('Egress'));
+  const ingAllowed = ing.filter((np) => (np.spec.ingress ?? []).some((r: any) => meets(r, 'from', np, src) && portMatches(r.ports, port, protocol, dst)));
+  const egAllowed = eg.filter((np) => (np.spec.egress ?? []).some((r: any) => meets(r, 'to', np, dst) && portMatches(r.ports, port, protocol, dst)));
   const ingress = { isolated: ing.length > 0, allowedBy: ingAllowed.map((n) => n.metadata.name) };
   const egress = { isolated: eg.length > 0, allowedBy: egAllowed.map((n) => n.metadata.name) };
   return { allowed: (!ingress.isolated || ingAllowed.length > 0) && (!egress.isolated || egAllowed.length > 0), ingress, egress };

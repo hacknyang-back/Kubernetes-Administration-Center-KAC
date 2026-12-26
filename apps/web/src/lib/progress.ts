@@ -8,6 +8,8 @@ export type LogEv = { id: string; ev: 'start' | 'resume' | 'step' | 'complete' |
 export type Saved = { st: any; stepIdx: number; selected: string | null; savedAt: string };
 
 const read = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : d; } catch { return d; } };
+/** An older version or a write that was cut short may have left anything there. What has the wrong shape counts as nothing. */
+const record = <T extends object>(k: string): T => { const v = read<any>(k, null); return v && typeof v === 'object' && !Array.isArray(v) ? v : ({} as T); };
 const write = (k: string, v: any) => {
   const text = JSON.stringify(v); if (text.length > 2e6) return; // it could push out all the others and still not fit
   for (;;) try { localStorage.setItem(k, text); return; } catch { // full: the exercise that was left alone longest makes room. In private mode there is none, and progress just isn't kept
@@ -16,14 +18,14 @@ const write = (k: string, v: any) => {
   }
 };
 
-export const readDone = () => read<Record<string, boolean>>(DONE, {});
+export const readDone = () => record<Record<string, boolean>>(DONE);
 export const markDone = (id: string) => write(DONE, { ...readDone(), [id]: true });
-export const readLog = () => read<LogEv[]>(LOG, []);
+export const readLog = () => { const l = read<any>(LOG, []); return (Array.isArray(l) ? l : []).filter((e) => typeof e?.id === 'string' && typeof e.ev === 'string' && typeof e.at === 'string') as LogEv[]; };
 export function logEv(id: string, ev: LogEv['ev'], detail?: string) {
   const l = readLog(); l.push({ id, ev, at: new Date().toISOString(), detail });
   write(LOG, l.slice(-500));
 }
-export const loadState = (id: string) => read<Saved | null>(SAVE(id), null);
+export const loadState = (id: string) => { const s = record<Saved>(SAVE(id)); return s.st && typeof s.st === 'object' ? s : null; };
 export const saveState = (id: string, s: Omit<Saved, 'savedAt'>) => write(SAVE(id), { ...s, savedAt: new Date().toISOString() });
 export const clearState = (id: string) => { try { localStorage.removeItem(SAVE(id)); } catch {} };
 
@@ -35,7 +37,7 @@ export function summary(id: string) {
 }
 /** Best result of an exercise: a grade in the repair shop, points in the CKA room. */
 const BEST = 'kac.learn.best';
-export const readBest = () => read<Record<string, string>>(BEST, {});
+export const readBest = () => Object.fromEntries(Object.entries(record<Record<string, string>>(BEST)).filter(([, v]) => typeof v === 'string'));
 export const keepBest = (id: string, mark: string, better: (now: string, was: string) => boolean) => { const all = readBest(); if (!all[id] || better(mark, all[id])) write(BEST, { ...all, [id]: mark }); };
 /** One small record of its own, e.g. the exam that is being sat. */
 export const readSaved = <T,>(name: string, d: T): T => read<T>(`kac.learn.${name}`, d);

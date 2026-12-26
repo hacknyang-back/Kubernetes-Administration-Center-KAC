@@ -50,7 +50,7 @@ function Player({ c }: { c: Case }) {
         {done ? <div className="look-back"><h3>되돌아보기</h3><p><b>원인</b> {r.cause}</p><p>{r.why}</p>
           <h4>실무에서는 어떤 명령으로 찾나</h4>{r.find.map((x) => <Cmd key={x} cmd={x} />)}<h4>고치는 방법 하나</h4>{r.fix.map((x) => <Cmd key={x} cmd={x} />)}<h4>다시 안 생기게 하려면</h4><ul>{r.prevent.map((x) => <li key={x}>{x}</li>)}</ul>
           {c.lesson && <a className="btn sm" href={`#/learn/${c.lesson}`}>배움터에서 익히기: {LESSON_TITLES[c.lesson]}</a>}</div> : <>
-          <CubeSay mood={st.calm ? 'happy' : 'alert'} text={r.story} />
+          <CubeSay text={r.story} />
           <div className="task goal"><b>할 일</b> {r.goal}</div>{st.calm > 0 && <p className="small" role="status">좋아졌습니다! {HOLD}초 동안 그대로인지 보고 있어요…</p>}
           <fieldset className="guess"><legend><b>가설</b> <span className="small muted">{typed || sel || st.guesses.length ? '원인이 무엇일까요? 고른 뒤 고쳐 보세요.' : '먼저 명령을 하나 치거나 지도를 눌러 살펴보세요.'}</span></legend>{options.map((o) => { const no = st.guesses.includes(o) && o !== r.cause, yes = guessed && o === r.cause; return <button key={o} className={`quiz-o ${yes ? 'right' : no ? 'wrong' : ''}`} disabled={guessed || no || !(typed || sel || st.guesses.length)} aria-pressed={yes || no} onClick={() => setSt((s) => ({ ...s, guesses: [...s.guesses, o] }))}>{o}</button>; })}
             {st.guesses.length > 0 && <p className="small" role="status">{guessed ? '맞습니다. 이제 고쳐 보세요.' : <>증거와 맞지 않습니다. 이 명령의 결과를 다시 보세요: <code>{r.find[0]}</code></>}</p>}</fieldset>

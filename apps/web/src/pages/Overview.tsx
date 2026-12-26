@@ -98,10 +98,9 @@ export function Overview() {
 
 function ReadinessSummary({ checks }: { checks: any[] }) {
   const bad = checks.filter((c) => c.status === 'err'), warn = checks.filter((c) => c.status === 'warn'), unknown = checks.filter((c) => c.status === 'unknown').length;
-  const mood = bad.length ? 'alert' : warn.length || unknown ? 'calm' : 'happy';
   return (
     <div className="card"><div className="card-b row" style={{ gap: 16 }}>
-      <CubeMascot size={64} mood={mood} />
+      <CubeMascot size={64} />
       <div style={{ flex: 1 }}>
         <div style={{ fontWeight: 700 }}>{bad.length ? `오류 ${bad.length}건을 먼저 확인하세요` : warn.length ? `주의 ${warn.length}건${unknown ? '' : ' — 클러스터는 동작 중입니다'}` : unknown ? '확인한 점검 항목은 정상입니다 · Checked items OK' : '감지한 모든 점검 항목이 정상입니다'}</div>
         <div className="small">정상 {checks.length - bad.length - warn.length - unknown} · 미확인 {unknown}</div>

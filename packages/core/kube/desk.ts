@@ -1,6 +1,6 @@
 // The terminal of the practice cluster: the student's desk, the machines behind `ssh`, and the shell inside a container.
 import { ApiErr, apiUp, at as iso, change, CP, create, get, hash, HOME, list, setCond, suffix, touch, unb64, b64, type Host, type World } from './world.ts';
-import { compile, start, step, tool, Unsupported, type Doc, type Env, type Result } from './sh.ts';
+import { compile, pattern, start, step, tool, Unsupported, type Doc, type Env, type Result } from './sh.ts';
 import { ctxOf, fetchLike, fullName, inside } from './apps.ts';
 import { Typo, Usage } from './flags.ts';
 import { kubectl, saveEdit, server, type Io } from './kubectl.ts';
@@ -72,8 +72,8 @@ function envHere(w: World, guard: (f: () => Result) => Result): Env {
       case 'sed': {
         const inPlace = rest.some((x) => /^-i/.test(x)), quiet = rest.includes('-n'), subs: string[] = [], args: string[] = []; for (let i = 0; i < rest.length; i++) if (rest[i] === '-e') subs.push(rest[++i] ?? ''); else if (!/^-(i.*|E|r|n)$/.test(rest[i])) args.push(rest[i]); if (!subs.length) subs.push(args.shift() ?? '');
         const file = args[0]; if (file && files.secret(abs(file))) return { rc: 1, err: `sed: can't read ${file}: Permission denied\n` }; const t = file ? files.read(file) : stdin ?? ''; if (t === null) return { rc: 2, err: `sed: can't read ${file}: No such file or directory\n` }; let l = t.replace(/\n$/, '').split('\n');
-        for (const src of subs) { const s = /^s(.)((?:\\.|(?!\1).)*)\1((?:\\.|(?!\1).)*)\1([gi]*)$/.exec(src), r = /^(\d+)(?:,(\d+|\$))?p$/.exec(src), del = /^\/(.+)\/d$/.exec(src);
-          if (s) l = l.map((x) => x.replace(new RegExp(s[2].replace(/\\([/|#])/g, '$1'), s[4]), s[3].replace(/\\([/|#])/g, '$1').replace(/\$/g, '$$$$').replace(/(?<!\\)&/g, '$$&'))); else if (r && quiet) l = l.slice(+r[1] - 1, r[2] === '$' ? undefined : +(r[2] ?? r[1])); else if (del) { const re = new RegExp(del[1]); l = l.filter((x) => !re.test(x)); } else throw new Unsupported(`sed '${src}'`); }
+        for (const src of subs) { const s = /^s([^\\])((?:\\.|(?!\1)[^\\])*)\1((?:\\.|(?!\1)[^\\])*)\1([gi]*)$/.exec(src), r = /^(\d+)(?:,(\d+|\$))?p$/.exec(src), del = /^\/(.+)\/d$/.exec(src);
+          if (s) { const p = pattern(s[2].replace(/\\([/|#])/g, '$1'), s[4]); l = l.map((x) => p.ready(x).replace(p.re, s[3].replace(/\\([/|#])/g, '$1').replace(/\$/g, '$$$$').replace(/(?<!\\)&/g, '$$&'))); } else if (r && quiet) l = l.slice(+r[1] - 1, r[2] === '$' ? undefined : +(r[2] ?? r[1])); else if (del) { const p = pattern(del[1]); l = l.filter((x) => !p.re.test(p.ready(x))); } else throw new Unsupported(`sed '${src}'`); }
         const o = `${l.join('\n')}\n`; if (!inPlace) return { rc: 0, out: o }; const m = files.write(file!, o, false); return m ? { rc: 1, err: m } : { rc: 0 }; }
       case 'vi': case 'vim': case 'nano': { if (!plain[0]) throw new Unsupported(`${name}을 파일 이름 없이 열기`); const p = abs(plain[0]); if (files.secret(p)) return { rc: 1, err: `"${p}" [Permission Denied]\n[연습장] sudo ${name} ${plain[0]}\n` }; if (files.dirs(p)?.length) return { rc: 1, err: `"${p}" is a directory\n` }; return { rc: 0, edit: { path: h ? `@${w.at}:${root ? 'root' : 'user'}:${p}` : p, text: files.f[p] ?? '' } }; }
       case 'alias': if (!rest.length) return { rc: 0, out: `alias k='kubectl'\n${Object.entries(w.vars).filter(([k]) => k.startsWith('alias:')).map(([k, v]) => `alias ${k.slice(6)}='${v}'\n`).join('')}` }; for (const x of rest) { const i = x.indexOf('='); if (i > 0) w.vars[`alias:${x.slice(0, i)}`] = x.slice(i + 1); } return { rc: 0 };

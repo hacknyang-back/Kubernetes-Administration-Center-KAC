@@ -152,11 +152,11 @@ export function nextInDirection(at: Map<string, { x: number; y: number }>, from:
 }
 
 /** What Cube says about the whole cluster in one line. */
-export function sayMap(m: MapModel): { mood: 'calm' | 'alert' | 'happy'; text: string } {
+export function sayMap(m: MapModel): string {
   const work = m.pods.filter((p) => BAD[p.tone] >= 2).length, down = m.nodes.filter((n) => !n.ready).length;
-  if (!m.nodes.length && !m.pods.length) return { mood: 'calm', text: '아직 보이는 노드나 Pod가 없어요.' };
+  if (!m.nodes.length && !m.pods.length) return '아직 보이는 노드나 Pod가 없어요.';
   const all = `노드 ${m.nodes.length}개에서 Pod ${m.pods.length.toLocaleString('ko-KR')}개가 살고 있어요.`;
-  if (down) return { mood: 'alert', text: `노드 ${down}개가 대답하지 않아요. 빗금 친 노드를 눌러 확인해 보세요.` };
-  if (work) return { mood: 'alert', text: `${all} 그중 Pod ${work}개가 도움이 필요해요. 기호가 붙은 큐브를 눌러 보세요.` };
-  return { mood: 'happy', text: `${all} 지금은 모두 건강해요!` };
+  if (down) return `노드 ${down}개가 대답하지 않아요. 빗금 친 노드를 눌러 확인해 보세요.`;
+  if (work) return `${all} 그중 Pod ${work}개가 도움이 필요해요. 기호가 붙은 큐브를 눌러 보세요.`;
+  return `${all} 지금은 모두 건강해요!`;
 }

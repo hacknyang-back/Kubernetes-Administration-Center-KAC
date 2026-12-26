@@ -1,9 +1,10 @@
 {
   "name": "hacknyang-kac",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "type": "module",
   "description": "HackNyang Kubernetes Administration Center (KAC)",
+  "license": "Apache-2.0",
   "engines": {
     "node": ">=22.18"
   },

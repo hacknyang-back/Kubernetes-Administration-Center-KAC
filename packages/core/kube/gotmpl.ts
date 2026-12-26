@@ -23,10 +23,12 @@ function tree(src: string, defs: Map<string, Node[]>): Node[] {
 const truth = (v: any) => !(v === undefined || v === null || v === false || v === 0 || v === '' || (typeof v === 'object' && !Object.keys(v).length));
 const text = (v: any) => (v === undefined || v === null ? '' : typeof v === 'object' ? (Array.isArray(v) ? `[${v.join(' ')}]` : `map[${Object.entries(v).map(([a, b]) => `${a}:${b}`).join(' ')}]`) : String(v));
 const yaml = (v: any) => YAML.stringify(v ?? null, { lineWidth: 0 }).replace(/\n$/, '');
-const pad = (n: number, s: string) => s.split('\n').map((x) => ' '.repeat(n) + x).join('\n');
+const pad = (n: number, s: string) => { if (n > 1000) throw new TemplateError('[연습장] 들여쓰기는 1000칸까지'); return s.split('\n').map((x) => ' '.repeat(n) + x).join('\n'); };
 export function render(files: Record<string, string>, root: any): Record<string, string> {
   const defs = new Map<string, Node[]>(), trees = Object.entries(files).map(([f, t]) => { try { return [f, tree(t, defs)] as const; } catch (e: any) { if (e instanceof Unsupported) throw e; throw new TemplateError(`parse error at (${f}): ${e.message}`); } });
   type Scope = { dot: any; vars: Map<string, any> };
+  // one count for the whole chart: a template may call others that call others
+  let steps = 0, size = 0; const spend = (n: number) => { if ((steps += n) > 20_000) throw new TemplateError('[연습장] 템플릿의 반복이 너무 많습니다 (2만 번까지)'); }, keep = (s: string) => { if ((size += s.length) > 5e6 || s.length > 1e6) throw new TemplateError('[연습장] 템플릿의 결과가 너무 깁니다'); return s; };
   const F: Record<string, (...a: any[]) => any> = {
     default: (d, v) => (truth(v) ? v : d), quote: (...a) => a.map((v) => JSON.stringify(text(v))).join(' '), squote: (v) => `'${text(v)}'`, upper: (v) => text(v).toUpperCase(), lower: (v) => text(v).toLowerCase(), trunc: (n, v) => (n < 0 ? text(v).slice(n) : text(v).slice(0, n)), trimSuffix: (x, v) => (x && text(v).endsWith(x) ? text(v).slice(0, -x.length) : text(v)), trimPrefix: (x, v) => (text(v).startsWith(x) ? text(v).slice(x.length) : text(v)), trim: (v) => text(v).trim(), toYaml: yaml, toJson: (v) => JSON.stringify(v), indent: (n, v) => pad(n, text(v)), nindent: (n, v) => `\n${pad(n, text(v))}`,
     eq: (a, ...b) => b.some((x) => x === a), ne: (a, b) => a !== b, gt: (a, b) => a > b, ge: (a, b) => a >= b, lt: (a, b) => a < b, le: (a, b) => a <= b, not: (v) => !truth(v), and: (...a) => a.find((v) => !truth(v)) ?? a.at(-1), or: (...a) => a.find(truth) ?? a.at(-1), printf: (f, ...a) => { let i = 0; return String(f).replace(/%[svdq]/g, (m) => (m === '%q' ? JSON.stringify(text(a[i++])) : text(a[i++]))); }, required: (m, v) => { if (v === undefined || v === null || v === '') throw new TemplateError(m); return v; }, fail: (m) => { throw new TemplateError(m); },
@@ -41,12 +43,12 @@ export function render(files: Record<string, string>, root: any): Record<string,
     const pipe = (): any => { let v = command([]); while (tk[p] === '|') { p++; v = command([v]); } return v; };
     return pipe();
   };
-  const run = (body: Node[], sc: Scope): string => body.map((n): string => {
-    switch (n.t) {
+  const run = (body: Node[], sc: Scope): string => keep(body.map((n): string => {
+    spend(1); switch (n.t) {
       case 'text': return n.v; case 'out': return text(value(n.e, sc)); case 'set': sc.vars.set(n.name, value(n.e, sc)); return '';
       case 'if': case 'with': for (const a of n.arms) { const v = a.e === null ? true : value(a.e, sc); if (truth(v)) return run(a.body, n.t === 'with' && a.e !== null ? { ...sc, dot: v } : sc); } return '';
-      case 'range': { const v = value(n.e, sc), l: [any, any][] = Array.isArray(v) ? v.map((x, i) => [i, x]) : typeof v === 'number' ? Array.from({ length: v }, (_, i) => [i, i]) : Object.keys(v ?? {}).sort().map((k) => [k, v[k]]); if (!l.length) return run(n.other, sc); return l.map(([k, x]) => { const vars = new Map(sc.vars); if (n.k) vars.set(n.k, k); if (n.v) vars.set(n.v, x); return run(n.body, { dot: x, vars }); }).join(''); }
+      case 'range': { const v = value(n.e, sc), l: [any, any][] = Array.isArray(v) ? v.map((x, i) => [i, x]) : typeof v === 'number' ? (spend(Math.max(0, v)), Array.from({ length: Math.max(0, v) }, (_, i) => [i, i] as [any, any])) : Object.keys(v ?? {}).sort().map((k) => [k, v[k]]); if (!l.length) return run(n.other, sc); return l.map(([k, x]) => { const vars = new Map(sc.vars); if (n.k) vars.set(n.k, k); if (n.v) vars.set(n.v, x); return run(n.body, { dot: x, vars }); }).join(''); }
     }
-  }).join('');
+  }).join(''));
   return Object.fromEntries(trees.filter(([f]) => !/(^|\/)_|NOTES\.txt$/.test(f) || f.endsWith('NOTES.txt')).map(([f, t]) => { try { return [f, run(t, { dot: root, vars: new Map() })]; } catch (e: any) { if (e instanceof Unsupported) throw e; throw new TemplateError(`template: ${f}: ${e.message}`); } }));
 }

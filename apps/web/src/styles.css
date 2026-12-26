@@ -5,7 +5,7 @@
 /* ── KAC's names for the tokens of HSF (public/hn, never edited). Every look and brightness comes from there; KAC's purple is in kac.brand.css.
    Contrast in all eight modes: scripts/contrast.ts. */
 :root {
-  --kac: #A46CF2; --navy: #0C1622; /* the logo's purple and the dark ground it stands on: terminal boxes, the gate */
+  --kac: #A46CF2; --navy: #0C1622; /* Cube's purple and the dark ground it stands on: terminal boxes, the gate */
   --font: var(--hn-font-sans); --mono: var(--hn-font-mono);
   --r-sm: var(--hn-r-btn); --r: var(--hn-r-btn); --r-lg: var(--hn-r-panel);
 }
@@ -37,6 +37,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .banner { padding: 7px 14px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin-bottom: 10px; border: 1px solid var(--hn-warn-ring); border-radius: var(--r-sm); background: var(--warn-bg); color: var(--text); } .banner b, .banner svg { color: var(--warn); }
 .fam { max-width: 1560px; margin: 0 auto 10px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
 .fam a { flex: none; padding: 7px 12px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; font-size: 13.5px; text-decoration: none; } .fam a:hover { color: var(--text); } .fam a[aria-current] { color: var(--accent-text); border-bottom-color: var(--suite); font-weight: 650; }
+/* Cube's picture is round and brings its own ring: no tile, border or shadow of the menu around it */
+.hn-shell .hn-brand img.hn-mascot { border-radius: 0; box-shadow: none; } img.cube { flex: none; }
 .cube-say { display: flex; align-items: center; gap: 10px; max-width: 1560px; margin: 0 auto 12px; } .cube-say > span { flex: none; display: flex; }
 .cube-say p { position: relative; margin: 0; padding: 8px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: calc(var(--r-lg) * .8); font-size: 14px; } .cube-say p::before { content: ''; position: absolute; left: -5px; top: calc(50% - 5px); width: 9px; height: 9px; background: inherit; border: inherit; border-width: 0 0 1px 1px; transform: rotate(45deg); }
 .page { padding: 0 0 40px; max-width: 1560px; margin: 0 auto; }
@@ -145,7 +147,7 @@ pre.code, .code { background: var(--code-bg); color: var(--code-text); border-ra
 .modal .mb { padding: 8px 18px; } .modal .mf { padding: 12px 18px 16px; display: flex; gap: 8px; justify-content: flex-end; }
 
 .empty { text-align: center; padding: 36px 16px; color: var(--muted); }
-.empty svg.cube { width: 88px; height: 88px; display: block; margin: 0 auto 10px; }
+.empty img.cube { display: block; margin: 0 auto 10px; }
 .skeleton { color: var(--muted); padding: 18px; }
 .toast-wrap { position: fixed; inset: auto 16px 16px auto; margin: 0; padding: 0; border: 0; background: none; color: inherit; overflow: visible; max-width: 460px; }
 .toast-wrap:popover-open { display: flex; flex-direction: column; gap: 8px; }
@@ -345,8 +347,8 @@ button.chip { cursor: pointer; margin: 2px; }
 @media (max-width: 560px) { .pal-i { flex-wrap: wrap; gap: 0 10px; } .pal-i .g { width: auto; } .pal-i b { order: -1; flex-basis: 100%; } }
 /* the first three minutes */
 .guide { position: fixed; z-index: 30; right: 20px; bottom: 48px; width: min(420px, calc(100vw - 24px)); display: flex; gap: 14px; padding: 18px; background: var(--hn-bg-surface); border: 2px solid var(--suite); border-radius: var(--hn-r-dialog); box-shadow: var(--hn-shadow-3); }
-.guide svg.cube { flex: none; } .guide .g-b { flex: 1; min-width: 0; } .guide .g-b > b { font-size: 16px; } .guide p { margin: 4px 0 12px; } .guide .x { position: absolute; top: 10px; right: 10px; background: none; border: 0; cursor: pointer; color: var(--muted); padding: 4px; } .guide .dots { display: inline-flex; gap: 5px; } .guide .dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--border-strong); } .guide .dots i.on { background: var(--suite); }
-@media (max-width: 560px) { .guide { right: 12px; bottom: 12px; padding: 14px; } .guide svg.cube { width: 44px; height: 44px; } }
+.guide .g-b { flex: 1; min-width: 0; } .guide .g-b > b { font-size: 16px; } .guide p { margin: 4px 0 12px; } .guide .x { position: absolute; top: 10px; right: 10px; background: none; border: 0; cursor: pointer; color: var(--muted); padding: 4px; } .guide .dots { display: inline-flex; gap: 5px; } .guide .dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--border-strong); } .guide .dots i.on { background: var(--suite); }
+@media (max-width: 560px) { .guide { right: 12px; bottom: 12px; padding: 14px; } .guide img.cube { width: 44px; height: 44px; } }
 
 /* KAC's own parts in the looks whose shapes are not a radius */
 [data-skin='arena'] :is(.card, .cube-say p, .alert, .pal) { border-radius: 0 var(--hn-cut) 0 var(--hn-cut); corner-shape: bevel; } [data-skin='arena'] .card { border-color: transparent; }
