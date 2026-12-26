@@ -1,18 +1,18 @@
 # PROJECT STATUS
 
-기준일 2026-12-25 · 발행한 버전 0.7.0 · 다음 버전의 보안 수정은 브랜치 `security/kac-review-20261225`에 있음 ([CHANGELOG](CHANGELOG.md))
+기준일 2026-12-26 · 발행한 버전 0.7.1 ([CHANGELOG](CHANGELOG.md))
 
 ## 이어받기 (다른 컴퓨터에서 이어 할 때)
 
 이 부분만 읽고 이어 갈 수 있게 적는다.
 
-**끝난 것**: 0.3부터 0.7까지의 기능, 독립 검토 셋과 수정, 마지막 검증([검증 기록](docs/VERIFICATION.md)의 11차), 기록, 화면 그림.
+**끝난 것**: 0.3부터 0.7까지의 기능, 5차 보안 점검의 수정, 홈페이지와 같은 큐브, 라이선스와 발행 문, 마지막 검증([검증 기록](docs/VERIFICATION.md)의 13차), 기록, 화면 그림.
 
-**발행했는지 보는 법**: `gh release view v0.7.0`이 나오면 발행까지 끝난 것이다. 나오지 않으면 아래의 “발행 순서”에서 이어 간다.
+**발행했는지 보는 법**: `gh release view v0.7.1`이 나오면 발행까지 끝난 것이다. 나오지 않으면 아래의 “발행 순서”에서 이어 간다.
 
 **새 컴퓨터에서 준비할 것**
 1. Git, Node.js 22.18 이상(26.15에서 확인), npm. 발행하려면 `gh auth login`.
-2. `git clone https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC.git`. 발행 전이면 `git switch feat/renewal`.
+2. `git clone https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC.git`. 발행 전이면 `git switch security/kac-review-20261225`.
 3. `npm ci && npm run build`
 4. 브라우저 시험용 Chromium: `npx playwright install chromium`. 이미 있으면 `KAC_CHROMIUM=실행 파일 경로`로 알려 준다.
 5. 접속 토큰(`data/token`)과 감사 기록은 저장소에 없다. 토큰은 KAC를 켤 때마다 새로 만들어진다. 배움터 진행 기록은 브라우저에 있어 옮겨 가지 않는다.
@@ -23,12 +23,13 @@
 - 화면: `KAC_PORT=8023 npm run sample`을 켜 두고 `E2E_DESIGN=ember E2E_OUT=임시폴더 node tests/e2e/screens.ts --base http://127.0.0.1:8023`. 디자인마다 88개.
 - 로그인: `node tests/e2e/login.ts`. 6개.
 
-**발행 순서** (모든 시험이 통과했을 때만)
-1. `git fetch origin`. main이 움직였으면 `feat/renewal`에 병합하고(rebase와 강제 push는 하지 않는다) 시험을 다시 돌린다.
-2. 새 폴더에 `feat/renewal`을 clone해 `npm ci`, 빌드, 로그인 시험이 되는지 본다.
-3. PR을 만들어 merge commit으로 main에 병합하고, main의 그 커밋에 `v0.7.0` 태그를 붙인다.
-4. 태그에서 `kac-v0.7.0-source.tar.gz`, `kac-v0.7.0-files.sha256`, `SHA256SUMS`를 만들어 v0.2.1과 같은 모양으로 릴리스한다. 실제 클러스터에서 확인하지 않았다는 말을 넣는다.
-5. 공개된 태그를 새 폴더에 받아 켜지는지 확인하고, 올린 파일의 체크섬을 맞춰 본다.
+**발행 순서** (모든 시험이 통과했을 때만. 아래의 버전은 다음 것으로 바꾼다)
+1. `git fetch origin`. main이 움직였으면 일하던 가지에 병합하고(rebase와 강제 push는 하지 않는다) 시험을 다시 돌린다.
+2. `memory/LOG.md` 맨 위에 그 버전의 세 줄을 쓰고 모두 커밋한 뒤 `git gate test npm test`, `git gate review …`를 돌리고 LOG를 커밋한다. 그 뒤에는 문서(`*.md`)만 고칠 수 있다.
+3. 새 폴더에 가지를 clone해 `npm ci`, 빌드, 로그인이 되는지 본다.
+4. PR을 merge commit으로 main에 병합하고, main의 그 커밋에 태그를 붙여 `git push origin v0.7.1`. 발행 문이 막으면 까닭대로 고친다. `--no-verify`를 쓰지 않는다.
+5. 태그에서 `kac-v0.7.1-source.tar.gz`, `kac-v0.7.1-files.sha256`, `SHA256SUMS`를 만들어 릴리스한다. 실제 클러스터에서 확인하지 않았다는 말을 넣는다.
+6. 올린 파일을 새 폴더에 받아 체크섬을 맞추고 켜지는지 본다.
 
 **발행한 뒤 다음 할 일**: 아래 로드맵의 “다음: 1.0”.
 
@@ -41,8 +42,8 @@
 | 배움터(레슨 32개)·고장 수리소(사건 20개)·CKA 연습장(문제 22개)·샘플 모드 | 사용할 수 있음 |
 | 관리 화면 | 샘플 데이터와 가짜 API 서버에서 동작 확인 |
 | 실제 클러스터 연결 | 실험적. **실클러스터 검증 0개** |
-| 자동 시험 | 0.7.0에서 단위·API 580개, 디자인 넷에서 저마다 동선 75개와 화면 88개, 로그인 6개 통과. 브라우저는 화면 없는 Chromium |
-| 독립 검토 | 0.7.0 발행 전에 셋(보안, 쿠버네티스 정확성, 학생 눈높이). 고친 것은 자동 시험만 통과했고 검토자에게 다시 보이지 않음 |
+| 자동 시험 | 0.7.1에서 단위·API 661개, 디자인 넷에서 저마다 동선 75개와 화면 88개, 로그인 6개 통과. 브라우저는 화면 없는 Chromium |
+| 독립 검토 | 0.7.0 발행 전에 셋, 0.7.1에서 다시 셋과 고친 것만 본 하나. 마지막에 고친 것까지 2026-12-26에 다시 보고 하나를 더 고침 |
 
 ## 아직 확인하지 않은 것 (NOT TESTED)
 
@@ -68,12 +69,9 @@
   - 0.7 CKA 연습장: 문제 22개, 상태로 채점, 모의시험 ([ADR 0011](docs/adr/0011-cka-room.md))
   - 독립 검토 셋(보안 4차, 쿠버네티스 정확성, 학생 눈높이)과 수정. 무엇이 잘못됐고 어떻게 고쳤는지는 [개발 기록](docs/DEVELOPMENT_LOG.md)
 
-- [x] 5차 보안 점검 (2026-12-25, 아직 발행하지 않음): 꺼진 사이 주소를 빼앗겨도 로그인이 새지 않게 하고, 전체를 점검해 13개 수정 ([보안 점검 기록](docs/SECURITY_LESSONS.md), [개발 기록](docs/DEVELOPMENT_LOG.md))
-
-### 바로 다음: 보안 수정을 내기
-1. [ ] PR을 검토한다. 새 시험은 v0.7.0에서 실패하고 이 브랜치에서 통과해야 한다.
-2. [ ] 브라우저가 있는 VM에서 [직접 확인할 항목](docs/TO_VERIFY.md)의 “5차 보안 점검” 표를 확인하고, 동선·화면·로그인 시험을 돌린다.
-3. [ ] 병합하고 버전을 정해 발행한다. 접속 주소가 켤 때마다 바뀐다는 말을 릴리스 노트의 맨 앞에 적는다.
+- [x] 0.7.1 (2026-12-26): 5차 보안 점검, 같은 고양이, 라이선스
+  - 꺼진 사이 주소를 빼앗겨도 로그인이 새지 않게 하고, 전체를 점검해 14개 수정. 바뀐 로그인을 Chromium과 IPv6에서 확인 ([보안 점검 기록](docs/SECURITY_LESSONS.md), [개발 기록](docs/DEVELOPMENT_LOG.md))
+  - 로봇과 육각형 대신 홈페이지의 큐브 ([그림의 출처](docs/brand/PROVENANCE.md)), Apache-2.0, 발행 문([LOG](memory/LOG.md))
 
 ### 다음: 1.0 — 진짜 클러스터에서 (2027년 2~3월)
 1. [ ] [직접 확인할 항목](docs/TO_VERIFY.md)을 VM과 시험용 클러스터에서 한 번에 확인한다.
