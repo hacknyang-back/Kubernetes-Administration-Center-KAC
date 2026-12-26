@@ -510,8 +510,9 @@ export async function apiRoutes(app: FastifyInstance) {
   app.get('/logs', async (req: any, reply: FastifyReply) => {
     const { namespace, name, container, previous, follow, tailLines } = req.query;
     const left = new AbortController(); reply.raw.on('close', () => left.abort()); // the tab may close before the API server answers
+    endsWithSignIn(reply); // before asking: an answer that comes after all sign-ins ended must not open
     const up = await kstream({ signal: left.signal, path: `/api/v1/namespaces/${seg(namespace, 'namespace')}/pods/${seg(name)}/log`, query: { container, previous: previous === '1' ? 'true' : undefined, follow: follow === '1' ? 'true' : undefined, tailLines: tailLines || 500, timestamps: 'true' }, accept: '*/*' });
-    endsWithSignIn(reply); directly(reply).writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    directly(reply).writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     pipeline(up, reply.raw, () => {}); // also ends the answer when the API connection dies
     return reply;
   });

@@ -80,6 +80,18 @@ it('answers that stay open end with the sign-in that opened them', async () => {
   } finally { said.mockRestore(); }
 });
 
+it('a log that the cluster had not answered yet when all sign-ins ended does not open afterwards', async () => {
+  const said = vi.spyOn(console, 'warn').mockImplementation(() => {}); let answer: (() => void) | undefined, lines = '', over = false;
+  hook = (_m, p, r) => { if (p.endsWith('/log')) { answer = () => { r.writeHead(200, { 'Content-Type': 'text/plain' }); r.write('2026-01-01T00:00:00Z later\n'); }; return new Promise(() => {}); } };
+  try {
+    if (!app.server.listening) await app.listen({ port: 0, host: '127.0.0.1' }); const port = app.server.address().port;
+    const { RENEW } = await import('../../apps/server/main.ts'); Object.assign(RENEW, { everyMs: 0 });
+    http.get({ port, host: '127.0.0.1', path: `/api/logs?namespace=${D}&name=${POD}&container=web&follow=1`, headers: h() }, (r) => { r.on('data', (d) => { lines += d; }).on('error', () => {}).on('close', () => { over = true; }); }).on('error', () => { over = true; });
+    await vi.waitFor(() => expect(answer).toBeDefined()); await app.inject({ url: '/sw.js', headers: { host: '127.0.0.1:8003', 'service-worker': 'script' } }); answer!();
+    await vi.waitFor(() => expect(over).toBe(true), 2000); expect(lines).toBe('');
+  } finally { said.mockRestore(); }
+});
+
 describe('back to read-only while a change is being prepared', () => {
   const opts = { ignoreDaemonSets: true, deleteEmptyDirData: true, force: true };
   it.each<[string, RegExp, string, any]>([
