@@ -34,6 +34,8 @@ export const get = (w: World, res: string, ns: string | null | undefined, name: 
 export const owner = (o: any) => (o.metadata.ownerReferences ?? []).find((r: any) => r.controller);
 export const ownedBy = (w: World, res: string, o: any) => list(w, res, o.metadata.namespace).filter((x) => owner(x)?.uid === o.metadata.uid);
 export const refTo = (o: any) => ({ apiVersion: o.apiVersion, kind: o.kind, name: o.metadata.name, uid: o.metadata.uid, controller: true, blockOwnerDeletion: true });
+/** The one other version of a kind that people still write: autoscaling/v1. The API server keeps both as one object. */
+export function modern(o: any): any { if (o?.kind !== 'HorizontalPodAutoscaler' || o.apiVersion !== 'autoscaling/v1' || !o.spec) return o; const { targetCPUUtilizationPercentage: n, ...spec } = o.spec; return { ...o, apiVersion: 'autoscaling/v2', spec: { ...spec, ...(n === undefined ? {} : { metrics: [{ type: 'Resource', resource: { name: 'cpu', target: { type: 'Utilization', averageUtilization: n } } }] }) } }; }
 export const kindOf = (w: World, o: { apiVersion?: string; kind?: string }) => kindsOf(w.s).find((k) => k.kind === o.kind && apiVersionOf(k) === o.apiVersion);
 export const long = (k: KKind) => (k.group ? `${k.resource}.${k.group}` : k.resource);
 export const touch = (w: World, o: any) => { o.metadata.resourceVersion = String(++w.rv); };
@@ -86,7 +88,7 @@ function fill(w: World, o: any) {
     case 'PersistentVolume': s.volumeMode ??= 'Filesystem'; s.persistentVolumeReclaimPolicy ??= 'Retain'; break;
     case 'StorageClass': o.reclaimPolicy ??= 'Delete'; o.volumeBindingMode ??= 'Immediate'; break;
     case 'NetworkPolicy': s.podSelector ??= {}; s.policyTypes ??= ['Ingress', ...(s.egress?.length ? ['Egress'] : [])]; for (const r of [...(s.ingress ?? []), ...(s.egress ?? [])]) for (const p of r.ports ?? []) p.protocol ??= 'TCP'; break;
-    case 'HorizontalPodAutoscaler': s.minReplicas ??= 1; break;
+    case 'HorizontalPodAutoscaler': s.minReplicas ??= 1; if (!s.metrics?.length) s.metrics = [{ type: 'Resource', resource: { name: 'cpu', target: { type: 'Utilization', averageUtilization: 80 } } }]; break;
     case 'Secret': o.type ??= 'Opaque'; if (o.stringData) { o.data = { ...o.data, ...Object.fromEntries(Object.entries(o.stringData).map(([k, v]) => [k, b64(String(v))])) }; delete o.stringData; } break;
     case 'Namespace': (o.metadata.labels ??= {})['kubernetes.io/metadata.name'] = o.metadata.name; o.spec ??= { finalizers: ['kubernetes'] }; o.status ??= { phase: 'Active' }; break;
     case 'RoleBinding': case 'ClusterRoleBinding': o.roleRef.apiGroup ??= 'rbac.authorization.k8s.io'; for (const x of o.subjects ?? []) if (x.kind !== 'ServiceAccount') x.apiGroup ??= 'rbac.authorization.k8s.io'; break;

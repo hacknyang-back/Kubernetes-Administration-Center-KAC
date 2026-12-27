@@ -39,6 +39,8 @@ add('svc', 'refused-by-the-server', (g) => {
 add('svc', 'cluster-ip-stays', (g) => { apply(g, svc('web', [{ port: 80 }])); g.k(`kubectl patch svc web -p '{"spec":{"clusterIP":"10.96.77.77"}}'`); });
 add('svc', 'environment', (g) => { quiet(g, svc('web', [{ port: 80 }])); quiet(g, client); ready(g, 1); return g.q('kubectl exec client -- env').text.split('\n').filter((l) => /^WEB_/.test(l)).map((l) => l.split('=')[0]).sort(); });
 add('svc', 'stateful-names', (g) => { quiet(g, client, svc('db', [{ port: 8080 }], { clusterIP: 'None' }), { apiVersion: 'apps/v1', kind: 'StatefulSet', metadata: { name: 'db' }, spec: { serviceName: 'db', replicas: 2, selector: { matchLabels: { app: 'db' } }, template: { metadata: { labels: { app: 'db' } }, spec: { terminationGracePeriodSeconds: 0, containers: web() } } } }); ready(g, 3); return Object.fromEntries(['http://db-0.db:8080/', 'http://db-1.db:8080/', 'http://db-2.db:8080/', 'http://db-0:8080/'].map((u) => [u, steady(g, () => ask(g, 'client', u))])); });
+add('svc', 'itself-through-the-full-name', (g) => { quiet(g, pod('web', { containers: web() }), svc('web', [{ port: 80, targetPort: 8080 }])); ready(g, 1); g.pass(10); return steady(g, () => ask(g, 'web', `http://web.${g.ns}/`)); });
+// the name of the Pod is in its own /etc/hosts, so the Service of the same name is never asked
 add('svc', 'itself-through-its-service', (g) => { quiet(g, pod('web', { containers: web() }), svc('web', [{ port: 80, targetPort: 8080 }])); ready(g, 1); g.pass(10); return steady(g, () => ask(g, 'web', 'http://web/')); });
 
 // ── policies. a and b live here, c in a second namespace; each of them serves on 8080 and asks.

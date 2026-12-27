@@ -35,6 +35,7 @@ export const benchTick = (prev: Bench): Bench => {
 export const BENCH_SIMPLIFICATIONS: { topic: string; sim: string; real: string }[] = [
   { topic: '시간', sim: '1초가 한 걸음이고, 컨트롤러가 걸음마다 차례로 한 번씩 일합니다', real: '컨트롤러는 watch로 받은 변화에 각자 반응하며 순서가 정해져 있지 않습니다' },
   { topic: 'CrashLoopBackOff 대기', sim: '5 → 10 → 20 → 40초', real: '10초부터 두 배씩, 기본 최대 5분' },
+  { topic: 'CrashLoopBackOff가 보이는 때', sim: '기다리는 동안 STATUS가 늘 CrashLoopBackOff입니다', real: '처음 1~2분은 Error나 Completed로 보이는 때가 많습니다. RESTARTS가 늘고 있으면 같은 문제입니다' },
   { topic: '노드 장애', sim: '약 12초 뒤 NotReady, 그 뒤 30초에 축출', real: 'node-monitor-grace-period 뒤 NotReady, 기본 toleration 300초 뒤 축출' },
   { topic: '이미지 받기', sim: '연습장이 아는 이미지만 있고 2초면 받습니다', real: '레지스트리, 크기, 네트워크에 따라 다릅니다' },
   { topic: 'HPA 축소', sim: '부하가 줄고 약 20초 뒤', real: 'scaleDown 안정화 기간 기본 300초' },

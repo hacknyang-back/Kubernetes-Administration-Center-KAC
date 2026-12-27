@@ -157,11 +157,12 @@ const directly = (reply: FastifyReply) => { reply.raw.setHeaders(new Map(Object.
 
 export async function apiRoutes(app: FastifyInstance) {
   app.setErrorHandler((err: any, req, reply) => {
-    if (err instanceof KubeError) return reply.code(err.status >= 400 ? err.status : 502).send({ error: err.kind, k8sStatus: err.status, reason: err.reason, message: err.message, details: err.details });
+    if (err instanceof KubeError) return reply.code(err.status >= 400 ? err.status : 502).type('application/json; charset=utf-8').send({ error: err.kind, k8sStatus: err.status, reason: err.reason, message: err.message, details: err.details });
     const status = err.statusCode ?? 500;
     // a mistake of KAC itself: where it happened goes to the terminal, without the message, which may quote what was typed
     if (status >= 500 && !(err instanceof HttpError)) console.error(`KAC: 내부 오류 ${req.method} ${req.routeOptions.url} — ${err.name}\n${String(err.stack ?? '').split('\n').filter((l) => /^\s+at /.test(l)).slice(0, 4).join('\n')}`);
-    reply.code(status).send({ error: err.code ?? 'error', message: err.message, ...err.extra });
+    // the type is said again: a log that broke off had already called itself text
+    reply.code(status).type('application/json; charset=utf-8').send({ error: err.code ?? 'error', message: err.message, ...err.extra });
   });
   app.addHook('preHandler', (req: any, _reply, done) => { try { namesAreText(req.query, req.body, req.body?.src, req.body?.dst); done(); } catch (e: any) { done(e); } });
   // The view says which cluster it shows (query for EventSource, which cannot send headers); the whole request then stays on it.

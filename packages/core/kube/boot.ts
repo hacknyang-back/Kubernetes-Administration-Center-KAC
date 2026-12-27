@@ -1,6 +1,6 @@
 // The cluster as `kubeadm` would leave it: one control plane, workers, CoreDNS, kube-proxy, Calico, a storage driver. Lessons and incidents put their own objects on top.
 import YAML from 'yaml';
-import { ApiErr, at, change, cond, create, CP, get, HOME, kindOf, list, setCond, VERSION, type World } from './world.ts';
+import { modern, ApiErr, at, change, cond, create, CP, get, HOME, kindOf, list, setCond, VERSION, type World } from './world.ts';
 import { controllers } from './control.ts';
 import { kubelets } from './node.ts';
 
@@ -66,7 +66,7 @@ const EDIT = [
 const ADMIN = [RULE(['authorization.k8s.io'], ['localsubjectaccessreviews'], ['create']), RULE(['rbac.authorization.k8s.io'], ['roles', 'rolebindings'], [...READ, ...WRITE]), ...EDIT];
 const role = (name: string, rules: any[]) => ({ apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'ClusterRole', metadata: { name, labels: { 'kubernetes.io/bootstrapping': 'rbac-defaults' } }, rules });
 
-export function putDocs(w: World, text: string, ns?: string) { for (const d of YAML.parseAllDocuments(text)) { if (d.errors.length) throw d.errors[0]; const o = d.toJS(); if (o) put(w, o, ns); } }
+export function putDocs(w: World, text: string, ns?: string) { for (const d of YAML.parseAllDocuments(text)) { if (d.errors.length) throw d.errors[0]; const o = modern(d.toJS()); if (o) put(w, o, ns); } }
 function put(w: World, o: any, ns?: string) { const k = kindOf(w, o), old = k && get(w, k.resource, o.metadata.namespace ?? ns ?? 'default', o.metadata.name); if (old) change(w, old, { ...o, metadata: { ...old.metadata, ...o.metadata } }, { ns }); else create(w, o, { ns, by: 'setup' }); }
 export function nodeObject(w: World, name: string, i: number) {
   const cp = name === CP, labels: any = { 'kubernetes.io/hostname': name, 'kubernetes.io/os': 'linux', 'kubernetes.io/arch': 'amd64', ...(cp ? { 'node-role.kubernetes.io/control-plane': '' } : { 'topology.kubernetes.io/zone': i % 2 ? 'zone-a' : 'zone-b' }) }, size = { cpu: '2', memory: '4Gi', pods: '110', 'ephemeral-storage': '40Gi' };
@@ -83,6 +83,9 @@ export function createWorld(o: Scene = {}): World {
   for (const name of ['default', 'kube-system', 'kube-public', 'kube-node-lease']) create(w, { apiVersion: 'v1', kind: 'Namespace', metadata: { name } }); for (const n of ['coredns', 'kube-proxy', 'calico-node', 'csi-kac-node', 'metrics-server']) create(w, sa(n, 'kube-system'));
   [CP, ...Array.from({ length: o.workers ?? 2 }, (_, i) => `worker-${i + 1}`)].forEach((n, i) => nodeObject(w, n, i));
   create(w, role('cluster-admin', [RULE(['*'], ['*'], ['*'])])); create(w, role('admin', ADMIN)); create(w, role('edit', EDIT)); create(w, role('view', VIEW));
+  for (const [name, who, rules] of [['system:basic-user', ['system:authenticated'], [{ apiGroups: ['authorization.k8s.io'], resources: ['selfsubjectaccessreviews', 'selfsubjectrulesreviews'], verbs: ['create'] }, { apiGroups: ['authentication.k8s.io'], resources: ['selfsubjectreviews'], verbs: ['create'] }]], ['system:discovery', ['system:authenticated'], [{ nonResourceURLs: ['/api', '/api/*', '/apis', '/apis/*', '/healthz', '/livez', '/openapi', '/openapi/*', '/readyz', '/version', '/version/'], verbs: ['get'] }]], ['system:public-info-viewer', ['system:authenticated', 'system:unauthenticated'], [{ nonResourceURLs: ['/healthz', '/livez', '/readyz', '/version', '/version/'], verbs: ['get'] }]]] as [string, string[], any[]][]) {
+    const metadata = { name, labels: { 'kubernetes.io/bootstrapping': 'rbac-defaults' } }, V = 'rbac.authorization.k8s.io/v1'; create(w, { apiVersion: V, kind: 'ClusterRole', metadata, rules }); create(w, { apiVersion: V, kind: 'ClusterRoleBinding', metadata, roleRef: { kind: 'ClusterRole', name }, subjects: who.map((g) => ({ kind: 'Group', name: g })) });
+  }
   create(w, { apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'ClusterRoleBinding', metadata: { name: 'cluster-admin' }, roleRef: { kind: 'ClusterRole', name: 'cluster-admin' }, subjects: [{ kind: 'Group', name: 'system:masters' }] });
   const objs: any[] = [
     { apiVersion: 'storage.k8s.io/v1', kind: 'StorageClass', metadata: { name: 'standard', annotations: { 'storageclass.kubernetes.io/is-default-class': 'true' } }, provisioner: 'csi.kac.local', reclaimPolicy: 'Delete', volumeBindingMode: 'WaitForFirstConsumer', allowVolumeExpansion: true }, { apiVersion: 'storage.k8s.io/v1', kind: 'CSIDriver', metadata: { name: 'csi.kac.local' }, spec: {} },
