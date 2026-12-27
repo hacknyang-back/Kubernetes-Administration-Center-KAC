@@ -36,6 +36,26 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  faults:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24.24.0 }
+      - run: npm ci --ignore-scripts
+      - run: tests/real/up.sh
+        env: { MORE_IMAGES: images-play.txt }
+      - run: node tests/real/faults.ts --ground real --jobs 6 --out faults.json
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: faults
+          path: faults.json
+          if-no-files-found: ignore
+          retention-days: 14
+
   answers:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
