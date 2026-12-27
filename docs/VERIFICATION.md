@@ -13,23 +13,23 @@
 | 명령 | 결과 |
 |---|---|
 | `npm run typecheck`, `npm run build` | 오류 0, 성공 |
-| `npm test` (vitest) | @ALL@개 중 **@UNIT@개 통과**, 1개 건너뜀(IPv6가 없는 컴퓨터용 시험) |
+| `npm test` (vitest) | 749개 중 **748개 통과**, 1개 건너뜀(IPv6가 없는 컴퓨터용 시험) |
 | `npm run e2e` (화면) | 디자인 넷에서 저마다 **88개 통과** |
 | `node tests/e2e/flows.ts` (동선) | 디자인 넷에서 저마다 **78개 통과** |
 | `node tests/e2e/login.ts` | **6개 통과** |
 | `npm run contrast`, `npm run check-refs`, `npm audit` | 240쌍 통과, 92개 응답, 알려진 약점 0 |
 | `node tests/real/compare.ts` | 질문 330개. 상태가 다른 것 5개(모두 화면에 적은 차이), 성공·실패가 다른 것 0개 |
 | 진짜 클러스터를 새로 만들어 다시 물음 | 두 번째 답과는 상태가 다른 것 6개. 하나는 이미지를 못 받는 Pod가 `ErrImagePull`과 `ImagePullBackOff`를 오가는 순간의 차이 |
-| 풀이를 kind에서 | 레슨 **20/20**, 사건 **20/20**, CKA **@CKA_LONG@** |
+| 풀이를 kind에서 | 레슨 **20/20**, 사건 **20/20**, CKA **21/21(다른 맞는 풀이까지 30번)** |
 | `node tests/oracle/grader.ts` | 답 300개. 맞는데 틀렸다고 한 것 0, 틀렸는데 맞았다고 한 것 0 |
 | `node tests/real/faults.ts` | kind에 넣은 상태 70개의 원인 66개 가운데 **66개**, 없는 고장을 말한 것 0 |
 | `node tests/oracle/exam.ts` | 배치와 요청 저마다 20,000개에서 틀린 것 0 |
 | `node tests/stories/run.ts --minutes 30` | 이야기 **21,405개**, 규칙을 깬 것 0. 검토에서 고친 뒤 마지막 코드로 6,783개를 더 돌려 0 |
 | `node tests/stories/guards.ts` | 안전장치 19개를 하나씩 뺐고 19개 모두 시험이 알아챔 |
 | `node tests/stories/killed.ts` | 바꾸는 도중에 24번 강제로 껐고, 규칙을 깬 것 0 |
-| 앞 버전과 파일 목록 | 237개 가운데 없어진 것 0, 새로 생긴 것 @NEWFILES@개. 새 의존성 0 |
+| 앞 버전과 파일 목록 | 237개 가운데 없어진 것 0, 새로 생긴 것 48개. 새 의존성 0 |
 | 처음 보는 에이전트의 검토 | 10개를 찾아 고치고, 고친 곳만 다시 보아 5개를 더 고침 |
-| README대로 새 폴더에 설치 | @INSTALL@ |
+| README대로 새 폴더에 설치 | `npm ci`, 빌드, `npm run sample`, 접속 주소로 로그인까지 됨. 취약점 0 |
 | 관리 화면을 진짜 클러스터에, Firefox, Safari, 화면 읽기 프로그램, 진짜 휴대폰 | **NOT RUN** |
 | 단추 레슨 12개와 CKA `upgrade`를 kind에서 | **NOT RUN** ([까닭](REAL_CLUSTER.md)) |
 
