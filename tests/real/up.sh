@@ -23,7 +23,7 @@ kind create cluster --config "$tmp/kind.yaml" --image kac/node:"$KUBE" --wait 18
 names=(kac-worker kac-worker2 kac-worker3)
 for i in $(seq 0 $((workers - 1))); do kubectl label node "${names[$i]}" "topology.kubernetes.io/zone=$([ $((i % 2)) = 0 ] && echo zone-a || echo zone-b)"; done
 images=()
-while read -r image digest; do docker pull -q "${image%:*}@$digest" && docker tag "${image%:*}@$digest" "$image" && images+=("$image"); done < images.txt
+while read -r image digest; do docker pull -q "${image%:*}@$digest" && docker tag "${image%:*}@$digest" "$image" && images+=("$image"); done < <(cat images.txt ${MORE_IMAGES:-})
 for x in shop-web:1.0 shop-web:1.1 shop-web:2.0 shop-api:1.4 shop-api:1.5 shop-api:1.6-leak shop-api:1.7-slow shop-worker:1.0 shop-worker:1.1 pod-watcher:1.0; do
   docker build -q --build-arg NAME="${x%:*}" --build-arg TAG="${x#*:}" -t "registry.kac.local/$x" image; images+=("registry.kac.local/$x")
 done
