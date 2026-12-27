@@ -76,7 +76,7 @@ export type Kac = Awaited<ReturnType<typeof open>>;
 export const tell = (s: string) => process.stdout.write(`kac-story:${s}\n`);
 
 export class Play {
-  k: Kac; a = new Cluster('a'); b = new Cluster('b'); view = { cluster: 'a', id: '' }; mode = 'read'; readSince = 1; adminAt = 0; acts: Act[] = []; pending: { kind: string; path: string; body: any; view: { cluster: string; id: string }; name: string } | null = null; last: Act | null = null; previews: Record<string, any> = {};
+  k: Kac; a = new Cluster('a'); b = new Cluster('b'); view = { cluster: 'a', id: '' }; mode = 'read'; readSince = 1; adminAt = 0; /** two steps at once */ two = false; acts: Act[] = []; pending: { kind: string; path: string; body: any; view: { cluster: string; id: string }; name: string } | null = null; last: Act | null = null; previews: Record<string, any> = {};
   uids: Record<string, string> = {}; story: Step[] = []; now = 'a'; checked = { a: 0, b: 0 }; watched: { msgs: any[]; out: any; cut: number; edits: number; from: number } | null = null; count: Record<string, number> = {}; n = 0;
   constructor(k: Kac) { this.k = k; }
   c(n: string) { return n === 'b' ? this.b : this.a; }
@@ -124,7 +124,7 @@ export class Play {
       case 'switch': { const r = await this.http('POST', '/context', { context: x }, { 'x-kac-cluster': '' }); if (r.json?.ok) { this.now = x; this.readSince ||= Date.now(); this.mode = 'read'; } return; }
       case 'mode': await this.http('POST', '/mode', { mode: x }); if (this.k.store.getMode() === 'read') { if (this.mode !== 'read') this.readSince = Date.now(); this.mode = 'read'; } else { this.mode = 'admin'; this.adminAt = Date.now(); this.readSince = 0; } return;
       case 'reload': return this.reload();
-      case 'edit': this.c(x).api.touch('deployments', y, (o: any) => { o.spec.template.metadata.labels = { ...o.spec.template.metadata.labels, by: `someone-${++this.n}` }; }); if (this.watched && x === 'a' && this.a.store.deployments.some((o: any) => o.metadata.name === y)) this.watched.edits++; return;
+      case 'edit': this.c(x).api.touch('deployments', y, (o: any) => { o.spec.template ??= {}; o.spec.template.metadata ??= {}; o.spec.template.metadata.labels = { ...o.spec.template.metadata.labels, by: `someone-${++this.n}` }; }); if (this.watched && x === 'a' && this.a.store.deployments.some((o: any) => o.metadata.name === y)) this.watched.edits++; return;
       case 'status': this.c(x).api.touch('deployments', y, (o: any) => { o.status = { ...o.status, observedGeneration: ++this.n }; }); return;
       case 'replace': { const c = this.c(x), o = c.store.deployments.find((d: any) => d.metadata.name === y); if (o) o.metadata.uid = `uid-new-${++this.n}`; return; }
       case 'look': { const o = this.c(this.view.cluster).store.deployments.find((d: any) => d.metadata.name === x); const r = await this.http('GET', `/object?gvr=apps/v1/deployments&namespace=${D}&name=${x}`); if (r.status === 200) this.uids[`${this.view.cluster}/${x}`] = r.json.object.metadata.uid; else delete this.uids[`${this.view.cluster}/${x}`]; void o; return; }
@@ -137,7 +137,7 @@ export class Play {
       case 'wait': await sleep(x); return this.step(y);
       case 'then': for (const q of s.slice(1)) await this.step(q as Step); return;
       case 'between': { const c = this.a, n = c.ledger.length, writing = c.faults.some((f) => f.what === 'write'); await this.until(() => (writing ? c.ledger.length > n : c.busy > 0), 400); return this.step(x); } // while a request is under way
-      case 'both': await Promise.all([this.step(x), this.step(y)]); return;
+      case 'both': this.two = true; await Promise.all([this.step(x), this.step(y)]); this.two = false; return;
       case 'read': return this.read(READS[x % READS.length]);
       case 'reveal': { const r = await this.http('POST', '/secret/reveal', { namespace: D, name: 'canary', key: 'p' }); if (r.status === 200 && r.json.value !== (CANARY as any)[this.view.cluster]) throw new Broken(`R2 the value of another cluster was shown: ${r.json.value}`); return; }
       case 'watch': { this.watched?.out.emit('close'); const out: any = Object.assign(new EventEmitter(), { destroyed: false, writeHead() {}, flushHeaders() {}, write: (t: string) => { msgs.push(JSON.parse(t.slice(6))); return true; } }), msgs: any[] = []; out.on('close', () => { out.destroyed = true; }); const list = await this.http('GET', `/list?gvr=apps/v1/deployments&namespace=${D}`); this.k.kube.pinCluster(() => { void this.k.watch.relayWatch(`/apis/apps/v1/namespaces/${D}/deployments`, list.json?.resourceVersion, out); }); this.watched = this.now === 'a' && this.view.cluster === 'a' ? { msgs, out, cut: 0, edits: 0, from: 0 } : null; if (!this.watched) out.emit('close'); else await this.until(() => msgs.length > 0, 600); return; }
@@ -150,7 +150,8 @@ export class Play {
 
   // ── R1: what could not be read is said to be unread
   async read(url: string) {
-    const c = this.c(this.view.cluster), failed = new Set<string>(); c.onRead = (p, bad) => { if (bad) failed.add(p); else if (p.endsWith('/events') || url.startsWith('/trace')) for (const f of failed) if (f.split('/').at(-1) === p.split('/').at(-1)) failed.delete(f); /* asked again (the older API, or the one namespace that matters) and answered */ }; const got = await this.http('GET', url); c.onRead = () => {}; this.secret(got.body); if (got.status !== 200 || this.view.cluster !== this.now) return;
+    if (!this.two) await this.calm(); // what an earlier page still asks does not count for this one
+    const c = this.c(this.view.cluster), failed = new Set<string>(); c.onRead = (p, bad) => { if (bad) failed.add(p); else if (p.endsWith('/events') || url.startsWith('/trace')) for (const f of failed) if (f.split('/').at(-1) === p.split('/').at(-1)) failed.delete(f); /* asked again (the older API, or the one namespace that matters) and answered */ }; const got = await this.http('GET', url); c.onRead = () => {}; this.secret(got.body); if (got.status !== 200) await sleep(20); /* its other questions are still on their way, and must not count for the next page */ if (got.status !== 200 || this.view.cluster !== this.now) return;
     const { faults, forbidden } = c; c.faults = []; c.forbidden = new Set(); const kc = this.k.kube; void kc; const truth = await this.http('GET', url); c.faults = faults; c.forbidden = forbidden; if (truth.status !== 200) return; const g = got.json, t = truth.json, name = url.split('?')[0].slice(1);
     const no = (m: string): never => { throw new Broken(`R1 ${name}: ${m} (not read: ${[...failed].join(', ')})`); }; const key = (f: any) => `${f.rule} ${f.resource.kind}/${f.resource.name}`;
     if (!failed.size) return; const lost = [...failed].map((p) => p.split('/').at(-1)!).filter((k) => KINDS.includes(k));

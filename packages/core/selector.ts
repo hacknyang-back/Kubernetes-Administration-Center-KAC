@@ -22,8 +22,7 @@ export function matchSelector(sel: LabelSelector | null | undefined, labels: Rec
 
 /** Service-style map selector. Empty/missing selects nothing (Service without selector). */
 export function matchMap(sel: Record<string, string> | null | undefined, labels: Record<string, string> = {}): boolean {
-  if (!sel || Object.keys(sel).length === 0) return false;
-  return Object.entries(sel).every(([k, v]) => labels[k] === v);
+  let some = false; for (const k in sel) { if (labels[k] !== sel[k]) return false; some = true; } return some;
 }
 
 export function selectorString(sel: LabelSelector | Record<string, string> | null | undefined): string {

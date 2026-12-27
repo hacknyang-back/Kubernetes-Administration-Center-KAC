@@ -5,7 +5,7 @@
 //  https://kubernetes.io/docs/tasks/debug/debug-cluster/
 // Every finding carries evidence (event text, condition, field). 'confirmed' only when the evidence
 // states the cause directly; otherwise 'possible'. To add a rule, append to RULES.
-import { podView, parseQuantity, sumOf } from './podstatus.ts';
+import { podView as viewOf, parseQuantity, sumOf } from './podstatus.ts';
 import { matchMap } from './selector.ts';
 import { podRefs } from './graph.ts';
 import { eventsFor, type KEvent } from './events.ts';
@@ -18,6 +18,9 @@ export type Finding = {
   title: string; summary: string; evidence: Evidence[]; next: string[]; refs: string[];
 };
 export type Ctx = { s: Record<string, any[]>; events: KEvent[]; eventsUnread?: boolean; cni?: { name: string | null; policy: string }; /** when the lists were read (ms): tells a trouble that goes on from one that is over */ now?: number };
+/** Ten rules look at every Pod. What kubectl would print about it is worked out once for one diagnosis, and not kept: the practice cluster changes its Pods in place. */
+let views = new WeakMap<object, ReturnType<typeof viewOf>>();
+const podView = (p: any) => { let v = views.get(p); if (!v) views.set(p, (v = viewOf(p))); return v; };
 type Rule = { id: string; run: (c: Ctx) => Finding[] };
 
 const EVENT_TTL_NOTE = '관련 이벤트 없음 — kube-apiserver 기본 --event-ttl(1시간)이 지나 만료되었을 수 있습니다.';
@@ -303,6 +306,6 @@ export const RULES: Rule[] = [
 
 const SEV = { err: 0, warn: 1, info: 2 };
 export function diagnose(ctx: Ctx, only?: string[]): Finding[] {
-  return RULES.filter((r) => !only || only.includes(r.id)).flatMap((r): Finding[] => { try { return r.run(ctx); } catch (e: any) { return [{ rule: r.id, severity: 'warn', certainty: 'possible', resource: { kind: 'KAC', name: r.id }, title: `진단 규칙 실행 오류 (${r.id})`, summary: e.message, evidence: [], next: [], refs: [] }]; } })
+  views = new WeakMap(); return RULES.filter((r) => !only || only.includes(r.id)).flatMap((r): Finding[] => { try { return r.run(ctx); } catch (e: any) { return [{ rule: r.id, severity: 'warn', certainty: 'possible', resource: { kind: 'KAC', name: r.id }, title: `진단 규칙 실행 오류 (${r.id})`, summary: e.message, evidence: [], next: [], refs: [] }]; } })
     .sort((a, b) => SEV[a.severity] - SEV[b.severity] || a.resource.kind.localeCompare(b.resource.kind));
 }
