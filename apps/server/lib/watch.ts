@@ -6,13 +6,13 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { ANSWER, KubeError, kget, kstream } from './kube.ts';
 
 /** The API server ends a watch after 240 s and sends bookmarks about once a minute; longer silence is a dead connection. */
-export const WATCH = { silentMs: 270_000, /** wait for the answer to a new watch */ openMs: 30_000, /** a watch that lasted this long was a working one */ longMs: 10_000 };
+export const WATCH = { silentMs: 270_000, /** wait for the answer to a new watch */ openMs: 30_000, /** a watch that lasted this long was a working one */ longMs: 10_000, /** first pause before the next try; it doubles */ pauseMs: 1000 };
 
 export async function relayWatch(path: string, from: string | undefined, out: ServerResponse) {
   if (out.destroyed) return; // the tab was closed while KAC still looked for the kind: "close" does not come again
   out.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
   const send = (o: any) => { if (!out.destroyed) out.write(`data: ${JSON.stringify(o)}\n\n`); };
-  const left = new AbortController(); let rv = from; let pause = 1000;
+  const left = new AbortController(); let rv = from; let pause = WATCH.pauseMs;
   out.on('close', () => left.abort()); // the tab is gone: this also ends a request that has no answer yet
   out.flushHeaders();
   while (!left.signal.aborted) {
@@ -40,7 +40,7 @@ export async function relayWatch(path: string, from: string | undefined, out: Se
       });
     } catch (e: any) { if (e.cause?.name !== 'AbortError' && !/ABORT_ERR/.test(e.message)) why = e.message; if (e.status === 410) rv = undefined; }
     if (left.signal.aborted) return;
-    if (since && Date.now() - since > WATCH.longMs) { pause = 1000; if (clean) continue; } // it worked: a normal end after minutes goes on at once
+    if (since && Date.now() - since > WATCH.longMs) { pause = WATCH.pauseMs; if (clean) continue; } // it worked: a normal end after minutes goes on at once
     send({ type: 'ERROR', message: why, retryMs: pause });
     await sleep(pause, undefined, { signal: left.signal }).catch(() => {}); pause = Math.min(pause * 2, 30_000);
   }

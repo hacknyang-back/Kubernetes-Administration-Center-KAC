@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import YAML from 'yaml';
 import { RefreshCw, Pencil, Eye, Trash2, Save, Radio, ArrowLeft } from 'lucide-react';
 import { useApp, useFetch, useSlowly } from '../lib/state.tsx';
-import { useRunner } from '../lib/run.tsx';
+import { seenIn, useRunner } from '../lib/run.tsx';
 import { Card, ErrorBox, Loading, Kubectl, Learn, Refs, Health, Diff, ActionButton, Modal, Src, Unread, fmtTime, age, Empty, BusyButton, DocStatus } from '../components/ui.tsx';
 import { RelationGraph } from '../components/Graph.tsx';
 import { PodSummary, NodeSummary, WorkloadSummary, SecretSummary, ConfigMapSummary, NamespaceSummary, PvcSummary, GenericSummary } from '../components/Summaries.tsx';
@@ -93,7 +93,7 @@ export function ResourceDetail({ gvr, ns, name }: { gvr: string; ns: string; nam
           {findings.map((f: any, i: number) => <FindingCard key={i} f={f} />)}
         </div></Sec>
       </div>
-      {del && <DeleteModal kind={kind} gvr={gvr} ns={ns} name={name} run={run} onClose={() => setDel(false)} />}
+      {del && <DeleteModal kind={kind} gvr={gvr} ns={ns} name={name} uid={o.metadata.uid} run={run} onClose={() => setDel(false)} />}
       {run.modal}
     </div>
   );
@@ -118,11 +118,12 @@ function Labels({ o }: { o: any }) {
 
 function Timeline({ gvr, ns, name, rv, again }: { gvr: string; ns: string; name: string; rv?: string; again: number }) {
   const { data } = useFetch<any>(rv ? `/timeline?gvr=${encodeURIComponent(gvr)}&namespace=${ns}&name=${name}` : null, [rv, again]);
-  if (!data?.events?.length) return null;
+  const unread = Object.keys(data?.unavailable ?? {}).length > 0; if (!data || (!data.events.length && !unread)) return null;
   const MEAN: Record<string, string> = { ScalingReplicaSet: 'Deployment 컨트롤러가 ReplicaSet의 replicas를 조정', SuccessfulCreate: 'ReplicaSet/Job 컨트롤러가 Pod 객체를 생성', Scheduled: '스케줄러가 노드를 선택(바인딩)', Pulling: 'kubelet이 이미지 다운로드 시작', Pulled: '이미지 준비 완료', Created: '컨테이너 생성', Started: '컨테이너 시작 — readiness 통과 후 Ready', Killing: '컨테이너 종료', FailedScheduling: '배치할 노드 없음', BackOff: '재시도 대기(back-off)', Failed: '실패' };
   return (
     <div style={{ marginTop: 14 }}>
       <div className="small muted" style={{ marginBottom: 4 }}>실제로 일어난 일 — 이 객체와 하위 객체(ReplicaSet·Pod 등)의 이벤트를 시간순으로 <Src s="observed" /></div>
+      <Unread lists={data.unavailable} />
       {data.events.map((e: any) => <div key={e.uid} className="ev tl"><span className="tg small muted nowrap">{fmtTime(e.last)}</span><span className="chip">{e.kind}/{e.name}</span><span><b className="mono small">{e.reason}</b> {e.message}{Object.hasOwn(MEAN, e.reason) && <span className="small learn-only" style={{ color: 'var(--accent-text)' }}> — {MEAN[e.reason]}</span>}</span></div>)}
     </div>
   );
@@ -143,7 +144,7 @@ function YamlSection({ o, kind, gvr, ns, run, onApplied }: any) {
           {parseErr && <div className="alert err"><div className="mono small">YAML 문법 오류: {parseErr}</div></div>}
           <div className="row">
             <BusyButton className="btn" onClick={async () => { if (!validate()) return; const r = await run.exec('/apply', { yaml: text, dryRun: true, namespace: ns }, 'Server-Side Apply'); if (r.data) setPreview(r.data); }}><Eye />서버 검증 + Diff (dry-run)</BusyButton>
-            <ActionButton verb="patch" group={gvr.split('/')[0] === 'core' ? '' : gvr.split('/')[0]} resource={gvr.split('/')[2]} className="btn primary" onClick={async () => { if (!validate()) return; const r = await run.exec('/apply', { yaml: text, namespace: ns }, 'Server-Side Apply'); if (r.ok) { setEdit(false); onApplied(); } else if (r.data) setPreview(r.data); }}><Save />적용 (SSA)</ActionButton>
+            <ActionButton verb="patch" group={gvr.split('/')[0] === 'core' ? '' : gvr.split('/')[0]} resource={gvr.split('/')[2]} className="btn primary" onClick={async () => { if (!validate()) return; const r = await run.exec('/apply', { yaml: text, namespace: ns, seen: seenIn(preview) }, 'Server-Side Apply'); if (r.ok) { setEdit(false); onApplied(); } else if (r.data) setPreview(r.data); else if (r.error?.code === 'changed_since') setPreview(null); }}><Save />적용 (SSA)</ActionButton>
             <button className="btn" onClick={() => setEdit(false)}>취소</button>
             <span className="small muted">field manager: <code>hacknyang-kac</code> · 다른 관리자와 필드 충돌 시 409로 표시됩니다</span>
           </div>
@@ -156,14 +157,14 @@ function YamlSection({ o, kind, gvr, ns, run, onApplied }: any) {
 }
 
 const CHILDREN = ['pods', 'replicasets', 'jobs', 'endpointslices']; // kinds that controllers create and the garbage collector removes
-function DeleteModal({ kind, gvr, ns, name, run, onClose }: any) {
+function DeleteModal({ kind, gvr, ns, name, uid, run, onClose }: any) {
   const [checked, setChecked] = useState<any>(null);
   const graph = useFetch<any>(`/graph?${ns ? `namespace=${encodeURIComponent(ns)}&` : ''}focus=${encodeURIComponent(nid(kind, ns || undefined, name))}&depth=3`);
   const owned = graph.data ? (() => { const root = nid(kind, ns || undefined, name); const ids = new Set([root]); let grew = true; while (grew) { grew = false; for (const e of graph.data.edges) if ((e.rel === 'controls' || e.rel === 'owns') && ids.has(e.from) && !ids.has(e.to)) { ids.add(e.to); grew = true; } } ids.delete(root); return graph.data.nodes.filter((n: any) => ids.has(n.id)); })() : null;
   return (
     <Modal title={`${kind} ${name} 삭제`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>취소</button>
-      <BusyButton className="btn" onClick={async () => { const r = await run.exec('/delete', { gvr, namespace: ns, name, dryRun: true }, `삭제 ${name}`); setChecked(r.ok); }}><Eye />dry-run</BusyButton>
-      <BusyButton className="btn danger solid" onClick={async () => { const r = await run.exec('/delete', { gvr, namespace: ns, name }, `삭제 ${name}`); if (r.ok) { onClose(); location.hash = `#/r/${gvr}`; } }}><Trash2 />삭제</BusyButton></>}>
+      <BusyButton className="btn" onClick={async () => { const r = await run.exec('/delete', { gvr, namespace: ns, name, uid, dryRun: true }, `삭제 ${name}`); setChecked(r.ok); }}><Eye />dry-run</BusyButton>
+      <BusyButton className="btn danger solid" onClick={async () => { const r = await run.exec('/delete', { gvr, namespace: ns, name, uid }, `삭제 ${name}`); if (r.ok) { onClose(); location.hash = `#/r/${gvr}`; } }}><Trash2 />삭제</BusyButton></>}>
       <p>삭제는 되돌릴 수 없습니다. propagationPolicy=<b>Background</b>로 하위 객체(ownerReferences)도 가비지 컬렉터가 정리합니다.</p>
       <div className="small muted">함께 삭제될 하위 객체 <Src s="derived" /></div>
       {kind === 'Namespace' ? <div className="alert warn"><div className="small"><b>네임스페이스 안의 모든 객체</b>(Pod, Service, ConfigMap, Secret, PVC 등)가 함께 삭제됩니다.</div></div>

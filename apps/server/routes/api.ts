@@ -1,6 +1,6 @@
 // KAC HTTP API. Reads are open in read-only mode; every write requires admin mode, is audited,
 // and high-impact writes require typing the resource name (confirm).
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream';
 import { relayWatch } from '../lib/watch.ts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -131,6 +131,14 @@ async function policiesOf(names: string[]) {
   return { nps, nsLabels: labels ?? {} };
 }
 
+/** What stood in the cluster when a preview was made, as a mark that tells nothing about it (a Secret may be behind it). A change that was confirmed
+ *  against one state is not carried out on another. Fields that the server and the controllers write (status, resourceVersion …) do not count. */
+const MARK = randomBytes(32);
+const markOf = (o: any) => createHmac('sha256', MARK).update(o ? JSON.stringify(stripForDiff(o)) : 'none').digest('hex').slice(0, 32);
+const changedSince = (target: string) => new HttpError(409, 'changed_since', `미리 본 뒤에 ${target}이(가) 클러스터에서 바뀌었습니다. 아무것도 보내지 않았습니다. 서버 검증을 다시 하고 달라진 내용을 확인하세요. (changed since the preview, nothing sent)`);
+/** Changes that arrived. A browser or a proxy may deliver one request again when a connection breaks; what a person asked for once happens once. */
+const arrived = new Set<string>();
+
 /** Settings of the cluster itself (CoreDNS, kube-proxy). Other ConfigMaps are never read with their content. */
 const systemConfig = (): Promise<any[] | null> => kget('/api/v1/namespaces/kube-system/configmaps').then((r) => r.items, () => null);
 
@@ -172,6 +180,12 @@ export async function apiRoutes(app: FastifyInstance) {
     const picksCluster = ['/api/session', '/api/context'].includes(req.routeOptions.url);
     done(shown && !picksCluster && shown !== configInfo().id ? new HttpError(409, 'context_changed', '다른 클러스터로 바뀌었습니다. 다시 불러오세요. (cluster changed, reload)') : undefined);
   }));
+
+  app.addHook('preHandler', async (req: any) => {
+    const id = req.headers['x-kac-change']; if (req.method !== 'POST' || typeof id !== 'string') return;
+    if (arrived.has(id)) throw new HttpError(409, 'already_sent', '이미 받은 요청이 한 번 더 도착해 다시 실행하지 않았습니다. 결과는 감사 기록과 객체에서 확인하세요. (delivered twice, done once)');
+    arrived.add(id); if (arrived.size > 10_000) arrived.delete(arrived.values().next().value!);
+  });
 
   // ── session / connection
   app.get('/session', async () => {
@@ -265,19 +279,20 @@ export async function apiRoutes(app: FastifyInstance) {
     while (grew) { grew = false; for (const e of g.edges) if ((e.rel === 'controls' || e.rel === 'owns') && ids.has(e.from) && !ids.has(e.to)) { ids.add(e.to); grew = true; } }
     const objs = g.nodes.filter((n) => ids.has(n.id));
     const evs = objs.flatMap((o) => eventsFor(snap.events, o.kind, { metadata: { name: o.name, namespace: o.namespace } }));
-    return { objects: objs, events: evs.sort((a, b) => String(a.last).localeCompare(String(b.last))) };
+    return { objects: objs, events: evs.sort((a, b) => String(a.last).localeCompare(String(b.last))), unavailable: snap.unavailable };
   });
 
   // Names only, for the "go to" window. The API server sends metadata alone, so thousands of Pods stay small.
   app.get('/names', async (req: any) => {
     const kinds = ['nodes', 'deployments.apps', 'statefulsets.apps', 'daemonsets.apps', 'pods', 'services', 'configmaps', 'persistentvolumeclaims', 'cronjobs.batch', 'jobs.batch', 'ingresses.networking.k8s.io'];
+    const unavailable: Record<string, string> = {}, partly: string[] = [], { failed } = await discover();
     const lists = await Promise.all(kinds.map(async (k) => {
-      const [res, ...g] = k.split('.'); const r = await findResource(g.join('.'), res); if (!r) return [];
+      const [res, ...g] = k.split('.'); const r = await findResource(g.join('.'), res); if (!r) { if (failed.includes(g.join('.'))) unavailable[res] = 'error'; return []; }
       const read = (ns: string | null) => kreq({ path: resourcePath(r, r.namespaced ? ns : null), accept: METADATA });
-      const got = await read(null).catch((e) => { if (e?.status !== 403 || !r.namespaced || !req.query.namespace) return null; return read(String(req.query.namespace)).catch(() => null); });
+      const got = await read(null).catch(async (e) => { if (e?.status !== 403 || !r.namespaced || !req.query.namespace) throw e; const own = await read(String(req.query.namespace)); partly.push(res); return own; }).catch((e) => { unavailable[res] = e instanceof KubeError ? e.kind : 'error'; return null; });
       return ((got?.data?.items ?? []) as any[]).map((o) => [`${r.group || 'core'}/${r.version}/${r.resource}`, o.metadata.namespace ?? '', o.metadata.name]);
     }));
-    return { names: lists.flat() };
+    return { names: lists.flat(), unavailable, /** read in the chosen namespace only: this account may not see the others */ partly };
   });
 
   // ── relations / network / diagnosis
@@ -302,7 +317,7 @@ export async function apiRoutes(app: FastifyInstance) {
     const keys = ['pods', 'services', 'endpointslices', 'networkpolicies']; const wide = [...keys, 'namespaces', 'nodes', 'daemonsets'];
     let snap = await snapshot(wide, null).catch((e) => { if (sns !== tns || e?.status !== 403) throw e; return null; });
     // an account limited to one namespace can still follow traffic inside it; kube-proxy and the domain (kube-system) stay unknown
-    if (!snap || (sns === tns && keys.some((k) => snap!.unavailable[k] === 'forbidden'))) snap = await snapshot(keys, sns);
+    if (!snap || (sns === tns && keys.some((k) => snap!.unavailable[k] === 'forbidden'))) { const own = await snapshot(keys, sns), rest = Object.keys(snap?.s ?? {}).filter((k) => !keys.includes(k)); snap = { ...own, s: { ...own.s, ...Object.fromEntries(rest.map((k) => [k, snap!.s[k]])) }, unavailable: { ...Object.fromEntries(Object.entries(snap?.unavailable ?? {}).filter(([k]) => !keys.includes(k))), ...own.unavailable } }; }
     const nsLabels = snap.s.namespaces ? Object.fromEntries(snap.s.namespaces.map((n: any) => [n.metadata.name, n.metadata.labels ?? {}])) : await nsLabelsOf([sns, tns, ...(snap.s.pods?.some((p: any) => p.metadata.namespace === 'kube-system') ? ['kube-system'] : [])]); // CoreDNS lives there
     const system = await systemConfig() ?? [], kp = detectKubeProxy(snap.s.daemonsets ?? null, system);
     const ctx = { domain: detectClusterDomain(system).domain, proxyMode: kp.mode, proxyPresent: kp.present, cni: cniCache.get()?.name ?? null, nsLabels };
@@ -351,7 +366,7 @@ export async function apiRoutes(app: FastifyInstance) {
 
   // ── writes
   app.post('/apply', async (req: any) => {
-    const { yaml, dryRun, force } = req.body ?? {};
+    const { yaml, dryRun, force } = req.body ?? {}; const seen: Record<string, unknown> = !dryRun && req.body?.seen && typeof req.body.seen === 'object' ? req.body.seen : {};
     const docs = YAML.parseAllDocuments(String(yaml ?? ''));
     const errs = docs.flatMap((d) => d.errors.map((e) => e.message));
     if (errs.length) throw new HttpError(422, 'yaml_invalid', `YAML 오류: ${errs.join('; ')}`);
@@ -375,16 +390,25 @@ export async function apiRoutes(app: FastifyInstance) {
     });
     const risky = plan.filter((p) => p.name);
     mayChange({ dryRun, target: (risky.length ? risky : plan).map((p) => p.target).join(', '), confirmNeeded: [...new Set(risky.map((p) => p.name))].join(', ') || null, confirm: req.body.confirm });
+    const now = async (path: string) => { try { return await kget(path); } catch (e: any) { if (e.status !== 404) throw e; return null; } };
+    // all of them before the first write: half of a preview that no longer holds is not carried out either
+    await Promise.all(plan.map(async (p) => { if (Object.hasOwn(seen, p.target) && markOf(await now(p.path)) !== seen[p.target]) throw changedSince(p.target); }));
     const results: any[] = []; let stopped = false;
     for (const { o, r, ns, path, target } of plan) {
       if (stopped) { results.push({ target, status: 'skipped' }); continue; }
       try {
         const res: any = await mutate({ action: dryRun ? 'apply.dry-run' : 'apply', target, dryRun, fn: async (send) => {
-          let current: any = null; try { current = await kget(path); } catch (e: any) { if (e.status !== 404) throw e; }
-          const out = await send({ method: 'PATCH', path, body: JSON.stringify(o), contentType: 'application/apply-patch+yaml', query: { fieldManager: FIELD_MANAGER, force: force ? 'true' : undefined, dryRun: dryRun ? 'All' : undefined } });
+          const patch = (x: any) => send({ method: 'PATCH', path, body: JSON.stringify(x), contentType: 'application/apply-patch+yaml', query: { fieldManager: FIELD_MANAGER, force: force ? 'true' : undefined, dryRun: dryRun ? 'All' : undefined } });
+          let current: any, out: KubeResult;
+          for (let tries = 1; ; tries++) {
+            current = await now(path); const held = Object.hasOwn(seen, target); if (held && markOf(current) !== seen[target]) throw changedSince(target);
+            // with the version that was compared, the API server itself refuses when something changes in between. A controller that only wrote a status is not a reason to stop: look again
+            try { out = await patch(held && current ? { ...o, metadata: { ...o.metadata, resourceVersion: current.metadata.resourceVersion } } : o); break; }
+            catch (e: any) { if (!(held && current && tries < 5 && e.status === 409 && /object has been modified/.test(e.message))) throw e; }
+          }
           const before = current ? YAML.stringify(stripForDiff(maskSecret({ ...current, kind: r.kind }))) : '';
           const after = YAML.stringify(stripForDiff(maskSecret({ ...out.data, kind: r.kind })));
-          return { target, status: dryRun ? 'checked' : 'saved', created: !current, diff: lineDiff(before, after), warnings: out.warnings, object: maskSecret({ ...out.data, kind: r.kind }) };
+          return { target, status: dryRun ? 'checked' : 'saved', ...(dryRun ? { seen: markOf(current) } : {}), created: !current, diff: lineDiff(before, after), warnings: out.warnings, object: maskSecret({ ...out.data, kind: r.kind }) };
         } });
         results.push({ ...res, kubectl: kubectlFor(dryRun ? 'dry-run' : 'apply', { kind: r.kind, name: o.metadata.name, namespace: ns }) });
       } catch (e: any) {
@@ -400,8 +424,9 @@ export async function apiRoutes(app: FastifyInstance) {
   app.post('/delete', async (req: any) => {
     const r = await gvr(req.body); const { namespace, name, dryRun, confirm } = req.body;
     if (!name || (r.namespaced && !namespace)) throw new HttpError(422, 'invalid', '지울 객체의 이름(네임스페이스에 속하면 네임스페이스도)이 필요합니다. (name required)');
+    const uid = req.body.uid ? { kind: 'DeleteOptions', apiVersion: 'v1', preconditions: { uid: String(req.body.uid) } } : undefined; // the object on the screen, not another one that took its name
     const target = ref(r.kind, r.namespaced && namespace, name);
-    const out = await mutate({ action: 'delete', target, dryRun, confirmNeeded: name, confirm, fn: (send) => send({ method: 'DELETE', path: resourcePath(r, namespace, name), query: { dryRun: dryRun ? 'All' : undefined, propagationPolicy: 'Background' } }) });
+    const out = await mutate({ action: 'delete', target, dryRun, confirmNeeded: name, confirm, fn: (send) => send({ method: 'DELETE', path: resourcePath(r, namespace, name), query: { dryRun: dryRun ? 'All' : undefined, propagationPolicy: 'Background' }, body: uid }).catch((e) => { if (uid && e.status === 409 && /UID in precondition/.test(e.message)) throw new HttpError(409, 'changed_since', `화면에서 본 ${target}은(는) 이미 없고, 같은 이름으로 새로 만들어진 것이 있습니다. 지우지 않았습니다. 새로고침해서 확인하세요. (another object has this name now, nothing deleted)`); throw e; }) });
     return { accepted: out.data?.kind !== 'Status', /* the object itself = it still has to end */ warnings: out.warnings, kubectl: kubectlFor('delete', { kind: r.kind, name, namespace }) };
   });
 

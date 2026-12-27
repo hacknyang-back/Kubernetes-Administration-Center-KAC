@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import YAML from 'yaml';
 import { Eye, Save } from 'lucide-react';
 import { useApp } from '../lib/state.tsx';
-import { useRunner } from '../lib/run.tsx';
+import { seenIn, useRunner } from '../lib/run.tsx';
 import { Card, Diff, Learn, Kubectl, BusyButton, ErrorBox, DocStatus } from '../components/ui.tsx';
 
 import { templateFor, TEMPLATES } from '../lib/templates.ts';
@@ -18,8 +18,8 @@ export function Apply({ q }: { q: URLSearchParams }) {
   const ok = Array.isArray(docs);
   const go = async (dryRun: boolean) => {
     if (!ok) { setErr((docs as Error).message); return; }
-    setErr(''); const r = await run.exec('/apply', { yaml: text, dryRun, force, namespace: app.ns || undefined }, dryRun ? '서버 검증(dry-run)' : 'Server-Side Apply');
-    if (r.data) setPreview(r.data);
+    setErr(''); const r = await run.exec('/apply', { yaml: text, dryRun, force, namespace: app.ns || undefined, seen: dryRun ? undefined : seenIn(preview) }, dryRun ? '서버 검증(dry-run)' : 'Server-Side Apply');
+    if (r.data) setPreview(r.data); else if (r.error?.code === 'changed_since') setPreview(null); // what it showed is no longer so
   };
   return (
     <div className="page">
