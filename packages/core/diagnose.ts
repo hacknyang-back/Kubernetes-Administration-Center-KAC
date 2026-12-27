@@ -136,7 +136,7 @@ export const RULES: Rule[] = [
     return [{ resource: podR(p), rule: 'crashloop', severity: runs && ct.ready ? 'warn' : 'err', certainty: ls ? 'confirmed' : 'possible',
       title: waits ? '컨테이너가 반복해서 종료됨 (CrashLoopBackOff)' : runs ? '컨테이너가 반복해서 종료됨 (지금은 다시 실행 중)' : '컨테이너가 반복해서 종료됨 (다시 시작을 기다리는 중)', summary: `컨테이너 ${ct.name}가 ${ct.restartCount}회 재시작. ${ls ? `마지막 종료: ${ls.reason ?? ''} exit ${ls.exitCode}${ls.exitCode !== undefined && EXIT[ls.exitCode] ? ` (${EXIT[ls.exitCode]})` : ls.exitCode === 0 ? ' (정상 종료 — 계속 돌아야 하는 컨테이너라면 명령이 곧바로 끝난 것입니다)' : ''}` : '이전 종료 정보 없음'}`,
       evidence: [{ type: 'field', text: `state=${ct.state}${ct.reason ? ` reason=${ct.reason}` : ''}, restartCount=${ct.restartCount}` }, ...(ls ? [{ type: 'field' as const, text: `${ct.state === 'Terminated' ? 'state' : 'lastState'}.terminated: reason=${ls.reason}, exitCode=${ls.exitCode}${ls.message ? `, message=${ls.message}` : ''}`, at: ls.finishedAt }] : []), ...ev(c, 'Pod', p, /BackOff|Unhealthy|Killing/)],
-      next: [`kubectl logs ${name}${k(ns)} -c ${ct.name} --previous`, `kubectl describe pod ${name}${k(ns)}`], refs: ['k8s-debug-running-pod', 'k8s-pod-lifecycle'] }];
+      next: [`kubectl logs ${name}${k(ns)} -c ${ct.name}${ended ? '' : ' --previous'}`, `kubectl describe pod ${name}${k(ns)}`], refs: ['k8s-debug-running-pod', 'k8s-pod-lifecycle'] }]; // a container that ended and was not started again yet is still the present one
   })) },
 
   { id: 'liveness', run: (c) => (c.s.pods ?? []).filter((p) => !over(p) && !p.metadata.deletionTimestamp).flatMap((p): Finding[] => {

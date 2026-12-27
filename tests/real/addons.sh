@@ -22,6 +22,10 @@ get $csi/external-attacher/v4.13.0/deploy/kubernetes/rbac.yaml "$tmp/attacher.ya
 get $csi/external-snapshotter/v8.7.0/deploy/kubernetes/csi-snapshotter/rbac-csi-snapshotter.yaml "$tmp/snapshotter.yaml" de67f66412f17fab9868494f657fed4319d4c13777b921045afc04100bdc9c98
 get $csi/external-resizer/v2.3.0/deploy/kubernetes/rbac.yaml "$tmp/resizer.yaml" 3615af0d007d51e02e53cd6f7415ff7b418c3a21d33bb6ce506639223619cd82
 CSI_PROVISIONER_RBAC="$tmp/provisioner.yaml" CSI_ATTACHER_RBAC="$tmp/attacher.yaml" CSI_SNAPSHOTTER_RBAC="$tmp/snapshotter.yaml" CSI_RESIZER_RBAC="$tmp/resizer.yaml" "$tmp/csi/deploy/kubernetes-latest/deploy.sh"
+# the third worker comes and goes with the scenes, and one lesson drains a worker: what the add-ons need stays on nodes that stay
+kubectl -n default patch sts csi-hostpathplugin -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/hostname":"kac-worker"}}}}}'
+kubectl -n kube-system patch deploy metrics-server -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/hostname":"kac-control-plane"},"tolerations":[{"operator":"Exists"}]}}}}'
+kubectl -n default rollout status sts/csi-hostpathplugin --timeout=180s
 kubectl delete storageclass standard
 kubectl apply -f - <<'EOF'
 apiVersion: storage.k8s.io/v1
@@ -30,6 +34,7 @@ metadata: { name: standard, annotations: { storageclass.kubernetes.io/is-default
 provisioner: hostpath.csi.k8s.io
 volumeBindingMode: WaitForFirstConsumer
 allowVolumeExpansion: true
+allowedTopologies: [{ matchLabelExpressions: [{ key: topology.hostpath.csi/node, values: [kac-worker] }] }]
 ---
 apiVersion: snapshot.storage.k8s.io/v1
 kind: VolumeSnapshotClass
