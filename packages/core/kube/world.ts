@@ -152,9 +152,11 @@ function shape(o: any) {
 }
 
 // ── admission: Pods are changed or refused by the rules of their namespace
+/** What a Pod asks for: containers and sidecars add up; another init container counts alone, with the sidecars started before it. Same as resourcehelper.PodRequests. */
 export const sumOf = (sp: any, what: 'requests' | 'limits', r: string) => {
-  const q = (c: any) => parseQuantity(c.resources?.[what]?.[r]), side = (sp.initContainers ?? []).filter((c: any) => c.restartPolicy === 'Always'), init = (sp.initContainers ?? []).filter((c: any) => c.restartPolicy !== 'Always');
-  const run = [...(sp.containers ?? []), ...side].reduce((n: number, c: any) => n + q(c), 0); return Math.max(run, ...init.map(q)) + parseQuantity(sp.overhead?.[r]);
+  const q = (c: any) => parseQuantity(c.resources?.[what]?.[r]); let run = (sp.containers ?? []).reduce((n: number, c: any) => n + q(c), 0), side = 0, peak = 0;
+  for (const c of sp.initContainers ?? []) if (c.restartPolicy === 'Always') { side += q(c); run += q(c); } else peak = Math.max(peak, side + q(c));
+  return Math.max(run, peak) + parseQuantity(sp.overhead?.[r]);
 };
 export const amount = (n: number, r: string) => { if (!/memory|storage/.test(r)) return Number.isInteger(+n.toFixed(6)) ? String(+n.toFixed(6)) : `${Math.round(n * 1000)}m`; for (const [u, f] of [['Gi', 2 ** 30], ['Mi', 2 ** 20], ['Ki', 1024]] as const) if (n >= f && n % f === 0) return `${n / f}${u}`; return String(Math.round(n)); };
 const QUOTA_POD: Record<string, ['requests' | 'limits', string]> = { cpu: ['requests', 'cpu'], memory: ['requests', 'memory'], 'requests.cpu': ['requests', 'cpu'], 'requests.memory': ['requests', 'memory'], 'limits.cpu': ['limits', 'cpu'], 'limits.memory': ['limits', 'memory'] };
