@@ -76,6 +76,7 @@ export function podView(pod: any): PodView {
 const ERR = /BackOff|Err|Error|OOMKilled|Invalid|Failed|ContainerCannotRun|DeadlineExceeded|Evicted|Unknown|ExitCode:[1-9]|Signal:/;
 export function healthOf(status: string, ready: number, total: number, phase?: string): Health {
   if (ERR.test(status)) return 'err';
+  if (status === 'Completed' && phase === 'Running') return 'warn'; // it ended well, and is about to be started again
   if (status === 'Completed' || phase === 'Succeeded') return 'idle';
   if (status === 'Running' && ready === total) return 'ok';
   if (['Terminating', 'ContainerCreating', 'PodInitializing'].includes(status)) return 'info'; // on its way; what holds it up is said by the diagnosis
@@ -99,3 +100,10 @@ export function ownerOf(obj: any): { kind: string; name: string; uid: string } |
 }
 
 export function isMirrorPod(pod: any) { return !!pod?.metadata?.annotations?.['kubernetes.io/config.mirror']; }
+
+/** What a Pod asks for: containers and sidecars add up; another init container counts alone, with the sidecars started before it. Same as resourcehelper.PodRequests. */
+export const sumOf = (sp: any, what: 'requests' | 'limits', r: string) => {
+  const q = (c: any) => parseQuantity(c.resources?.[what]?.[r]); let run = (sp.containers ?? []).reduce((n: number, c: any) => n + q(c), 0), side = 0, peak = 0;
+  for (const c of sp.initContainers ?? []) if (c.restartPolicy === 'Always') { side += q(c); run += q(c); } else peak = Math.max(peak, side + q(c));
+  return Math.max(run, peak) + parseQuantity(sp.overhead?.[r]);
+};

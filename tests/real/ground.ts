@@ -4,10 +4,11 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWorld, second } from '../../packages/core/kube/boot.ts';
+import { at } from '../../packages/core/kube/world.ts';
 import { enter } from '../../packages/core/kube/desk.ts';
 
 export type Said = { line: string; rc: number; text: string };
-export type Ground = {
+export type Ground = { now: () => string;
   real: boolean; said: Said[]; /** one line of a shell; what it said is kept for the comparison */ k: (line: string) => Said; /** the same, not kept */ q: (line: string) => Said;
   list: (what: string, ns?: string) => any[]; get: (what: string, name: string, ns?: string) => any; ns: string; pass: (seconds: number) => void; /** waits until it is true */ until: (f: () => unknown, max?: number) => boolean; /** waits until the answer stays the same */ still: <T>(f: () => T, o?: { least?: number; calm?: number; max?: number }) => T;
 };
@@ -24,7 +25,7 @@ export const plain = (t: string) => IGNORED.reduce((s, [, re, to]) => s.replace(
 
 export function practice(ns: string, workers = 2): Ground {
   const w = createWorld({ workers, seed: 7, settle: 20 }); w.cwd = '/home/student'; const run = (line: string): Said => { const r = enter(w, line); if (r.missing.length) return { line, rc: r.rc, text: `UNSUPPORTED ${r.missing.join(', ')}\n${r.out}` }; second(w); return { line, rc: r.rc, text: r.out }; };
-  return common(ns, false, run, (what, n) => structuredClone(((what === 'events' ? w.events : w.s[what]) ?? []).filter((o: any) => n === undefined || o.metadata.namespace === n)), (n) => { for (let i = 0; i < n; i++) second(w); }, 1);
+  return common(ns, false, run, (what, n) => structuredClone(((what === 'events' ? w.events : w.s[what]) ?? []).filter((o: any) => n === undefined || o.metadata.namespace === n)), (n) => { for (let i = 0; i < n; i++) second(w); }, 1, () => at(w.t));
 }
 /** Only the cluster that up.sh has just made on a GitHub machine. Anything else is somebody's. */
 export function onlyKind() { const at = spawnSync('kubectl', ['config', 'current-context'], { encoding: 'utf8' }).stdout?.trim() ?? 'no kubectl'; if (process.env.GITHUB_ACTIONS !== 'true' || at !== 'kind-kac') throw new Error(`refusing: the real ground is only the kind cluster of GitHub Actions, and this is "${at}"`); }
@@ -37,9 +38,9 @@ export function real(ns: string): Ground {
   return common(ns, true, run, list, (n) => { execFileSync('sleep', [String(n)]); }, 1.5);
 }
 const CLUSTER = new Set(['nodes', 'persistentvolumes', 'storageclasses', 'priorityclasses', 'clusterroles', 'clusterrolebindings', 'namespaces', 'customresourcedefinitions']);
-function common(ns: string, isReal: boolean, run: (l: string) => Said, list: (what: string, ns?: string) => any[], pass: (n: number) => void, beat: number): Ground {
+function common(ns: string, isReal: boolean, run: (l: string) => Said, list: (what: string, ns?: string) => any[], pass: (n: number) => void, beat: number, now: () => string = () => new Date().toISOString()): Ground {
   const g: Ground = {
-    real: isReal, said: [], ns, k: (line) => { const s = run(line); g.said.push(s); return s; }, q: run, pass, list: (what, n = ns) => list(what, CLUSTER.has(what) || n === '*' ? undefined : n), get: (what, name, n) => g.list(what, n).find((o) => o.metadata.name === name),
+    now, real: isReal, said: [], ns, k: (line) => { const s = run(line); g.said.push(s); return s; }, q: run, pass, list: (what, n = ns) => list(what, CLUSTER.has(what) || n === '*' ? undefined : n), get: (what, name, n) => g.list(what, n).find((o) => o.metadata.name === name),
     until: (f, max = 60) => { for (let t = 0; t <= max; t += beat) { if (f()) return true; pass(beat); } return false; },
     still: (f, { least = 6, calm = 5, max = 90 } = {}) => { pass(least); let was = f(), text = JSON.stringify(was), same = 0; for (let t = 0; t < max && same < calm; t += beat) { pass(beat); const now = f(), n = JSON.stringify(now); same = n === text ? same + beat : 0; was = now; text = n; } return was; },
   };

@@ -105,10 +105,10 @@ export const FAULTS: Fault[] = [
 
 // ── reading the cluster, and marking
 const KINDS = ['pods', 'services', 'endpointslices', 'deployments', 'replicasets', 'statefulsets', 'daemonsets', 'jobs', 'configmaps', 'secrets', 'persistentvolumeclaims', 'networkpolicies'], WIDE = ['nodes', 'storageclasses', 'persistentvolumes'];
-export type Look = { s: Record<string, any[]>; events: any[] };
+export type Look = { now: string; s: Record<string, any[]>; events: any[] };
 const slim = (o: any) => { const c = structuredClone(o); delete c.metadata.managedFields; if (c.metadata.annotations) delete c.metadata.annotations['kubectl.kubernetes.io/last-applied-configuration']; if (c.data && c.kind === 'Secret') for (const k of Object.keys(c.data)) c.data[k] = ''; if (c.status?.images) delete c.status.images; return c; };
-const look = (g: Ground): Look => ({ s: Object.fromEntries([...KINDS, ...WIDE].map((k) => [k, g.list(k).filter((o) => !(k === 'configmaps' && o.metadata.name === 'kube-root-ca.crt')).map(slim)])), events: g.list('events').map(slim) });
-export const read = (l: Look): Finding[] => diagnose({ s: l.s, events: l.events.map(normalizeEvent), cni: { name: null, policy: 'unknown' } });
+const look = (g: Ground): Look => ({ now: g.now(), s: Object.fromEntries([...KINDS, ...WIDE].map((k) => [k, g.list(k).filter((o) => !(k === 'configmaps' && o.metadata.name === 'kube-root-ca.crt')).map(slim)])), events: g.list('events').map(slim) });
+export const read = (l: Look): Finding[] => diagnose({ s: l.s, events: l.events.map(normalizeEvent), cni: { name: null, policy: 'unknown' }, now: Date.parse(l.now) });
 const fits = (f: Finding, [rule, kind, name, words]: Want) => rule.test(f.rule) && f.resource.kind === kind && name.test(f.resource.name) && (!words || words.test(`${f.title} ${f.summary}`));
 export type Score = { id: string; missed: string[]; invented: string[] };
 /** Missed: a cause that is not named every time. Invented: a warning about something that is not so. */

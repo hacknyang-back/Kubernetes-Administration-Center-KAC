@@ -5,6 +5,7 @@ import { PROBES, probeResult, type RbacLab } from './rbac.ts';
 import type { StorageState } from './storage-sim.ts';
 import type { EngineId, LessonPreset } from './lessons.ts';
 import type { Bench } from './kube/bench.ts';
+import { at as clock } from './kube/world.ts';
 import { diagnose } from './diagnose.ts';
 import { normalizeEvent } from './events.ts';
 
@@ -44,7 +45,7 @@ function storage(st: StorageState): string[] {
 
 function kube({ w, missing }: Bench, home = 'default'): string[] {
   const at = w.at === 'desk' ? [] : [w.at.startsWith('pod:') ? '지금 컨테이너 안에 있습니다. exit로 나오세요' : `지금 노드 ${w.at}에 접속해 있습니다. exit로 나오면 책상으로 돌아옵니다`];
-  const found = diagnose({ s: w.s, events: w.events.map(normalizeEvent) }).filter((f) => f.severity !== 'info').slice(0, 4).map((f) => `${f.resource.kind} ${f.resource.name}: ${f.title}`);
+  const found = diagnose({ s: w.s, events: w.events.map(normalizeEvent), now: Date.parse(clock(w.t)) }).filter((f) => f.severity !== 'info').slice(0, 4).map((f) => `${f.resource.kind} ${f.resource.name}: ${f.title}`);
   const gone = [...new Map(w.did.filter((d) => d.verb === 'delete').map((d) => [`${d.kind}/${d.ns ?? ''}/${d.name}`, d])).values()].filter((d) => !Object.values(w.s).some((l) => l.some((o) => o.kind === d.kind && o.metadata.name === d.name && o.metadata.namespace === d.ns))).slice(-3).map((d) => `${d.kind} ${d.name}을(를) 지웠습니다`);
   const none = (w.s.deployments ?? []).filter((d) => d.spec.replicas === 0).map((d) => `Deployment ${d.metadata.name}의 replicas가 0입니다`);
   return [...at, ...(w.ns !== home ? [`kubectl의 기본 Namespace가 ${w.ns}입니다 (이 수업은 ${home})`] : []), ...gone, ...none, ...found, ...(missing.length ? [`이 연습장이 지원하지 않는 것을 썼습니다: ${missing.at(-1)}`] : [])];

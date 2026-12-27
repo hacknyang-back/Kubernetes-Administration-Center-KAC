@@ -8,8 +8,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: real-${{ github.ref }}
-  cancel-in-progress: true
+  group: real-${{ github.sha }}
 jobs:
   cases:
     runs-on: ubuntu-24.04

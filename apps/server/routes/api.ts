@@ -157,6 +157,7 @@ const directly = (reply: FastifyReply) => { reply.raw.setHeaders(new Map(Object.
 
 export async function apiRoutes(app: FastifyInstance) {
   app.setErrorHandler((err: any, req, reply) => {
+    if (reply.raw.headersSent) { reply.raw.destroy(); return; } // half of a log is out already: the browser has to see that it broke off, not a second answer
     if (err instanceof KubeError) return reply.code(err.status >= 400 ? err.status : 502).type('application/json; charset=utf-8').send({ error: err.kind, k8sStatus: err.status, reason: err.reason, message: err.message, details: err.details });
     const status = err.statusCode ?? 500;
     // a mistake of KAC itself: where it happened goes to the terminal, without the message, which may quote what was typed
@@ -331,7 +332,7 @@ export async function apiRoutes(app: FastifyInstance) {
   });
   app.get('/diagnose', async (req: any) => {
     const snap = await snapshot(['nodes', 'pods', 'deployments', 'statefulsets', 'daemonsets', 'jobs', 'services', 'endpointslices', 'persistentvolumeclaims', 'storageclasses', 'configmaps', 'secrets', 'networkpolicies'], req.query.namespace || null);
-    return { findings: diagnose({ s: snap.s, events: snap.events, eventsUnread: !!snap.unavailable.events, cni: cniCache.get() }), unavailable: snap.unavailable, eventCount: snap.events.length, retainedEvents: snap.events.filter((e: any) => e.retained).length };
+    return { findings: diagnose({ s: snap.s, events: snap.events, eventsUnread: !!snap.unavailable.events, cni: cniCache.get(), now: Date.now() }), unavailable: snap.unavailable, eventCount: snap.events.length, retainedEvents: snap.events.filter((e: any) => e.retained).length };
   });
 
   // ── permissions

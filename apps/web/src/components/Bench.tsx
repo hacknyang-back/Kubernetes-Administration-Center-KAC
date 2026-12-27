@@ -7,7 +7,7 @@ import { diagnose } from '../../../../packages/core/diagnose.ts';
 import { mapOfNetwork, placeProblems } from '../../../../packages/core/cluster-map.ts';
 import type { Bench as BenchState, BenchAct } from '../../../../packages/core/kube/bench.ts';
 import { enter, prompt, unfinished } from '../../../../packages/core/kube/desk.ts';
-import { copy, HOME, type World } from '../../../../packages/core/kube/world.ts';
+import { at, copy, HOME, type World } from '../../../../packages/core/kube/world.ts';
 import { ClusterMap, MapLegend } from './ClusterMap.tsx';
 import { Card } from './ui.tsx';
 
@@ -20,7 +20,7 @@ export function Bench({ st, onAct, playing, onPlay, onTick, selected, onSelect, 
   const [system, setSystem] = useState(false), w = st.w;
   const whole = useMemo(() => mapOfNetwork(buildNetwork(w.s)), [w]);
   const model = useMemo(() => (system ? whole : { ...whole, pods: whole.pods.filter((p) => !p.system), services: whole.services.filter((s) => !s.system) }), [whole, system]);
-  const problems = useMemo(() => (tell ? placeProblems(whole, diagnose({ s: w.s, events: w.events.map(normalizeEvent) })).filter((p) => p.finding.severity !== 'info') : []), [whole, tell]);
+  const problems = useMemo(() => (tell ? placeProblems(whole, diagnose({ s: w.s, events: w.events.map(normalizeEvent), now: Date.parse(at(w.t)) })).filter((p) => p.finding.severity !== 'info') : []), [whole, tell]);
   return <div className="bench">
     <div className="sbx-bar">
       <button className="btn sm primary" data-coach="play" onClick={() => onPlay(!playing)}>{playing ? <><Pause />시간 멈추기</> : <><Play />시간 흐르게</>}</button>

@@ -5,7 +5,7 @@
 //  https://kubernetes.io/docs/tasks/debug/debug-cluster/
 // Every finding carries evidence (event text, condition, field). 'confirmed' only when the evidence
 // states the cause directly; otherwise 'possible'. To add a rule, append to RULES.
-import { podView, parseQuantity } from './podstatus.ts';
+import { podView, parseQuantity, sumOf } from './podstatus.ts';
 import { matchMap } from './selector.ts';
 import { podRefs } from './graph.ts';
 import { eventsFor, type KEvent } from './events.ts';
@@ -17,7 +17,7 @@ export type Finding = {
   resource: { kind: string; namespace?: string; name: string };
   title: string; summary: string; evidence: Evidence[]; next: string[]; refs: string[];
 };
-export type Ctx = { s: Record<string, any[]>; events: KEvent[]; eventsUnread?: boolean; cni?: { name: string | null; policy: string } };
+export type Ctx = { s: Record<string, any[]>; events: KEvent[]; eventsUnread?: boolean; cni?: { name: string | null; policy: string }; /** when the lists were read (ms): tells a trouble that goes on from one that is over */ now?: number };
 type Rule = { id: string; run: (c: Ctx) => Finding[] };
 
 const EVENT_TTL_NOTE = '관련 이벤트 없음 — kube-apiserver 기본 --event-ttl(1시간)이 지나 만료되었을 수 있습니다.';
@@ -76,6 +76,13 @@ const withoutImage = (text: string, image: string) => {
   return text.split('\n').map((l) => cut(l).split(/\s+/).filter((w) => !names.some((n) => hasName(w, n))).join(' ')).join('\n');
 };
 
+/** The kubelet forgets its back-off when a container has run for ten minutes, so a crash before that still counts. */
+const LATELY = 10 * 60_000;
+const lately = (c: Ctx, at?: string) => !!at && c.now !== undefined && c.now - Date.parse(at) < LATELY;
+const over = (p: any) => ['Succeeded', 'Failed'].includes(p.status?.phase);
+/** Why the controller could not make a Pod, in the words of the API server. */
+const refused = (c: Ctx, kind: string, o: any) => ev(c, kind, o, /^FailedCreate$/, 1);
+
 export const RULES: Rule[] = [
   { id: 'pod-unschedulable', run: (c) => (c.s.pods ?? []).flatMap((p): Finding[] => {
     const cond = (p.status?.conditions ?? []).find((x: any) => x.type === 'PodScheduled' && x.status === 'False');
@@ -108,14 +115,6 @@ export const RULES: Rule[] = [
         evidence: [{ type: 'field', text: `containerStatuses[${ct.name}].state.waiting: ${ct.reason}${ct.message ? ` — ${ct.message}` : ''}` }, ...orTtl(c, evs)],
         next: [`kubectl describe pod ${name}${k(ns)}`, `kubectl get pod ${name}${k(ns)} -o jsonpath='{.spec.containers[*].image}'`], refs: ['k8s-images', 'k8s-debug-pods'] }];
     }
-    if (ct.reason === 'CrashLoopBackOff') {
-      const ls = ct.lastState; const oom = ls?.reason === 'OOMKilled';
-      if (oom) return []; // reported by the OOM rule
-      return [{ ...base, rule: 'crashloop', severity: 'err', certainty: ls ? 'confirmed' : 'possible',
-        title: '컨테이너가 반복해서 종료됨 (CrashLoopBackOff)', summary: `컨테이너 ${ct.name}가 ${ct.restartCount}회 재시작. ${ls ? `마지막 종료: ${ls.reason ?? ''} exit ${ls.exitCode}${ls.exitCode !== undefined && EXIT[ls.exitCode] ? ` (${EXIT[ls.exitCode]})` : ''}` : '이전 종료 정보 없음'}`,
-        evidence: [{ type: 'field', text: `state.waiting.reason=CrashLoopBackOff, restartCount=${ct.restartCount}` }, ...(ls ? [{ type: 'field' as const, text: `lastState.terminated: reason=${ls.reason}, exitCode=${ls.exitCode}${ls.message ? `, message=${ls.message}` : ''}`, at: ls.finishedAt }] : []), ...ev(c, 'Pod', p, /BackOff|Unhealthy|Killing/)],
-        next: [`kubectl logs ${name}${k(ns)} -c ${ct.name} --previous`, `kubectl describe pod ${name}${k(ns)}`], refs: ['k8s-debug-running-pod', 'k8s-pod-lifecycle'] }];
-    }
     if (ct.reason === 'CreateContainerConfigError') {
       const msg = ct.message ?? '';
       const m = /(configmap|secret) "([^"]+)" not found/i.exec(msg); const key = /couldn't find key (\S+) in (ConfigMap|Secret) ([\w./-]+)/i.exec(msg);
@@ -128,6 +127,35 @@ export const RULES: Rule[] = [
       return [{ ...base, rule: 'container-create', severity: 'err', certainty: 'confirmed', title: `컨테이너 실행 실패 (${ct.reason})`, summary: ct.message ?? '', evidence: [{ type: 'field', text: `state.waiting: ${ct.reason} — ${ct.message ?? ''}` }, ...ev(c, 'Pod', p, /Failed/)], next: [`kubectl describe pod ${name}${k(ns)}`], refs: ['k8s-debug-pods'] }];
     return [];
   })) },
+
+  // Between two tries a container is not always "CrashLoopBackOff": Kubernetes 1.38 shows it as Error or Completed for most of the first minutes, and for a moment it runs.
+  { id: 'crashloop', run: (c) => (c.s.pods ?? []).filter((p) => !over(p) && !p.metadata.deletionTimestamp).flatMap((p) => podView(p).containers.flatMap((ct): Finding[] => {
+    const ns = p.metadata.namespace, name = p.metadata.name, raw = [...(p.status?.initContainerStatuses ?? []), ...(p.status?.containerStatuses ?? [])].find((x: any) => x.name === ct.name), ls = ct.state === 'Terminated' ? { reason: ct.reason, exitCode: ct.exitCode, finishedAt: raw?.state?.terminated?.finishedAt, message: ct.message } : ct.lastState;
+    const waits = ct.state === 'Waiting' && ct.reason === 'CrashLoopBackOff', ended = ct.state === 'Terminated' && ct.restartCount > 0 && !(ct.exitCode === 0 && (ct.type === 'init' || (ct.type === 'app' && p.spec?.restartPolicy === 'OnFailure'))) && p.spec?.restartPolicy !== 'Never', runs = ct.state === 'Running' && ct.restartCount > 1 && lately(c, raw?.state?.running?.startedAt);
+    if ((!waits && !ended && !runs) || ls?.reason === 'OOMKilled') return []; // OOM has a rule of its own
+    return [{ resource: podR(p), rule: 'crashloop', severity: runs && ct.ready ? 'warn' : 'err', certainty: ls ? 'confirmed' : 'possible',
+      title: waits ? '컨테이너가 반복해서 종료됨 (CrashLoopBackOff)' : runs ? '컨테이너가 반복해서 종료됨 (지금은 다시 실행 중)' : '컨테이너가 반복해서 종료됨 (다시 시작을 기다리는 중)', summary: `컨테이너 ${ct.name}가 ${ct.restartCount}회 재시작. ${ls ? `마지막 종료: ${ls.reason ?? ''} exit ${ls.exitCode}${ls.exitCode !== undefined && EXIT[ls.exitCode] ? ` (${EXIT[ls.exitCode]})` : ls.exitCode === 0 ? ' (정상 종료 — 계속 돌아야 하는 컨테이너라면 명령이 곧바로 끝난 것입니다)' : ''}` : '이전 종료 정보 없음'}`,
+      evidence: [{ type: 'field', text: `state=${ct.state}${ct.reason ? ` reason=${ct.reason}` : ''}, restartCount=${ct.restartCount}` }, ...(ls ? [{ type: 'field' as const, text: `${ct.state === 'Terminated' ? 'state' : 'lastState'}.terminated: reason=${ls.reason}, exitCode=${ls.exitCode}${ls.message ? `, message=${ls.message}` : ''}`, at: ls.finishedAt }] : []), ...ev(c, 'Pod', p, /BackOff|Unhealthy|Killing/)],
+      next: [`kubectl logs ${name}${k(ns)} -c ${ct.name} --previous`, `kubectl describe pod ${name}${k(ns)}`], refs: ['k8s-debug-running-pod', 'k8s-pod-lifecycle'] }];
+  })) },
+
+  { id: 'liveness', run: (c) => (c.s.pods ?? []).filter((p) => !over(p) && !p.metadata.deletionTimestamp).flatMap((p): Finding[] => {
+    const last = new Map<string, { kind: string; at?: string }>(); for (const e of eventsFor(c.events, 'Pod', p)) { const m = e.reason === 'Killing' && /^Container (\S+) failed (liveness|startup) probe/.exec(cut(e.message)); if (m) last.set(m[1], { kind: m[2], at: e.last }); }
+    return podView(p).containers.flatMap((ct): Finding[] => { const x = last.get(ct.name); if (!x || (ct.ready && !lately(c, x.at))) return [];
+      return [{ rule: 'liveness', severity: ct.ready ? 'warn' : 'err', certainty: 'confirmed', resource: podR(p), title: `${x.kind} probe 실패로 kubelet이 컨테이너를 다시 시작함`, summary: `컨테이너 ${ct.name}: ${x.kind} probe가 정한 횟수만큼 실패했습니다. 앱이 스스로 끝난 것이 아닙니다. 경로, 포트, 기다리는 시간${x.kind === 'liveness' ? '(늦게 뜨는 앱이면 startupProbe)' : '(failureThreshold × periodSeconds)'}을 확인하세요. 재시작 ${ct.restartCount}회.`,
+        evidence: ev(c, 'Pod', p, /^(Unhealthy|Killing)$/), next: [`kubectl describe pod ${p.metadata.name}${k(p.metadata.namespace)}`, `kubectl logs ${p.metadata.name}${k(p.metadata.namespace)} -c ${ct.name} --previous`], refs: ['k8s-probes', 'k8s-debug-running-pod'] }]; });
+  }) },
+
+  { id: 'mount-failed', run: (c) => (c.s.pods ?? []).filter((p) => p.status?.phase === 'Pending' && p.spec?.nodeName && !p.metadata.deletionTimestamp).flatMap((p): Finding[] => {
+    const evs = ev(c, 'Pod', p, /^(FailedMount|FailedAttachVolume|FailedMapVolume)$/, 2); if (!evs.length) return []; const lost = podRefs(p).filter((r) => !r.optional && c.s[r.list] && !inNs(c.s[r.list], p.metadata.namespace).some((o) => o.metadata.name === r.name)); if (lost.some((r) => evs.at(-1)!.text.includes(`"${r.name}" not found`))) return []; // the rule about missing objects says it
+    return [{ rule: 'mount-failed', severity: 'err', certainty: 'confirmed', resource: podR(p), title: '볼륨을 붙이지 못해 컨테이너를 시작하지 못함', summary: evs.at(-1)!.text.replace(/^Warning \w+(?: \(x\d+\))?: /, '').slice(0, 600), evidence: evs, next: [`kubectl describe pod ${p.metadata.name}${k(p.metadata.namespace)}`], refs: ['k8s-debug-pods'] }];
+  }) },
+
+  { id: 'pod-failed', run: (c) => (c.s.pods ?? []).filter((p) => p.status?.phase === 'Failed' && !(p.metadata.ownerReferences ?? []).some((o: any) => o.kind === 'Job')).map((p): Finding => {
+    const replaced = (p.metadata.ownerReferences ?? []).some((o: any) => o.controller), why = p.status.reason, t = podView(p).containers.find((ct) => ct.state === 'Terminated' && ct.exitCode);
+    return { rule: 'pod-failed', severity: replaced ? 'info' : 'warn', certainty: 'confirmed', resource: podR(p), title: `Pod가 실패로 끝남 (${why ?? 'Failed'})`, summary: `${why ? `${why}: ${p.status.message ?? ''}` : t ? `컨테이너 ${t.name}가 exit ${t.exitCode}로 끝났고 다시 시작하지 않습니다(restartPolicy: ${p.spec?.restartPolicy ?? 'Always'}).` : p.status.message ?? ''}${replaced ? ' 컨트롤러가 새 Pod를 대신 만듭니다.' : ' 끝난 Pod는 저절로 다시 시작하지 않습니다.'}`,
+      evidence: [{ type: 'field', text: `status.phase=Failed${why ? `, reason=${why}` : ''}${p.status.message ? `: ${p.status.message}` : ''}` }], next: [`kubectl describe pod ${p.metadata.name}${k(p.metadata.namespace)}`, `kubectl logs ${p.metadata.name}${k(p.metadata.namespace)}`], refs: ['k8s-pod-lifecycle', 'k8s-debug-pods'] };
+  }) },
 
   { id: 'oom', run: (c) => (c.s.pods ?? []).flatMap((p) => podView(p).containers.filter((ct) => ct.lastState?.reason === 'OOMKilled' || (ct.state === 'Terminated' && ct.reason === 'OOMKilled')).map((ct): Finding => {
     const spec = [...(p.spec?.containers ?? []), ...(p.spec?.initContainers ?? [])].find((x: any) => x.name === ct.name);
@@ -202,9 +230,15 @@ export const RULES: Rule[] = [
   }) },
 
   { id: 'workload-unmet', run: (c) => [
-    ...(c.s.statefulsets ?? []).filter((x) => (x.status?.readyReplicas ?? 0) < (x.spec?.replicas ?? 1)).map((x): Finding => ({ rule: 'sts-unmet', severity: 'warn', certainty: 'possible', resource: { kind: 'StatefulSet', namespace: x.metadata.namespace, name: x.metadata.name }, title: 'StatefulSet Ready replicas 미충족', summary: `Ready ${x.status?.readyReplicas ?? 0}/${x.spec?.replicas ?? 1}. StatefulSet은 서수 순서대로(OrderedReady) 하나씩 만들 수 있어 앞 Pod 문제에 막힐 수 있습니다.`, evidence: [{ type: 'field', text: `podManagementPolicy=${x.spec?.podManagementPolicy ?? 'OrderedReady'}, readyReplicas=${x.status?.readyReplicas ?? 0}` }], next: [`kubectl rollout status statefulset/${x.metadata.name}${k(x.metadata.namespace)}`], refs: ['k8s-statefulset'] })),
-    ...(c.s.daemonsets ?? []).filter((x) => (x.status?.numberReady ?? 0) < (x.status?.desiredNumberScheduled ?? 0)).map((x): Finding => ({ rule: 'ds-unmet', severity: 'warn', certainty: 'possible', resource: { kind: 'DaemonSet', namespace: x.metadata.namespace, name: x.metadata.name }, title: 'DaemonSet 일부 노드에서 Ready 아님', summary: `Ready ${x.status?.numberReady ?? 0}/${x.status?.desiredNumberScheduled ?? 0}`, evidence: [{ type: 'field', text: `desiredNumberScheduled=${x.status?.desiredNumberScheduled}, numberReady=${x.status?.numberReady}, numberMisscheduled=${x.status?.numberMisscheduled ?? 0}` }], next: [`kubectl rollout status daemonset/${x.metadata.name}${k(x.metadata.namespace)}`], refs: ['k8s-daemonset'] })),
-    ...(c.s.jobs ?? []).flatMap((j): Finding[] => { const f = (j.status?.conditions ?? []).find((x: any) => x.type === 'Failed' && x.status === 'True'); return f ? [{ rule: 'job-failed', severity: 'err', certainty: 'confirmed', resource: { kind: 'Job', namespace: j.metadata.namespace, name: j.metadata.name }, title: `Job 실패 (${f.reason})`, summary: f.message ?? '', evidence: [{ type: 'condition', text: `Failed=True reason=${f.reason}: ${f.message ?? ''}` }, { type: 'field', text: `backoffLimit=${j.spec?.backoffLimit ?? 6}, failed=${j.status?.failed ?? 0}` }], next: [`kubectl logs job/${j.metadata.name}${k(j.metadata.namespace)}`], refs: ['k8s-job'] }] : []; }),
+    ...(c.s.statefulsets ?? []).filter((x) => (x.status?.readyReplicas ?? 0) < (x.spec?.replicas ?? 1)).map((x): Finding => { const no = (x.status?.replicas ?? 0) < (x.spec?.replicas ?? 1) ? refused(c, 'StatefulSet', x) : []; return { rule: 'sts-unmet', severity: no.length ? 'err' : 'warn', certainty: no.length ? 'confirmed' : 'possible', resource: { kind: 'StatefulSet', namespace: x.metadata.namespace, name: x.metadata.name }, title: no.length ? 'StatefulSet이 Pod를 만들지 못함' : 'StatefulSet Ready replicas 미충족', summary: `Ready ${x.status?.readyReplicas ?? 0}/${x.spec?.replicas ?? 1}. ${no.length ? no[0].text : 'StatefulSet은 서수 순서대로(OrderedReady) 하나씩 만들 수 있어 앞 Pod 문제에 막힐 수 있습니다.'}`, evidence: [{ type: 'field', text: `podManagementPolicy=${x.spec?.podManagementPolicy ?? 'OrderedReady'}, readyReplicas=${x.status?.readyReplicas ?? 0}` }, ...no], next: [`kubectl rollout status statefulset/${x.metadata.name}${k(x.metadata.namespace)}`, `kubectl describe statefulset ${x.metadata.name}${k(x.metadata.namespace)}`], refs: ['k8s-statefulset'] }; }),
+    ...(c.s.daemonsets ?? []).filter((x) => (x.status?.numberReady ?? 0) < (x.status?.desiredNumberScheduled ?? 0)).map((x): Finding => { const no = (x.status?.currentNumberScheduled ?? 0) < (x.status?.desiredNumberScheduled ?? 0) ? refused(c, 'DaemonSet', x) : []; return { rule: 'ds-unmet', severity: no.length ? 'err' : 'warn', certainty: no.length ? 'confirmed' : 'possible', resource: { kind: 'DaemonSet', namespace: x.metadata.namespace, name: x.metadata.name }, title: no.length ? 'DaemonSet이 Pod를 만들지 못함' : 'DaemonSet 일부 노드에서 Ready 아님', summary: `Ready ${x.status?.numberReady ?? 0}/${x.status?.desiredNumberScheduled ?? 0}${no.length ? `. ${no[0].text}` : ''}`, evidence: [{ type: 'field', text: `desiredNumberScheduled=${x.status?.desiredNumberScheduled}, numberReady=${x.status?.numberReady}, numberMisscheduled=${x.status?.numberMisscheduled ?? 0}` }, ...no], next: [`kubectl rollout status daemonset/${x.metadata.name}${k(x.metadata.namespace)}`], refs: ['k8s-daemonset'] }; }),
+    ...(c.s.jobs ?? []).flatMap((j): Finding[] => {
+      const st = j.status ?? {}, is = (t: string) => (st.conditions ?? []).find((x: any) => x.type === t && x.status === 'True'), f = is('Failed'), base = { resource: { kind: 'Job', namespace: j.metadata.namespace, name: j.metadata.name }, next: [`kubectl logs job/${j.metadata.name}${k(j.metadata.namespace)}`, `kubectl describe job ${j.metadata.name}${k(j.metadata.namespace)}`], refs: ['k8s-job'] }, tries: Evidence = { type: 'field', text: `backoffLimit=${j.spec?.backoffLimit ?? 6}, failed=${st.failed ?? 0}` };
+      if (f) return [{ ...base, rule: 'job-failed', severity: 'err', certainty: 'confirmed', title: `Job 실패 (${f.reason})`, summary: f.message ?? '', evidence: [{ type: 'condition', text: `Failed=True reason=${f.reason}: ${f.message ?? ''}` }, tries] }];
+      if (is('Complete') || is('SuccessCriteriaMet') || j.spec?.suspend) return []; const no = !st.active ? refused(c, 'Job', j) : [];
+      if (no.length) return [{ ...base, rule: 'job-refused', severity: 'err', certainty: 'confirmed', title: 'Job이 Pod를 만들지 못함', summary: no[0].text, evidence: no }];
+      return st.failed ? [{ ...base, rule: 'job-retrying', severity: 'warn', certainty: 'confirmed', title: 'Job의 Pod가 실패해 다시 시도하는 중', summary: `실패 ${st.failed}회, 성공 ${st.succeeded ?? 0}/${j.spec?.completions ?? 1}. ${j.spec?.backoffLimit ?? 6}회를 넘겨 실패하면 Job이 실패로 끝납니다.`, evidence: [tries] }] : [];
+    }),
   ] },
 
   { id: 'pvc', run: (c) => (c.s.persistentvolumeclaims ?? []).filter((p) => p.status?.phase === 'Pending').flatMap((pvc): Finding[] => {
@@ -257,12 +291,11 @@ export const RULES: Rule[] = [
 
   { id: 'requests-exceed', run: (c) => {
     const nodes = c.s.nodes ?? []; if (!nodes.length) return [];
-    const maxCpu = Math.max(...nodes.map((n) => parseQuantity(n.status?.allocatable?.cpu)));
-    const maxMem = Math.max(...nodes.map((n) => parseQuantity(n.status?.allocatable?.memory)));
-    return (c.s.pods ?? []).filter((p) => p.status?.phase === 'Pending').flatMap((p) => {
-      const req = (r: string) => (p.spec?.containers ?? []).reduce((n: number, ct: any) => n + parseQuantity(ct.resources?.requests?.[r]), 0);
-      const cpu = req('cpu'), mem = req('memory');
+    const most = (r: string) => Math.max(...nodes.map((n) => parseQuantity(n.status?.allocatable?.[r]))), maxCpu = most('cpu'), maxMem = most('memory');
+    return (c.s.pods ?? []).filter((p) => p.status?.phase === 'Pending' && !p.spec?.nodeName).flatMap((p) => {
+      const cpu = sumOf(p.spec ?? {}, 'requests', 'cpu'), mem = sumOf(p.spec ?? {}, 'requests', 'memory'); // init containers and sidecars count too, as the scheduler counts them
       const over = [cpu > maxCpu && `CPU ${cpu} > 최대 노드 allocatable ${maxCpu}`, mem > maxMem && `메모리 ${(mem / 2 ** 30).toFixed(1)}Gi > 최대 노드 allocatable ${(maxMem / 2 ** 30).toFixed(1)}Gi`].filter(Boolean) as string[];
+      if (!over.length && !nodes.some((n) => cpu <= parseQuantity(n.status?.allocatable?.cpu) && mem <= parseQuantity(n.status?.allocatable?.memory))) over.push(`CPU ${cpu}와 메모리 ${(mem / 2 ** 30).toFixed(1)}Gi를 함께 줄 수 있는 노드가 없음`);
       return over.length ? [{ rule: 'requests-exceed', severity: 'err' as const, certainty: 'confirmed' as const, resource: podR(p), title: '어떤 노드에도 들어갈 수 없는 requests', summary: `${over.join(', ')} — 노드를 늘리거나 requests를 줄여야 합니다.`, evidence: over.map((t) => ({ type: 'derived' as const, text: t })), next: ['kubectl describe nodes | grep -A6 Allocatable'], refs: ['k8s-resources'] }] : [];
     });
   } },
