@@ -18,5 +18,8 @@
 - 셸과 kubectl을 WebAssembly로 가져오기: 받을 것이 수십 MB이고, API 서버가 없으면 쓸모가 없다.
 - 명령마다 정해진 글을 보여 주기: 한 걸음만 벗어나도 거짓말이 된다.
 
+## 진짜와 견주기 (2026-12-27, 0.8.0)
+진짜 클러스터를 **제품에** 넣지는 않지만, **정답지로는** 쓴다. GitHub Actions에서 kind로 띄운 v1.38.0에 같은 질문을 넣고, 답을 `tests/real/answers.json`에 적어 둔다. 보통 시험은 그 답과 연습용 클러스터를 견준다. 연습용 클러스터를 고칠 때 기대값을 머리로 정하지 않고, 질문을 더해 진짜에게 묻는다. 자세한 것은 [REAL_CLUSTER](../REAL_CLUSTER.md).
+
 ## 실제와 다른 점
 화면(레슨 아래와 배움터의 표)에 적는다. 목록은 `kube/bench.ts`의 `BENCH_SIMPLIFICATIONS`에 있다. 시간은 줄였다(CrashLoopBackOff 대기, 노드 축출, HPA 축소).
