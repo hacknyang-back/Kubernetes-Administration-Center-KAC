@@ -30,4 +30,8 @@ jobs:
         run: kubectl get pods -A -o wide; kubectl get events -A --field-selector type=Warning | tail -50
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: real-${{ matrix.part }}, path: 'real-*.json', if-no-files-found: ignore, retention-days: 14 }
+        with:
+          name: real-${{ matrix.part }}
+          path: real-*.json
+          if-no-files-found: ignore
+          retention-days: 14
