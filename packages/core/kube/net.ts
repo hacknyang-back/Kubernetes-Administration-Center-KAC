@@ -23,10 +23,14 @@ function dnsServer(w: World, from: From): 'ok' | 'timeout' {
 const proxied = (w: World, from: From) => { const node = 'pod' in from ? from.pod.spec.nodeName : 'node' in from ? from.node : null; return !node || list(w, 'pods', 'kube-system').some((p) => p.metadata.labels?.['k8s-app'] === 'kube-proxy' && p.spec.nodeName === node && ready(p)); };
 const OUTSIDE: Record<string, string> = { 'kubernetes.io': '15.197.167.90', 'example.com': '23.192.228.80' };
 export type Lookup = { name: string; ips: string[]; cname?: string } | { err: 'dns' | 'timeout' };
-/** nslookup: the search list of the Pod is tried in order, as its /etc/resolv.conf says. */
+/** How a program finds an address: its /etc/hosts comes before any DNS. A Pod called web that asks for http://web reaches itself, not the Service. */
+function address(w: World, from: From, host: string): Lookup {
+  const me = 'pod' in from ? from.pod : null, own = me?.spec.hostname ?? me?.metadata.name; if (me && !me.spec.hostNetwork && me.status?.podIP && (host === own || (me.spec.subdomain && host === `${own}.${me.spec.subdomain}.${me.metadata.namespace}.svc.cluster.local`))) return { name: host, ips: [me.status.podIP] };
+  return lookup(w, from, host);
+}
+/** nslookup asks DNS only: the search list of the Pod is tried in order, as its /etc/resolv.conf says. */
 export function lookup(w: World, from: From, host: string, deep = 0): Lookup {
   if ('outside' in from || 'node' in from) { const n = get(w, 'nodes', null, host); return n ? { name: host, ips: [nodeIp(w, host)!] } : OUTSIDE[host] ? { name: host, ips: [OUTSIDE[host]] } : { err: 'dns' }; }
-  const me = from.pod, own = me.spec.hostname ?? me.metadata.name; if (!me.spec.hostNetwork && me.status?.podIP && (host === own || (me.spec.subdomain && host === `${own}.${me.spec.subdomain}.${me.metadata.namespace}.svc.cluster.local`))) return { name: host, ips: [me.status.podIP] }; // its /etc/hosts comes before any DNS: a Pod called web that asks for http://web reaches itself, not the Service
   if (dnsServer(w, from) !== 'ok') return { err: 'timeout' }; const zone = dnsZone(w), ns = from.pod.metadata.namespace, h = host.replace(/\.$/, '');
   for (const name of host.endsWith('.') ? [h] : [`${h}.${ns}.svc.cluster.local`, `${h}.svc.cluster.local`, `${h}.cluster.local`, h]) {
     if (OUTSIDE[name]) return { name, ips: [OUTSIDE[name]] }; if (!zone || !name.endsWith(`.svc.${zone}`)) continue;
@@ -69,7 +73,7 @@ const WHY = { refused: 'Connection refused', timeout: 'Connection timed out', re
 /** GET, as curl or wget would do it. */
 export function http(w: World, from: From, url: string, opt: { host?: string; auth?: string } = {}): Answer {
   const m = /^(?:(https?):\/\/)?(\[[^\]]+\]|[^/:?]+)(?::(\d+))?([/?].*)?$/.exec(url); if (!m) return { ok: false, code: 0, body: '', err: 'dns', text: `잘못된 주소: ${url}` }; const [, scheme = 'http', host, p, path = '/'] = m, port = +(p ?? (scheme === 'https' ? 443 : 80));
-  let ip = host; if (!/^\d+\.\d+\.\d+\.\d+$/.test(host)) { if ((host === 'localhost') && 'pod' in from) ip = from.pod.status.podIP; else { const r = lookup(w, from, host); if ('err' in r || !r.ips.length) return { ok: false, code: 0, body: '', err: 'dns', text: 'err' in r && r.err === 'timeout' ? `Resolving timed out: ${host}` : `Could not resolve host: ${host}` }; ip = r.ips[w.t % r.ips.length]; } } else if (host === '127.0.0.1' && 'pod' in from) ip = from.pod.status.podIP;
+  let ip = host; if (!/^\d+\.\d+\.\d+\.\d+$/.test(host)) { if ((host === 'localhost') && 'pod' in from) ip = from.pod.status.podIP; else { const r = address(w, from, host); if ('err' in r || !r.ips.length) return { ok: false, code: 0, body: '', err: 'dns', text: 'err' in r && r.err === 'timeout' ? `Resolving timed out: ${host}` : `Could not resolve host: ${host}` }; ip = r.ips[w.t % r.ips.length]; } } else if (host === '127.0.0.1' && 'pod' in from) ip = from.pod.status.podIP;
   if (Object.values(OUTSIDE).includes(ip)) { const v = 'pod' in from ? evaluateTraffic(ipOnly(list(w, 'networkpolicies')), nsLabels(w), from.pod, fake(ip), port).allowed : true; return v ? { ok: true, code: 200, body: `<html><title>${host}</title></html>\n`, text: '', ip } : { ok: false, code: 0, body: '', err: 'timeout', text: `Failed to connect to ${host} port ${port}: ${WHY.timeout}`, ip }; }
   const e = connect(w, from, ip, port); if ('err' in e) return { ok: false, code: 0, body: '', err: e.err, text: `Failed to connect to ${host} port ${port}: ${WHY[e.err]}`, ip };
   if ('api' in e) return { ...apiAnswer(w, path, opt.auth), ip }; w.hits[e.pod.metadata.uid] = (w.hits[e.pod.metadata.uid] ?? 0) + 1;
@@ -78,7 +82,7 @@ export function http(w: World, from: From, url: string, opt: { host?: string; au
 }
 /** Is a TCP port open? For databases and `nc -z`. */
 export function tcp(w: World, from: From, host: string, port: number): { ok: boolean; err?: 'dns' | 'refused' | 'timeout'; pod?: any; slow?: boolean } {
-  let ip = host; if (!/^\d+\.\d+\.\d+\.\d+$/.test(host)) { const r = lookup(w, from, host); if ('err' in r || !r.ips.length) return { ok: false, err: 'dns', slow: 'err' in r && r.err === 'timeout' }; ip = r.ips[0]; }
+  let ip = host; if (!/^\d+\.\d+\.\d+\.\d+$/.test(host)) { const r = address(w, from, host); if ('err' in r || !r.ips.length) return { ok: false, err: 'dns', slow: 'err' in r && r.err === 'timeout' }; ip = r.ips[0]; }
   const e = connect(w, from, ip, port); return 'err' in e ? { ok: false, err: e.err } : { ok: true, pod: 'pod' in e ? e.pod : undefined };
 }
 // ── the Ingress controller and the Gateway: both are the traefik Pod

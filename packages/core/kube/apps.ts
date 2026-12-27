@@ -61,8 +61,10 @@ export const fullName = (image: string) => { const [first] = image.split('/'), r
 export type Plan = { serve: true } | { script: string } | { missing: string } | { done: true };
 const q = (a: string[]) => a.map((x) => `'${x.replaceAll("'", `'\\''`)}'`).join(' ');
 const SHELLS = ['sh', '/bin/sh', 'bash', '/bin/bash', 'ash', '/bin/ash'], TOOLS = ['sleep', 'echo', 'cat', 'ls', 'env', 'printenv', 'date', 'wget', 'curl', 'nslookup', 'nc', 'tail', 'true', 'false', 'id', 'hostname', 'touch', 'printf', 'grep', 'head', 'test', 'whoami'];
-export function planOf(c: any, app: App): Plan {
-  const own = c.command?.length ? c.command : [], args = c.args ?? []; let argv: string[] = [...own, ...args];
+/** $(NAME) in command and args is filled in by the kubelet; $$(NAME) is written as $(NAME), and an unknown name stays as it is. */
+const filled = (l: string[] | undefined, env: Record<string, string>) => (l ?? []).map((a) => a.replace(/\$\$|\$\(([^()]*)\)/g, (m, n) => (m === '$$' ? '$' : Object.hasOwn(env, n) ? env[n] : m)));
+export function planOf(c: any, app: App, env: Record<string, string> = {}): Plan {
+  const own = filled(c.command, env), args = filled(c.args, env); let argv: string[] = [...own, ...args];
   if (!own.length && app.name === 'stress' && args.length) return args[0] === 'stress' ? { serve: true } : { missing: args[0] }; // this image has a CMD and no ENTRYPOINT: args take its place
   if (!own.length && app.bin && !(app.shell && (SHELLS.includes(args[0]) || TOOLS.includes(args[0])))) return { serve: true };
   if (!argv.length) return { done: true }; const name = argv[0].split('/').pop()!; if (app.bin && (argv[0] === app.bin || name === app.bin.split('/').pop())) return { serve: true };

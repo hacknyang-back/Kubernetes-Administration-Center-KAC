@@ -135,7 +135,7 @@ async function policiesOf(names: string[]) {
  *  against one state is not carried out on another. Fields that the server and the controllers write (status, resourceVersion …) do not count. */
 const MARK = randomBytes(32);
 const markOf = (o: any) => createHmac('sha256', MARK).update(o ? JSON.stringify(stripForDiff(o)) : 'none').digest('hex').slice(0, 32);
-const changedSince = (target: string) => new HttpError(409, 'changed_since', `미리 본 뒤에 ${target}이(가) 클러스터에서 바뀌었습니다. 아무것도 보내지 않았습니다. 서버 검증을 다시 하고 달라진 내용을 확인하세요. (changed since the preview, nothing sent)`);
+const changedSince = (target: string, none = true) => new HttpError(409, 'changed_since', `미리 본 뒤에 ${target}이(가) 클러스터에서 바뀌었습니다. ${none ? '아무것도 보내지 않았습니다' : '이 문서는 보내지 않았습니다'}. 서버 검증을 다시 하고 달라진 내용을 확인하세요. (changed since the preview, ${none ? 'nothing sent' : 'this document was not sent'})`);
 /** Changes that arrived. A browser or a proxy may deliver one request again when a connection breaks; what a person asked for once happens once. */
 const arrived = new Set<string>();
 
@@ -401,11 +401,12 @@ export async function apiRoutes(app: FastifyInstance) {
           const patch = (x: any) => send({ method: 'PATCH', path, body: JSON.stringify(x), contentType: 'application/apply-patch+yaml', query: { fieldManager: FIELD_MANAGER, force: force ? 'true' : undefined, dryRun: dryRun ? 'All' : undefined } });
           let current: any, out: KubeResult;
           for (let tries = 1; ; tries++) {
-            current = await now(path); const held = Object.hasOwn(seen, target); if (held && markOf(current) !== seen[target]) throw changedSince(target);
+            current = await now(path); const held = Object.hasOwn(seen, target); if (held && markOf(current) !== seen[target]) throw changedSince(target, !results.some((x) => x.status === 'saved'));
             // with the version that was compared, the API server itself refuses when something changes in between. A controller that only wrote a status is not a reason to stop: look again
             try { out = await patch(held && current ? { ...o, metadata: { ...o.metadata, resourceVersion: current.metadata.resourceVersion } } : o); break; }
             catch (e: any) { if (!(held && current && tries < 5 && e.status === 409 && /object has been modified/.test(e.message))) throw e; }
           }
+          if (!dryRun && Object.hasOwn(seen, target)) seen[target] = markOf(out.data); // the same object may come again in this file: this change is not somebody else's
           const before = current ? YAML.stringify(stripForDiff(maskSecret({ ...current, kind: r.kind }))) : '';
           const after = YAML.stringify(stripForDiff(maskSecret({ ...out.data, kind: r.kind })));
           return { target, status: dryRun ? 'checked' : 'saved', ...(dryRun ? { seen: markOf(current) } : {}), created: !current, diff: lineDiff(before, after), warnings: out.warnings, object: maskSecret({ ...out.data, kind: r.kind }) };

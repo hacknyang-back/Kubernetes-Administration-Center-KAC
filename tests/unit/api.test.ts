@@ -123,6 +123,10 @@ describe('writes: read-only mode, dry-run, confirm, audit', () => {
   it('admin mode: apply, scale(0 needs confirm), restart, rollback, delete(confirm)', async () => {
     await post('/api/mode', { mode: 'admin' });
     expect((await post('/api/apply', { yaml: dep })).statusCode).toBe(200);
+    // the same object twice in one file: the second does not stop at what the first has changed
+    const same = ['1', '2'].map((n) => `apiVersion: v1\nkind: ConfigMap\nmetadata: { name: twice, namespace: kac-demo }\ndata: { n: "${n}" }\n`).join('---\n'), look = (await post('/api/apply', { yaml: same, dryRun: true })).json(), seen = Object.fromEntries(look.results.map((r: any) => [r.target, r.seen]));
+    expect((await post('/api/apply', { yaml: same, seen })).json().results.map((r: any) => r.status)).toEqual(['saved', 'saved']);
+    const late = await post('/api/apply', { yaml: same, seen }); expect(late.statusCode).toBe(409); expect(late.json().message).toContain('아무것도 보내지 않았습니다');
     expect((await get('/api/object?gvr=apps/v1/deployments&namespace=kac-demo&name=hello')).json().object.spec.replicas).toBe(1);
     const z = await post('/api/action/scale', { gvr: 'apps/v1/deployments', namespace: 'kac-demo', name: 'hello', replicas: 0 }); expect(z.statusCode).toBe(428);
     expect((await post('/api/action/scale', { gvr: 'apps/v1/deployments', namespace: 'kac-demo', name: 'hello', replicas: 3 })).json().kubectl.run[0]).toBe('kubectl scale deployment/hello --replicas=3 -n kac-demo');

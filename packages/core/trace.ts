@@ -54,15 +54,16 @@ export function tracePath(s: Record<string, any[]>, src: { namespace: string; na
   if (policy === 'Default' || (sp.spec?.hostNetwork && policy === 'ClusterFirst')) { // the kubelet gives it the resolv.conf of the node
     hops.push({ id: 'dns', title: 'DNS 질의', detail: `${ask} — 이 Pod는 노드의 DNS 설정을 씁니다(${policy === 'Default' ? 'dnsPolicy: Default' : 'hostNetwork인데 dnsPolicy가 ClusterFirstWithHostNet이 아님'}). 그래서 CoreDNS에 묻지 않고, Service 이름을 찾지 못합니다.`, source: 'derived', anchor: podKey(sp), ok: false }); return out('no-dns', [], null, portInfo);
   }
-  if (dnsPods.length && !dnsUp.length) { hops.push({ id: 'dns', title: 'DNS 질의', detail: `${ask} 를 물을 CoreDNS Pod ${dnsPods.length}개가 모두 Ready가 아닙니다. 이름을 찾지 못합니다.`, source: 'derived', anchor: podKey(dnsPods[0]), ok: false }); return out('no-dns', [], null, portInfo); }
-  if (dnsUp.length) {
+  if (policy !== 'None' && dnsPods.length && !dnsUp.length) { hops.push({ id: 'dns', title: 'DNS 질의', detail: `${ask} 를 물을 CoreDNS Pod ${dnsPods.length}개가 모두 Ready가 아닙니다. 이름을 찾지 못합니다.`, source: 'derived', anchor: podKey(dnsPods[0]), ok: false }); return out('no-dns', [], null, portInfo); }
+  if (policy === 'None') hops.push({ id: 'dns', title: 'DNS 질의', detail: `${ask} — 이 Pod는 클러스터의 DNS가 아니라 spec.dnsConfig에 적힌 서버(${(sp.spec?.dnsConfig?.nameservers ?? []).join(', ') || '없음'})에 묻습니다(dnsPolicy: None). 그 서버가 Service 이름을 아는지는 여기서 알 수 없습니다.`, source: 'derived', anchor: podKey(sp), ok: null });
+  else if (dnsUp.length) {
     const said = dnsUp.map((p) => judge(sp, p, 53, 'UDP')), no = said.filter((v) => v && !v.allowed).length, dnsPod = dnsUp[Math.max(0, said.findIndex((v) => v?.allowed))]; dnsUnread = said.some((v) => !v); dnsPartly = no > 0 && no < said.length;
     const more = no === said.length ? ' 출발 Pod의 Egress NetworkPolicy가 UDP 53을 허용하지 않거나 CoreDNS 쪽 Ingress 정책이 막아 DNS가 막힙니다. Egress 정책을 쓸 때는 kube-dns로 가는 UDP/TCP 53을 따로 허용해야 합니다.' : dnsPartly ? ` CoreDNS Pod ${said.length}개 가운데 ${no}개로 가는 길은 NetworkPolicy가 막습니다. 어느 쪽에 물을지는 그때그때 달라, 이름 찾기가 가끔 실패하거나 늦습니다.` : '';
     hops.push({ id: 'dns', title: 'DNS 질의', detail: `${ask} 를 kube-dns(${dnsSvc!.spec.clusterIP}) → CoreDNS Pod ${dnsPod.metadata.name}에 묻습니다.${more}${dnsUnread ? ` ${polKnown ? HOST_UNSURE : POL_UNREAD}` : ''}`, source: 'derived', anchor: podKey(dnsPod), ok: no ? false : dnsUnread ? null : true });
     if (no === said.length) return out('dns-blocked', [], null, portInfo);
   } else hops.push({ id: 'dns', title: 'DNS 질의', detail: `${fqdn} — kube-dns Service 또는 CoreDNS Pod를 찾지 못해 경로를 확인할 수 없습니다.`, source: 'derived', anchor: podKey(sp), ok: null });
-  // CoreDNS was not seen and an Egress policy selects the source: the name lookup may be blocked, so "reachable" would be a guess
-  const dnsUnsure = dnsUnread || (!dnsUp.length && !!judge(sp, sp, undefined, 'TCP')?.egress.isolated);
+  // CoreDNS was not seen, or is not the one that is asked: whether the name is found is not known, so "reachable" would be a guess
+  const dnsUnsure = dnsUnread || !dnsUp.length || policy === 'None', leaving = !!judge(sp, sp, undefined, 'TCP')?.egress.isolated;
 
   const type = svc.spec?.type ?? 'ClusterIP';
   if (type === 'ExternalName') { hops.push({ id: 'answer', title: 'DNS 응답: CNAME', detail: `${fqdn} → ${svc.spec.externalName}. 클러스터 밖 이름이므로 kube-proxy를 거치지 않습니다.`, source: 'observed', anchor: podKey(sp), ok: true }); return out(dnsUnsure ? 'unknown' : 'external-name', [], null, portInfo); }
@@ -101,7 +102,7 @@ export function tracePath(s: Record<string, any[]>, src: { namespace: string; na
   const declared = (dp?.spec?.containers ?? []).some((c: any) => (c.ports ?? []).some((p: any) => p.containerPort === pick.targetPort)), meant = headless && port && dp ? resolveTargetPort(port.targetPort, dp, port.port, proto) : pick.targetPort, astray = meant !== pick.targetPort;
   hops.push({ id: 'arrive', title: '대상 Pod 도착', detail: `${pick.pod} ${pick.ip}:${pick.targetPort ?? '?'}${!headless && port && typeof port.targetPort === 'string' ? ` (targetPort 이름 "${port.targetPort}" → ${pick.targetPort})` : ''}. ${astray ? `Headless Service는 포트를 바꾸지 않습니다. targetPort(${port!.targetPort})가 아니라 요청한 ${port!.port} 포트로 바로 가므로, 앱이 ${port!.port}에서 듣지 않으면 거부됩니다. ` : ''}${declared ? '컨테이너가 이 포트를 선언했습니다.' : 'containerPort 선언에는 없습니다(선언 없이도 listen할 수 있으므로 앱 설정 확인 필요).'}`, source: 'observed', anchor: `pod:${pick.namespace}/${pick.pod}`, ok: astray ? null : true });
   if (partly || dnsPartly) return out('partly-denied', endpoints, pick.pod, portInfo);
-  return out(polKnown && !dnsUnsure && !astray && ready.every((e) => e.verdict || !pods.some((p) => p.metadata.namespace === e.namespace && p.metadata.name === e.pod)) ? 'ok' : 'unknown', endpoints, pick.pod, portInfo);
+  return out(polKnown && !dnsUnsure && !astray && ready.every((e) => e.verdict || (!leaving && !pods.some((p) => p.metadata.namespace === e.namespace && p.metadata.name === e.pod))) ? 'ok' : 'unknown', endpoints, pick.pod, portInfo);
 }
 
 /** Which role a Pod plays in the cluster picture (derived from labels/names/namespace). */
