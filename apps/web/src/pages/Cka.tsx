@@ -3,6 +3,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ClipboardCheck, Clock, Flag, RotateCcw } from 'lucide-react';
 import { DOMAINS, EXAMS, PASS, PROBLEMS, mark, paper, problemOf, startProblem, total, type Domain, type ExamKind, type Mark, type Problem } from '../../../../packages/core/cka.ts';
 import { benchAct, benchTick, type Bench as BenchState, type BenchAct } from '../../../../packages/core/kube/bench.ts';
+import { copy } from '../../../../packages/core/kube/world.ts';
 import { pass } from '../../../../packages/core/kube/boot.ts';
 import { LESSON_TITLES } from '../../../../packages/core/lesson-links.ts';
 import { clearState, keepBest, loadState, logEv, markDone, readBest, readSaved, savedIds, saveState, writeSaved } from '../lib/progress.ts';
@@ -16,7 +17,7 @@ const LEARN: Record<Domain, string[]> = { storage: ['storage', 'snapshot'], trou
 const better = (a: string, b: string) => +a > +b, pct = (n: number) => Math.round(n * 100), clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const Say = ({ children }: { children: string }) => <>{children.split(/(`[^`]+`)/).map((x, i) => <Fragment key={i}>{x.startsWith('`') ? <code>{x.slice(1, -1)}</code> : x}</Fragment>)}</>;
 /** Marked as it will be a little later: a Pod that is just starting counts, one that is about to fall over does not. */
-function judge(p: Problem, b: BenchState): Mark { const w = structuredClone(b.w); pass(w, SETTLE); return mark(p, w); }
+function judge(p: Problem, b: BenchState): Mark { const w = copy(b.w); pass(w, SETTLE); return mark(p, w); }
 
 export function CkaRoom({ path }: { path: string[] }) {
   if (path[0] === 'exam') return <ExamRoom />;

@@ -2,7 +2,7 @@
 import { createWorld, second, type Scene } from './boot.ts';
 import { enter, prompt, save } from './desk.ts';
 import type { Doc } from './sh.ts';
-import type { World } from './world.ts';
+import { copy, type World } from './world.ts';
 
 export type Line = { k: 'in' | 'out' | 'note'; text: string; at?: string };
 export type Bench = { w: World; log: Line[]; edit: Doc | null; /** commands typed, newest last */ typed: string[]; missing: string[] };
@@ -15,7 +15,7 @@ export function benchAct(prev: Bench, a: BenchAct): Bench {
   try { return act(prev, a); } catch (e) { return { ...prev, log: [...prev.log, ...(a.type === 'cmd' ? [{ k: 'in' as const, text: a.line.slice(0, LONG), at: prompt(prev.w) }] : []), { k: 'note' as const, text: `[연습장] 처리하지 못했습니다. 아무것도 바꾸지 않았습니다. (${String((e as Error)?.message ?? e).slice(0, 200)})\n` }].slice(-KEEP), ...(a.type === 'cmd' ? { typed: [...prev.typed, a.line.slice(0, LONG)].slice(-KEEP) } : {}) }; }
 }
 function act(prev: Bench, a: BenchAct): Bench {
-  const b: Bench = { ...prev, w: structuredClone(prev.w) }, add = (...l: Line[]) => { b.log = [...b.log, ...l.filter((x) => x.text || x.k === 'in')].slice(-KEEP); };
+  const b: Bench = { ...prev, w: copy(prev.w) }, add = (...l: Line[]) => { b.log = [...b.log, ...l.filter((x) => x.text || x.k === 'in')].slice(-KEEP); };
   if (a.type === 'cmd') {
     const at = prompt(b.w), r = enter(b.w, a.line); b.typed = [...b.typed, a.line].slice(-KEEP); b.missing = [...b.missing, ...r.missing].slice(-KEEP);
     if (r.clear) b.log = []; else add({ k: 'in', text: a.line, at }, { k: 'out', text: r.out.length > LONG ? `${r.out.slice(0, LONG)}\n[연습장] 출력이 길어 여기까지만 보입니다.\n` : r.out });
@@ -27,7 +27,7 @@ function act(prev: Bench, a: BenchAct): Bench {
   return b;
 }
 export const benchTick = (prev: Bench): Bench => {
-  const w = structuredClone(prev.w); try { second(w); return { ...prev, w }; }
+  const w = copy(prev.w); try { second(w); return { ...prev, w }; }
   catch (e) { const text = `[연습장] 시간이 멈췄습니다. 마지막에 만든 것을 지우거나 처음부터 다시 해 주세요. (${String((e as Error)?.message ?? e).slice(0, 200)})\n`; return prev.log.at(-1)?.text === text ? prev : { ...prev, log: [...prev.log, { k: 'note' as const, text }].slice(-KEEP) }; }
 };
 

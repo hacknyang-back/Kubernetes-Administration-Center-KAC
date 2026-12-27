@@ -269,6 +269,8 @@ export function create(w: World, input: any, opt: By = {}): any {
   if (o.kind === 'CustomResourceDefinition') { setCond(w, o, 'NamesAccepted', true, 'NoConflicts'); setCond(w, o, 'Established', true, 'InitialNamesAccepted'); }
   return o;
 }
+/** A copy of plain values. The practice cluster is nothing else, and structuredClone costs about three times as much for it. */
+export function copy<T>(x: T): T { if (typeof x !== 'object' || x === null) return x; if (Array.isArray(x)) { const l = new Array(x.length); for (let i = 0; i < x.length; i++) l[i] = copy(x[i]); return l as T; } const o: any = {}; for (const k in x) o[k] = copy(x[k]); return o; }
 const same = (a: unknown, b: unknown) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 const sorted = (x: any): any => (Array.isArray(x) ? x.map(sorted) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sorted(x[k])])) : x);
 const FROZEN: Record<string, [string, (o: any) => unknown][]> = {

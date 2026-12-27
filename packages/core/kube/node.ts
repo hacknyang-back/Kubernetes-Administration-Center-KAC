@@ -1,7 +1,7 @@
 // The kubelet of each node: static Pods, volumes, images, containers one after the other, probes, restarts, and what it reports about its Pods.
 import YAML from 'yaml';
 import { parseQuantity } from '../podstatus.ts';
-import { at, ApiErr, cond, create, CP, drop, get, hash, list, say, secondsOf, setCond, touch, apiUp, sumOf, type CR, type World } from './world.ts';
+import { at, ApiErr, cond, copy, create, CP, drop, get, hash, list, say, secondsOf, setCond, touch, apiUp, sumOf, type CR, type World } from './world.ts';
 import { appOf, ctxOf, exec, fullName, inside, listening, planOf, portOf, respond, trim, userOf, type Ctx } from './apps.ts';
 import { claimOf, fieldOf, secretText } from './files.ts';
 import { compile, start, step, Unsupported } from './sh.ts';
@@ -11,7 +11,7 @@ import { nodeFits, resourcesOf } from './control.ts';
 const PULL = 2, BACKOFF = [5, 10, 20, 40]; // real: 10 s, doubled up to 5 minutes
 const fresh = (t: number): CR => ({ st: 'wait', why: 'ContainerCreating', at: t, n: 0, until: 0, started: false, ready: false, ok: 0, bad: 0, live: 0, env: {}, sub: {}, files: {}, log: [], prev: null, mem: 0, cpu: 0 });
 const parsed = new Map<string, any>(); // the same files are read every second
-const yaml = (t: string) => { if (!parsed.has(t)) { if (parsed.size > 60) parsed.clear(); parsed.set(t, YAML.parse(t)); } return structuredClone(parsed.get(t)); };
+const yaml = (t: string) => { if (!parsed.has(t)) { if (parsed.size > 60) parsed.clear(); parsed.set(t, YAML.parse(t)); } return copy(parsed.get(t)); };
 const mib = (q: any) => parseQuantity(q) / 2 ** 20;
 export const all = (pod: any) => [...(pod.spec.initContainers ?? []).map((c: any) => ({ c, init: true, side: c.restartPolicy === 'Always' })), ...pod.spec.containers.map((c: any) => ({ c, init: false, side: false }))];
 
@@ -109,7 +109,7 @@ function live(w: World, pod: any, c: any, cr: CR) {
 }
 /** What kubectl shows of the containers. */
 function report(w: World, pod: any) {
-  const rt = w.rt[pod.metadata.uid] ?? {}, st = structuredClone(pod.status ?? {}), had = JSON.stringify(st); const one = ({ c }: any) => { const cr = rt[c.name] ?? { ...fresh(w.t), why: 'PodInitializing' }; const term = (l: any) => ({ terminated: { exitCode: l.code, reason: l.why, startedAt: at(l.from), finishedAt: at(l.at), ...(l.msg ? { message: l.msg } : {}) } });
+  const rt = w.rt[pod.metadata.uid] ?? {}, st = copy(pod.status ?? {}), had = JSON.stringify(st); const one = ({ c }: any) => { const cr = rt[c.name] ?? { ...fresh(w.t), why: 'PodInitializing' }; const term = (l: any) => ({ terminated: { exitCode: l.code, reason: l.why, startedAt: at(l.from), finishedAt: at(l.at), ...(l.msg ? { message: l.msg } : {}) } });
     return { name: c.name, image: c.image, ready: (pod.spec.initContainers ?? []).includes(c) && c.restartPolicy !== 'Always' ? cr.st === 'done' && cr.code === 0 : cr.ready, started: cr.st === 'run' && cr.started, restartCount: cr.n, state: cr.st === 'run' ? { running: { startedAt: at(cr.at) } } : cr.st === 'done' ? term(cr.last) : { waiting: { reason: cr.why, ...(cr.msg ? { message: cr.msg } : {}) } }, ...(cr.last && cr.st !== 'done' ? { lastState: term(cr.last) } : { lastState: {} }), ...(cr.st === 'run' ? { containerID: `containerd://${hash([pod.metadata.uid, c.name, cr.n])}` } : {}) }; };
   const l = all(pod), inits = l.filter((y) => y.init), apps = l.filter((y) => !y.init); if (inits.length) st.initContainerStatuses = inits.map(one); st.containerStatuses = apps.map(one);
   const ini = inits.every(({ c, side }) => (side ? (rt[c.name]?.started && rt[c.name]?.st === 'run') || apps.some((a) => rt[a.c.name]?.last || rt[a.c.name]?.st === 'run') : rt[c.name]?.st === 'done' && rt[c.name].code === 0)); const crs = apps.map(({ c }) => rt[c.name]), policy = pod.spec.restartPolicy;
