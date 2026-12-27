@@ -24,10 +24,11 @@ export function reviewGroups(user: string, typed: string[]) {
   return [...new Set([...typed, ...(sa ? saIdentity(sa[1], sa[2]).groups : [user === 'system:anonymous' ? 'system:unauthenticated' : 'system:authenticated'])])];
 }
 
-function subjectMatches(s: any, user: string, groups: string[]) {
+/** `home`: the namespace of the RoleBinding. A ServiceAccount written without a namespace is the one of that namespace. */
+function subjectMatches(s: any, user: string, groups: string[], home?: string) {
   if (s.kind === 'User') return s.name === user;
   if (s.kind === 'Group') return groups.includes(s.name);
-  if (s.kind === 'ServiceAccount') return user === `system:serviceaccount:${s.namespace}:${s.name}`;
+  if (s.kind === 'ServiceAccount') return !!(s.namespace || home) && user === `system:serviceaccount:${s.namespace || home}:${s.name}`;
   return false;
 }
 const has = (list: string[] | undefined, v: string) => (list ?? []).includes('*') || (list ?? []).includes(v);
@@ -54,7 +55,7 @@ export function authorize(o: RbacObjects, r: Request): Decision {
   }
   // a RoleBinding only grants inside its own namespace — never cluster-scoped resources
   if (r.namespace) for (const b of o.rolebindings.filter((x) => x.metadata.namespace === r.namespace)) {
-    if (!(b.subjects ?? []).some((s: any) => subjectMatches(s, r.user, groups))) continue;
+    if (!(b.subjects ?? []).some((s: any) => subjectMatches(s, r.user, groups, b.metadata.namespace))) continue;
     for (const rule of roleRules(b.roleRef, b.metadata.namespace) ?? []) if (ruleMatches(rule, r)) grants.push({ binding: b.metadata.name, bindingKind: 'RoleBinding', role: b.roleRef.name, roleKind: b.roleRef.kind, rule, scope: `네임스페이스 ${b.metadata.namespace}` });
   }
   if (grants.length) return { allowed: true, grants, reason: `${grants[0].bindingKind} ${grants[0].binding} → ${grants[0].roleKind} ${grants[0].role}` };

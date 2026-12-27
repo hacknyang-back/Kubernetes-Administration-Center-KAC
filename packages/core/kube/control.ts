@@ -1,5 +1,6 @@
 // The controllers of kube-controller-manager and the scheduler, each as one pass per tick. They only compare what is wanted with what is there.
 import { matchSelector } from '../selector.ts';
+import { namedPort } from '../netpol.ts';
 import { parseQuantity } from '../podstatus.ts';
 import { at, ApiErr, apiUp, BASE, cond, create, drop, get, hash, list, ownedBy, owner, quotaUsed, amount, refTo, remove, say, secondsOf, setCond, sumOf, touch, up, type World } from './world.ts';
 import { appOf } from './apps.ts';
@@ -96,13 +97,15 @@ function cronjobs(w: World) {
     try { const j = jobFrom(w, c, `${c.metadata.name}-${Math.floor((BASE / 1000 + w.t) / 60)}`); say(w, 'Normal', 'SuccessfulCreate', c, `Created job ${j.metadata.name}`, 'cronjob-controller'); c.status.lastScheduleTime = at(w.t); } catch (e) { if (!(e instanceof ApiErr)) throw e; say(w, 'Warning', 'FailedCreate', c, `Error creating job: ${e.message}`, 'cronjob-controller'); }
   }
 }
-function endpoints(w: World) {
+export function endpoints(w: World) {
   for (const s of list(w, 'services')) {
     if (!s.spec.selector || s.spec.type === 'ExternalName') continue; const ns = s.metadata.namespace, pods = list(w, 'pods', ns).filter((p) => p.status?.podIP && !over(p) && Object.entries(s.spec.selector).every(([k, v]) => p.metadata.labels?.[k] === v));
     const eps = pods.map((p) => { const ok = isReady(p); return { addresses: [p.status.podIP], conditions: { ready: ok || !!s.spec.publishNotReadyAddresses, serving: cond(p, 'Ready')?.status === 'True', terminating: !!p.metadata.deletionTimestamp }, nodeName: p.spec.nodeName, targetRef: { kind: 'Pod', name: p.metadata.name, namespace: ns, uid: p.metadata.uid } }; });
-    const num = (tp: any, port: number) => (typeof tp === 'number' ? tp : pods.flatMap((p) => p.spec.containers.flatMap((c: any) => c.ports ?? [])).find((x: any) => x.name === tp)?.containerPort ?? (tp === undefined ? port : null)); const ports = (s.spec.ports ?? []).map((p: any) => ({ name: p.name ?? '', port: num(p.targetPort, p.port), protocol: p.protocol })).filter((p: any) => p.port !== null);
-    let e = list(w, 'endpointslices', ns).find((x) => owner(x)?.uid === s.metadata.uid); if (!e) e = create(w, { apiVersion: 'discovery.k8s.io/v1', kind: 'EndpointSlice', metadata: { generateName: `${s.metadata.name}-`, namespace: ns, labels: { 'kubernetes.io/service-name': s.metadata.name, 'endpointslice.kubernetes.io/managed-by': 'endpointslice-controller.k8s.io' }, ownerReferences: [refTo(s)] }, addressType: 'IPv4', endpoints: [], ports: [] }, { by: 'ctl' });
-    const next = ports.length || !(s.spec.ports ?? []).length ? eps : []; if (JSON.stringify([e.endpoints, e.ports]) !== JSON.stringify([next, ports])) { e.endpoints = next; e.ports = ports; touch(w, e); }
+    // Pods whose ports come out the same share a slice; a Pod that lacks the named port is listed without a port, and gets no traffic for it
+    const groups = new Map<string, any[]>(); pods.forEach((p, i) => { const ports = (s.spec.ports ?? []).map((x: any) => ({ name: x.name ?? '', port: typeof x.targetPort === 'string' ? namedPort(p, x.targetPort, x.protocol) : x.targetPort ?? x.port, protocol: x.protocol })).filter((x: any) => x.port !== undefined), k = JSON.stringify(ports); groups.set(k, [...(groups.get(k) ?? []), eps[i]]); }); if (!groups.size) groups.set('[]', []);
+    const have = list(w, 'endpointslices', ns).filter((x) => owner(x)?.uid === s.metadata.uid), left = new Set(have), want = [...groups].map(([k, l]) => ({ ports: JSON.parse(k), l, e: have.find((x) => JSON.stringify(x.ports) === k) })); for (const x of want) if (x.e) left.delete(x.e);
+    for (const x of want) { let e = x.e; if (!e) { e = [...left][0]; if (e) left.delete(e); } if (!e) e = create(w, { apiVersion: 'discovery.k8s.io/v1', kind: 'EndpointSlice', metadata: { generateName: `${s.metadata.name}-`, namespace: ns, labels: { 'kubernetes.io/service-name': s.metadata.name, 'endpointslice.kubernetes.io/managed-by': 'endpointslice-controller.k8s.io' }, ownerReferences: [refTo(s)] }, addressType: 'IPv4', endpoints: [], ports: [] }, { by: 'ctl' }); if (JSON.stringify([e.endpoints, e.ports]) !== JSON.stringify([x.l, x.ports])) { e.endpoints = x.l; e.ports = x.ports; touch(w, e); } }
+    for (const e of left) drop(w, 'endpointslices', e);
   }
 }
 function volumes(w: World) {

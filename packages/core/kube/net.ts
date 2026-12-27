@@ -45,12 +45,15 @@ function toPod(w: World, from: From, pod: any, port: number, proto = 'TCP'): End
   const all = list(w, 'networkpolicies'), v = 'pod' in from ? (from.pod === pod ? true : evaluateTraffic(all, nsLabels(w), from.pod, pod, port, proto).allowed) : 'outside' in from ? evaluateTraffic(ipOnly(all), nsLabels(w), fake('203.0.113.9'), pod, port, proto).allowed : true;
   if (!v || !get(w, 'nodes', null, pod.spec.nodeName) || !w.hosts[pod.spec.nodeName]?.runtime) return { err: 'timeout' }; return listening(w, pod, port) ? { pod, port } : { err: 'refused' };
 }
-const portNumber = (tp: any, pod: any, port: number): number | null => (tp === undefined ? port : typeof tp === 'number' ? tp : /^\d+$/.test(tp) ? +tp : ([...(pod.spec.containers ?? []), ...(pod.spec.initContainers ?? [])].flatMap((c: any) => c.ports ?? []).find((p: any) => p.name === tp)?.containerPort ?? null));
+/** Endpoints that kube-proxy on this node would use for a port: ready ones, else those that are ending but still answer. `elsewhere`: only other nodes have one, and the Service says Local. */
+function usable(w: World, from: From, svc: any, sp: any): { to: { ip: string; port: number }[]; elsewhere: boolean } {
+  const all = slicesOf(w, svc).flatMap((s) => { const port = (s.ports ?? []).find((p: any) => (p.name ?? '') === (sp.name ?? '') && (p.protocol ?? 'TCP') === (sp.protocol ?? 'TCP'))?.port; return port === undefined ? [] : (s.endpoints ?? []).map((e: any) => ({ ip: e.addresses[0], port, node: e.nodeName, ready: e.conditions?.ready !== false, ending: !!e.conditions?.terminating && e.conditions?.serving !== false })); }), pick = (l: typeof all) => (l.some((e) => e.ready) ? l.filter((e) => e.ready) : l.filter((e) => e.ending));
+  const node = 'pod' in from ? from.pod.spec.nodeName : 'node' in from ? from.node : null, near = node && svc.spec.internalTrafficPolicy === 'Local' ? all.filter((e) => e.node === node) : all, to = pick(near); return { to, elsewhere: !to.length && pick(all).length > 0 };
+}
 function toService(w: World, from: From, svc: any, sp: any): End {
-  if (!proxied(w, from)) return { err: 'timeout' }; const eps = slicesOf(w, svc).flatMap((s) => (s.endpoints ?? []).filter((e: any) => e.conditions?.ready !== false).map((e: any) => ({ e, s }))); if (!eps.length) return { err: 'refused' };
-  if (svc.metadata.namespace === 'default' && svc.metadata.name === 'kubernetes') return api(w, from);
-  const { e, s } = eps[(w.hits[`rr:${svc.metadata.uid}`] = (w.hits[`rr:${svc.metadata.uid}`] ?? -1) + 1) % eps.length], pod = list(w, 'pods').find((p) => p.status?.podIP === e.addresses[0]); if (!pod) return { err: 'timeout' };
-  const n = portNumber(sp.targetPort, pod, sp.port) ?? s.ports?.[0]?.port; return n ? toPod(w, from, pod, n, sp.protocol) : { err: 'refused' };
+  if (!proxied(w, from)) return { err: 'timeout' }; if (svc.metadata.namespace === 'default' && svc.metadata.name === 'kubernetes') return api(w, from);
+  const { to, elsewhere } = usable(w, from, svc, sp); if (!to.length) return { err: elsewhere ? 'timeout' : 'refused' };
+  const e = to[(w.hits[`rr:${svc.metadata.uid}`] = (w.hits[`rr:${svc.metadata.uid}`] ?? -1) + 1) % to.length], pod = list(w, 'pods').find((p) => p.status?.podIP === e.ip); return pod ? toPod(w, from, pod, e.port, sp.protocol) : { err: 'timeout' };
 }
 export function connect(w: World, from: From, ip: string, port: number): End {
   for (const s of list(w, 'services')) {

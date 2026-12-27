@@ -76,7 +76,7 @@ export function MapPage({ q, tracing = false }: { q: URLSearchParams; tracing?: 
               <div className="row" style={{ marginTop: 6 }}><button className="btn primary sm" disabled={!src || !svc} onClick={() => runTrace()}><Play />따라가기</button>{trace && <button className="btn sm" onClick={() => setHop(0)}><RotateCcw />다시</button>}</div>
               <ErrorBox error={terr} what="경로 계산" />
               {trace && <>
-                <div className={`alert ${trace.result === 'ok' ? 'ok' : 'warn'}`} style={{ marginTop: 8 }}><div className="small"><b>{({ ok: '도달 가능 (스펙 기준)', 'no-endpoints': 'Ready 엔드포인트 없음', 'policy-denied': 'NetworkPolicy가 차단', 'dns-blocked': 'DNS 질의가 차단됨', 'external-name': '외부 이름(CNAME)', 'not-found': '대상 없음', unknown: Object.keys(data.unavailable ?? {}).length ? '미확인 (unknown) — 읽지 못한 목록이 있음' : '미확인 (unknown) — 확인하지 못한 단계가 있음' } as any)[trace.result]}</b></div></div>
+                <div className={`alert ${trace.result === 'ok' ? 'ok' : 'warn'}`} style={{ marginTop: 8 }}><div className="small"><b>{({ ok: '도달 가능 (스펙 기준)', 'no-endpoints': 'Ready 엔드포인트 없음', 'policy-denied': 'NetworkPolicy가 차단', 'partly-denied': '일부만 도달 — 어떤 때는 막힘', 'dns-blocked': 'DNS 질의가 차단됨', 'no-dns': '이름을 찾을 수 없음 (DNS)', 'external-name': '외부 이름(CNAME)', 'not-found': '대상 없음', unknown: Object.keys(data.unavailable ?? {}).length ? '미확인 (unknown) — 읽지 못한 목록이 있음' : '미확인 (unknown) — 확인하지 못한 단계가 있음' } as any)[trace.result]}</b></div></div>
                 <ol className="hops">{trace.hops.map((h: any, i: number) => <li key={h.id} className={`${i === hop ? 'cur' : ''} ${i > hop ? 'future' : ''} ${h.ok === false ? 'bad' : ''}`} onClick={() => setHop(i)}><div className="row"><b>{i + 1}. {h.title}</b><Src s={h.source} /></div><div className="small">{h.detail}</div></li>)}</ol>
                 {trace.endpoints?.length > 1 && <div className="small">다른 엔드포인트로: {trace.endpoints.filter((e: any) => e.ready).map((e: any) => <button key={e.pod} className={`chip ${e.pod === trace.chosen ? 'on' : ''}`} onClick={() => runTrace(e.pod)}>{short(e.pod)}{e.sameNode ? ' (같은 노드)' : ''}{e.verdict && !e.verdict.allowed ? ' ⛔' : ''}</button>)}</div>}
                 <div className="small muted" style={{ marginTop: 6 }}>패킷 캡처가 아니라 실제 객체(EndpointSlice, NetworkPolicy, kube-proxy 설정)로 계산한 경로입니다. CNI가 NetworkPolicy를 적용하지 않으면 차단되지 않을 수 있습니다.</div>
@@ -136,7 +136,7 @@ function Measure({ src, svc, port, predicted }: { src: string; svc: string; port
       <ErrorBox error={err} what="연결 검사" />
       {r && <div className={`alert ${r.result === 'open' ? 'ok' : r.result === 'closed' ? 'err' : 'warn'}`}><div className="small">
         <b>{({ open: '실측: 연결됨', closed: '실측: 연결 실패', 'no-tool': '실측 불가: 검사 도구 없음', 'exec-failed': '실측 불가: 실행 실패' } as any)[r.result]}</b> ({r.tool ?? '—'}, {r.ms}ms)
-        {(r.result === 'open' || r.result === 'closed') && <div>{predicted === 'unknown' ? '예측이 미확인이라 비교하지 않습니다.' : agree ? '스펙 기준 예측과 일치합니다.' : '스펙 기준 예측과 다릅니다 — CNI가 정책을 적용하지 않거나(예측보다 열림), 대상이 포트에서 듣지 않거나 노드·CNI 문제(예측보다 닫힘)일 수 있습니다.'}</div>}
+        {(r.result === 'open' || r.result === 'closed') && <div>{predicted === 'unknown' ? '예측이 미확인이라 비교하지 않습니다.' : predicted === 'partly-denied' ? '일부만 닿는다는 예측이라 한 번 재서는 비교할 수 없습니다. 도착지에 따라 결과가 바뀝니다.' : agree ? '스펙 기준 예측과 일치합니다.' : '스펙 기준 예측과 다릅니다 — CNI가 정책을 적용하지 않거나(예측보다 열림), 대상이 포트에서 듣지 않거나 노드·CNI 문제(예측보다 닫힘)일 수 있습니다.'}</div>}
         {r.detail && <div className="muted">{r.detail}</div>}
       </div></div>}
     </div>

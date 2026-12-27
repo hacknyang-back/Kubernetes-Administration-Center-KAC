@@ -24,7 +24,7 @@ export const plain = (t: string) => IGNORED.reduce((s, [, re, to]) => s.replace(
 
 export function practice(ns: string, workers = 2): Ground {
   const w = createWorld({ workers, seed: 7, settle: 20 }); w.cwd = '/home/student'; const run = (line: string): Said => { const r = enter(w, line); if (r.missing.length) return { line, rc: r.rc, text: `UNSUPPORTED ${r.missing.join(', ')}\n${r.out}` }; second(w); return { line, rc: r.rc, text: r.out }; };
-  return common(ns, false, run, (what, n) => structuredClone((w.s[what] ?? []).filter((o: any) => n === undefined || o.metadata.namespace === n)), (n) => { for (let i = 0; i < n; i++) second(w); }, 1);
+  return common(ns, false, run, (what, n) => structuredClone(((what === 'events' ? w.events : w.s[what]) ?? []).filter((o: any) => n === undefined || o.metadata.namespace === n)), (n) => { for (let i = 0; i < n; i++) second(w); }, 1);
 }
 /** Only the cluster that up.sh has just made on a GitHub machine. Anything else is somebody's. */
 export function onlyKind() { const at = spawnSync('kubectl', ['config', 'current-context'], { encoding: 'utf8' }).stdout?.trim() ?? 'no kubectl'; if (process.env.GITHUB_ACTIONS !== 'true' || at !== 'kind-kac') throw new Error(`refusing: the real ground is only the kind cluster of GitHub Actions, and this is "${at}"`); }

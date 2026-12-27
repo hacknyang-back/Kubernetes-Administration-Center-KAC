@@ -98,14 +98,17 @@ export function passes(n: Net, from: O, to: O, port: number, protocol: string): 
   };
   return side(from, to, 'Egress') && side(to, from, 'Ingress');
 }
-/** The Pods behind a Service and the port each is asked on. `null`: this Pod has no such port, so it is no endpoint for it. */
-export function behind(n: Net, svc: O, sp: O): { pod: O; port: number }[] {
-  if (!svc.spec.selector || !Object.keys(svc.spec.selector).length) return [];
-  return n.pods.filter((p) => p.metadata.namespace === svc.metadata.namespace && !p.metadata.deletionTimestamp && p.status.phase === 'Running' && p.status.conditions.some((c: O) => c.type === 'Ready' && c.status === 'True') && chooses({ matchLabels: svc.spec.selector }, labelsOf(p)))
-    .map((pod) => ({ pod, port: typeof sp.targetPort === 'string' ? portNamed(pod, sp.targetPort, sp.protocol ?? 'TCP') : sp.targetPort ?? sp.port })).filter((x) => x.port !== undefined);
+const ready = (p: O) => p.status.phase === 'Running' && p.status.conditions.some((c: O) => c.type === 'Ready' && c.status === 'True');
+/** The Pods behind a Service and the port each is asked on. A Pod without the named port gets nothing. When none is ready, kube-proxy takes those that are ending but still answer. A headless Service only hands out addresses: the port stays as it was asked. */
+export function behind(n: Net, svc: O, sp: O, node?: string): { pod: O; port: number }[] {
+  const headless = svc.spec.clusterIP === 'None', all = n.pods.filter((p) => p.metadata.namespace === svc.metadata.namespace && chooses({ matchLabels: svc.spec.selector }, labelsOf(p)) && ready(p) && (headless || svc.spec.internalTrafficPolicy !== 'Local' || !node || p.spec.nodeName === node))
+    .map((pod) => ({ pod, port: headless ? sp.port : typeof sp.targetPort === 'string' ? portNamed(pod, sp.targetPort, sp.protocol ?? 'TCP') : sp.targetPort ?? sp.port })).filter((x) => x.port !== undefined);
+  const staying = all.filter((x) => !x.pod.metadata.deletionTimestamp); return staying.length || headless ? staying : all;
 }
-/** none: nobody behind it. all / some / nobody: how many of those behind it can be reached; kube-proxy picks any of them. */
-export function reaches(n: Net, from: O, svc: O, sp: O): { result: 'none' | 'all' | 'some' | 'nobody'; to: string[]; not: string[] } {
-  const ends = behind(n, svc, sp), headless = svc.spec.clusterIP === 'None', ok = (e: { pod: O; port: number }) => passes(n, from, e.pod, headless ? sp.port : e.port, sp.protocol ?? 'TCP'), to = ends.filter(ok).map((e) => e.pod.metadata.name).sort(), not = ends.filter((e) => !ok(e)).map((e) => e.pod.metadata.name).sort();
-  return { result: !ends.length ? 'none' : !not.length ? 'all' : to.length ? 'some' : 'nobody', to, not };
+export type Reach = { result: 'no name' | 'name blocked' | 'nobody there' | 'all' | 'some' | 'blocked'; to: string[]; not: string[] };
+/** First the name is asked from CoreDNS, then the request goes to any one of the Pods behind the Service. "all" only when no choice on the way can end it. */
+export function reaches(n: Net, from: O, svc: O, sp: O): Reach {
+  const dns = n.pods.filter((p) => p.metadata.namespace === 'kube-system' && labelsOf(p)['k8s-app'] === 'kube-dns' && ready(p)), asked = dns.filter((p) => passes(n, from, p, 53, 'UDP')); if (!dns.length) return { result: 'no name', to: [], not: [] }; if (!asked.length) return { result: 'name blocked', to: [], not: [] };
+  const ends = behind(n, svc, sp, from.spec.nodeName), ok = (e: { pod: O; port: number }) => passes(n, from, e.pod, e.port, sp.protocol ?? 'TCP'), to = ends.filter(ok).map((e) => e.pod.metadata.name).sort(), not = ends.filter((e) => !ok(e)).map((e) => e.pod.metadata.name).sort();
+  return { result: !ends.length ? 'nobody there' : !to.length ? 'blocked' : not.length || asked.length < dns.length ? 'some' : 'all', to, not };
 }
