@@ -42,5 +42,11 @@ metadata: { name: kac-snap }
 driver: hostpath.csi.k8s.io
 deletionPolicy: Delete
 EOF
+# GitHub's own resolver does not answer for names without a dot and for the search domain of its machines. Any other resolver says that there is no such name, and so does this one.
+kubectl -n kube-system get cm coredns -o json | python3 -c '
+import json, sys
+c = json.load(sys.stdin); f = c["data"]["Corefile"]; n = f.replace("    forward . ", "    template IN ANY . {\n       match \"^[^.]+[.]$\"\n       match \"[.]cloudapp[.]net[.]$\"\n       rcode NXDOMAIN\n       fallthrough\n    }\n    forward . ")
+assert n != f; json.dump({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "coredns", "namespace": "kube-system"}, "data": {"Corefile": n}}, sys.stdout)' | kubectl replace -f -
+kubectl -n kube-system rollout restart deploy/coredns; kubectl -n kube-system rollout status deploy/coredns --timeout=180s
 kubectl -n kube-system rollout status deploy/metrics-server --timeout=180s; kubectl -n traefik rollout status deploy/traefik --timeout=180s
 kubectl get pods -A -o wide; kubectl get storageclass,ingressclass,gatewayclass
