@@ -51,13 +51,13 @@ describe('storage sim', () => {
     expect(pvOf(st, 'keep2')!.name).not.toBe(pv.name);
     st = runStorage(storageAct(st, { type: 'createPVC', name: 'bad', request: 1, storageClassName: 'nope' }), 2);
     expect(pvcOf(st, 'bad')!.phase).toBe('Pending');
-    expect(st.log.some((e) => e.reason === 'ProvisioningFailed')).toBe(true);
+    expect(st.log.filter((e) => e.reason === 'ProvisioningFailed').map((e) => e.object)).toEqual(['PersistentVolumeClaim/bad']);
   });
   it('RWO volume used from two nodes gives Multi-Attach error', () => {
     let st = runStorage(storageAct(createStorage(), { type: 'createPVC', name: 'd', request: 1 }), 3);
     st = runStorage(storageAct(st, { type: 'createPod', name: 'a', pvc: 'd', node: 'worker-1' }), 3);
     st = runStorage(storageAct(st, { type: 'createPod', name: 'b', pvc: 'd', node: 'worker-2' }), 3);
-    expect(st.log.some((e) => e.reason === 'FailedAttachVolume' && e.message.includes('Multi-Attach'))).toBe(true);
+    expect([...new Set(st.log.filter((e) => e.reason === 'FailedAttachVolume').map((e) => `${e.object} ${e.message.includes('Multi-Attach')}`))]).toEqual(['Pod/b true']); expect(st.pods.map((p) => [p.name, p.status])).toEqual([['a', 'Running'], ['b', 'ContainerCreating']]);
   });
 });
 

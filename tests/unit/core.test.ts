@@ -89,7 +89,7 @@ describe('diagnosis rules', () => {
   const find = (rule: string, name?: string) => f.find((x) => x.rule === rule && (!name || x.resource.name === name));
   it('image pull: confirmed with sub-cause from event text', () => {
     const x = find('image-pull')!; expect(x.certainty).toBe('confirmed'); expect(x.summary).toContain('레지스트리에 없음');
-    expect(x.evidence.some((e) => e.type === 'event' && e.text.includes('manifest unknown'))).toBe(true);
+    expect(f.filter((y) => y.rule === 'image-pull').map((y) => y.resource.name)).toEqual(['api-7c9d8b6f5-h2j4k']); expect(x.evidence.filter((e) => e.type === 'event').map((e) => e.text)).toEqual(['Warning Failed (x9): Failed to pull image "ghcr.io/hacknyang/api:does-not-exist": rpc error: code = NotFound desc = failed to pull and unpack image: manifest unknown', 'Normal BackOff (x30): Back-off pulling image "ghcr.io/hacknyang/api:does-not-exist"']);
   });
   it('crashloop with exit code meaning; OOM reported separately', () => {
     expect(find('crashloop')!.summary).toContain('exit 1');
@@ -121,7 +121,7 @@ describe('diagnosis rules', () => {
   it('no event → states the event TTL limitation', () => {
     const p = structuredClone(P('web-6d4cf56db6-k7x2p')); p.metadata.name = 'np'; p.status.containerStatuses[0].ready = false;
     const r = diagnose({ s: { pods: [p] }, events: [] }, ['readiness']);
-    expect(r[0].evidence.some((e) => e.text.includes('event-ttl'))).toBe(true);
+    expect(r.map((x) => x.rule)).toEqual(['readiness']); expect(r[0].evidence.filter((e) => e.text.includes('event-ttl'))).toHaveLength(1);
   });
   it('healthy objects produce no error findings', () => {
     expect(f.filter((x) => x.resource.name.startsWith('web') && x.severity === 'err')).toEqual([]);

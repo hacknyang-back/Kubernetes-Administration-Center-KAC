@@ -20,7 +20,7 @@ const LISTS = Object.keys(s);
 describe('one unreadable list', () => {
   const events = (s.events ?? []).map(normalizeEvent); const key = (f: any) => `${f.rule} ${f.resource.kind}/${f.resource.namespace ?? ''}/${f.resource.name}`;
   const all = diagnose({ s, events }).map(key);
-  it('the sample still has its real defects', () => { expect(all).toContain(`config-error Pod/${D}/config-missing`); expect(all.some((x) => x.startsWith('service-selector'))).toBe(true); });
+  it('the sample still has its real defects', () => { expect(all).toHaveLength(13); expect(all).toContain(`config-error Pod/${D}/config-missing`); expect(all.filter((x) => x.startsWith('service-selector'))).toEqual([`service-selector Service/${D}/backend`]); });
   for (const k of LISTS) it(`${k}: no new finding, no new missing object`, () => {
     expect(diagnose({ s: without(k), events }).map(key).filter((x) => !all.includes(x))).toEqual([]);
     const missing = (g: any) => g.nodes.filter((n: any) => n.missing).map((n: any) => n.id); const full = missing(buildGraph(s)); expect(full).toContain(`ConfigMap/${D}/app-config`);

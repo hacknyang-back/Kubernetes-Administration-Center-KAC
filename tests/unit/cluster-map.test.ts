@@ -23,9 +23,9 @@ describe('cluster map', () => {
     }
   });
   it('findings point at what they are about', () => {
-    const placed = placeProblems(model, diagnose({ s: s as any, events: [] })); expect(placed.length).toBeGreaterThan(3);
+    const placed = placeProblems(model, diagnose({ s: s as any, events: [] })); expect(placed.length).toBe(13);
     const l = layoutMap(model, 1000); for (const p of placed) if (p.at) expect(l.at.has(p.at)).toBe(true);
-    expect(placed.some((p) => p.at?.startsWith('pod:')) && placed.some((p) => p.at?.startsWith('svc:'))).toBe(true);
+    for (const p of placed) { const r = p.finding.resource, want = ({ Pod: `pod:${r.namespace}/${r.name}`, Service: `svc:${r.namespace}/${r.name}` } as Record<string, string>)[r.kind]; if (want) expect(p.at, `${p.finding.rule} ${r.name}`).toBe(want); }
     expect(placed.filter((p) => p.finding.resource.kind === 'PersistentVolumeClaim').every((p) => p.at === null)).toBe(true);
   });
   it('a Pod that was not placed waits outside the nodes; one whose node is unknown is not hidden', () => {

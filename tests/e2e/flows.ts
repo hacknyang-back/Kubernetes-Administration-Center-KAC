@@ -181,9 +181,9 @@ await check('the first connection fails: reason and retry instead of an endless 
 if (await part('unread')) {
 await check('one refused list: network, topology, trace and diagnosis say what is unknown', async () => {
   await context('nopolicy'); await page.waitForTimeout(800); const notice = page.getByText('networkpolicies(권한 없음 · forbidden)').first();
-  for (const h of ['#/network', '#/topology', '#/diagnose']) { await go(h); await notice.waitFor(); }
-  const partial = await page.getByText('일부 확인 못 함').count() > 0;
-  await go('#/topology?src=kac-demo%2Fdb-0&svc=kac-demo%2Fweb'); await page.getByText('미확인 (unknown) — 읽지 못한 목록이 있음').waitFor(); return partial && gone('도달 가능 (스펙 기준)');
+  const quiet: string[] = [];
+  for (const h of ['#/network', '#/topology', '#/diagnose']) { await go('#/audit'); await notice.waitFor({ state: 'detached' }); await go(h); await notice.waitFor(); if (!await page.getByText('일부 확인 못 함').count()) quiet.push(h); }
+  await go('#/topology?src=kac-demo%2Fdb-0&svc=kac-demo%2Fweb'); await page.getByText('미확인 (unknown) — 읽지 못한 목록이 있음').waitFor(); if (quiet.length) throw new Error(`not called partial: ${quiet.join(', ')}`); return gone('도달 가능 (스펙 기준)');
 });
 await check('a refused list is never shown as "none"', async () => {
   await context('noread'); await page.waitForTimeout(800); const none: string[] = []; const never = async (where: string, text: string | RegExp) => { if (!(await gone(text))) none.push(where); };
@@ -224,7 +224,7 @@ await check('namespace-only account: picks its namespace and restarts a Deployme
   await page.getByRole('button', { name: 'rollout restart' }).click(); await page.getByText('rollout restart web 요청됨').waitFor(); return true;
 });
 await check('namespace-only account: network, topology, trace, matrix and simulation work in its namespace', async () => {
-  await go('#/network'); await page.locator('.pod', { hasText: 'db-0' }).first().waitFor(); await page.locator('.np-matrix').or(page.getByText('네임스페이스 라벨을 읽지 못해')).first().waitFor();
+  await go('#/network'); await page.locator('.pod', { hasText: 'db-0' }).first().waitFor(); await page.getByText('네임스페이스 라벨을 읽지 못해').first().waitFor(); if (await page.locator('.np-matrix').count()) throw new Error('a matrix without the labels it needs');
   await go('#/topology?src=kac-demo%2Fdb-0&svc=kac-demo%2Fweb'); await page.locator('[data-anchor="pod:kac-demo/db-0"]').waitFor(); await page.getByText('DNS 질의').first().waitFor();
   await page.reload(); await page.locator('[data-anchor="pod:kac-demo/db-0"]').waitFor(); return true;
 });
