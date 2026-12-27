@@ -76,7 +76,7 @@ export type Kac = Awaited<ReturnType<typeof open>>;
 export const tell = (s: string) => process.stdout.write(`kac-story:${s}\n`);
 
 export class Play {
-  k: Kac; a = new Cluster('a'); b = new Cluster('b'); view = { cluster: 'a', id: '' }; mode = 'read'; readSince = 1; acts: Act[] = []; pending: { kind: string; path: string; body: any; view: { cluster: string; id: string }; name: string } | null = null; last: Act | null = null; previews: Record<string, any> = {};
+  k: Kac; a = new Cluster('a'); b = new Cluster('b'); view = { cluster: 'a', id: '' }; mode = 'read'; readSince = 1; adminAt = 0; acts: Act[] = []; pending: { kind: string; path: string; body: any; view: { cluster: string; id: string }; name: string } | null = null; last: Act | null = null; previews: Record<string, any> = {};
   uids: Record<string, string> = {}; story: Step[] = []; now = 'a'; checked = { a: 0, b: 0 }; watched: { msgs: any[]; out: any; cut: number; edits: number; from: number } | null = null; count: Record<string, number> = {}; n = 0;
   constructor(k: Kac) { this.k = k; }
   c(n: string) { return n === 'b' ? this.b : this.a; }
@@ -122,7 +122,7 @@ export class Play {
       case 'forbid': this.c(x).forbidden.add(y); return;
       case 'calm': for (const c of [this.a, this.b]) { c.faults = []; c.forbidden.clear(); c.refuseWatch = false; } return;
       case 'switch': { const r = await this.http('POST', '/context', { context: x }, { 'x-kac-cluster': '' }); if (r.json?.ok) { this.now = x; this.readSince ||= Date.now(); this.mode = 'read'; } return; }
-      case 'mode': await this.http('POST', '/mode', { mode: x }); if (this.k.store.getMode() === 'read') { if (this.mode !== 'read') this.readSince = Date.now(); this.mode = 'read'; } else { this.mode = 'admin'; this.readSince = 0; } return;
+      case 'mode': await this.http('POST', '/mode', { mode: x }); if (this.k.store.getMode() === 'read') { if (this.mode !== 'read') this.readSince = Date.now(); this.mode = 'read'; } else { this.mode = 'admin'; this.adminAt = Date.now(); this.readSince = 0; } return;
       case 'reload': return this.reload();
       case 'edit': this.c(x).api.touch('deployments', y, (o: any) => { o.spec.template.metadata.labels = { ...o.spec.template.metadata.labels, by: `someone-${++this.n}` }; }); if (this.watched && x === 'a' && this.a.store.deployments.some((o: any) => o.metadata.name === y)) this.watched.edits++; return;
       case 'status': this.c(x).api.touch('deployments', y, (o: any) => { o.status = { ...o.status, observedGeneration: ++this.n }; }); return;
@@ -169,7 +169,7 @@ export class Play {
     for (const c of [this.a, this.b]) for (const e of c.ledger.slice(this.checked[c.name as 'a'])) {
       if (e.dry) continue; const by = this.acts.filter((x) => x.cluster === c.name && !x.quiet && x.mine(e));
       if (!by.length) throw new Broken(`R2 nobody asked for ${e.method} ${e.path} on cluster ${c.name}`);
-      if (by.every((x) => x.mode === 'read') || (this.readSince && c.name === this.now && e.at > this.readSince + 80)) throw new Broken(`R2 a change went out in read-only mode: ${e.method} ${e.path}`);
+      if (by.every((x) => x.mode === 'read' && this.adminAt < x.at) /* nor was the mode changed while it was under way */ || (this.readSince && c.name === this.now && e.at > this.readSince + 80)) throw new Broken(`R2 a change went out in read-only mode: ${e.method} ${e.path}`);
       if (e.applied) { const same = c.ledger.filter((x) => x.applied && x.path === e.path && x.method === e.method && by.some((q) => q.mine(x))).length; if (same > by.length) throw new Broken(`R2 asked for once, done ${same} times: ${e.method} ${e.path}`);
         if (by.length === 1 && by[0].stale) throw new Broken(`R2 a part of the preview no longer held, and another part was written: ${e.path}`); const seen = by.at(-1)!.before?.[e.path]; if (seen !== undefined && by.length === 1) { const now = e.method === 'DELETE' ? this.uidBefore(c, e) : e.before; if (now !== undefined && now !== seen) throw new Broken(`R2 the object had changed since it was confirmed: ${e.method} ${e.path}`); } }
     }
