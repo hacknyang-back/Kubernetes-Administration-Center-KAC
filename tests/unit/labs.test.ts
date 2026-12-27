@@ -51,13 +51,13 @@ describe('storage sim', () => {
     expect(pvOf(st, 'keep2')!.name).not.toBe(pv.name);
     st = runStorage(storageAct(st, { type: 'createPVC', name: 'bad', request: 1, storageClassName: 'nope' }), 2);
     expect(pvcOf(st, 'bad')!.phase).toBe('Pending');
-    expect(st.log.some((e) => e.reason === 'ProvisioningFailed')).toBe(true);
+    expect(st.log.filter((e) => e.reason === 'ProvisioningFailed').map((e) => e.object)).toEqual(['PersistentVolumeClaim/bad']);
   });
   it('RWO volume used from two nodes gives Multi-Attach error', () => {
     let st = runStorage(storageAct(createStorage(), { type: 'createPVC', name: 'd', request: 1 }), 3);
     st = runStorage(storageAct(st, { type: 'createPod', name: 'a', pvc: 'd', node: 'worker-1' }), 3);
     st = runStorage(storageAct(st, { type: 'createPod', name: 'b', pvc: 'd', node: 'worker-2' }), 3);
-    expect(st.log.some((e) => e.reason === 'FailedAttachVolume' && e.message.includes('Multi-Attach'))).toBe(true);
+    expect([...new Set(st.log.filter((e) => e.reason === 'FailedAttachVolume').map((e) => `${e.object} ${e.message.includes('Multi-Attach')}`))]).toEqual(['Pod/b true']); expect(st.pods.map((p) => [p.name, p.status])).toEqual([['a', 'Running'], ['b', 'ContainerCreating']]);
   });
 });
 
@@ -90,12 +90,16 @@ describe('free-form YAML in the labs: ordinary mistakes are refused with a reaso
     'RoleBinding without roleRef': [RB + SUBJ, 'roleRef'],
     'subjects written as a map': [RB + 'subjects: { kind: ServiceAccount, name: ci-bot, namespace: dev }\n' + REF, 'subjects'],
     'empty item in subjects': [RB + 'subjects:\n-\n' + REF, 'subjects[0]'],
-    'ServiceAccount subject without namespace': [RB + 'subjects:\n- { kind: ServiceAccount, name: ci-bot }\n' + REF, 'subjects[0].namespace'],
+    'ServiceAccount subject without namespace in a ClusterRoleBinding': [RB.replace('kind: RoleBinding', 'kind: ClusterRoleBinding') + 'subjects:\n- { kind: ServiceAccount, name: ci-bot }\n' + REF, 'subjects[0].namespace'],
     'rules written as a map': [RO + 'rules:\n  apiGroups: [""]\n  resources: [pods]\n  verbs: [get]\n', 'rules'],
     'verbs and resources as text': [RO + 'rules:\n- apiGroups: [""]\n  resources: pods, services\n  verbs: get, list\n', 'rules[0].resources'],
     'apiGroups forgotten': [RO + 'rules:\n- resources: [pods]\n  verbs: [get]\n', 'rules[0].apiGroups'],
     'unknown kind': ['kind: rolebinding\nmetadata: { name: y }\n', 'RoleBinding'],
   };
+  it('RBAC: in a RoleBinding a ServiceAccount without a namespace is the one next to it (real cluster: rbac-service-account-without-namespace)', () => {
+    const st = rbacAct(rbacAct(createRbacLab(), { type: 'apply', obj: parse(RO + 'rules:\n- { apiGroups: [""], resources: [pods], verbs: [list] }\n') }), { type: 'apply', obj: parse(RB + 'subjects:\n- { kind: ServiceAccount, name: ci-bot }\n' + REF) }), ask = (ns: string) => authorize(st, { user: `system:serviceaccount:${ns}:ci-bot`, verb: 'list', group: '', resource: 'pods', namespace: 'dev' }).allowed;
+    expect(st.rolebindings).toHaveLength(1); expect(ask('dev')).toBe(true); expect(ask('prod')).toBe(false);
+  });
   for (const [name, [yaml, field]] of Object.entries(bad)) it(`RBAC: ${name}`, () => {
     const st = rbacAct(createRbacLab(), { type: 'apply', obj: parse(yaml) });
     expect(st.log.at(-1)!.text).toMatch(/^거부/); expect(st.log.at(-1)!.text).toContain(field); expect(st.roles.length + st.rolebindings.length).toBe(0);

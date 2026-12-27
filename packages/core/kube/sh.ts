@@ -111,6 +111,7 @@ export type Result = { rc: number; out?: string; err?: string; sleep?: number; h
 /** A text that the terminal opens in the editor (vi, kubectl edit). */
 export type Doc = { path: string; text: string };
 export type Env = {
+  /** the tools of a small image word their complaints in their own way */ busybox?: boolean;
   env: Record<string, string>;
   run: (argv: string[], stdin: string | null) => Result | null; // null: this command does not exist here
   read: (path: string) => string | null; write: (path: string, text: string, add: boolean) => string | null; // the text of an error, or null
@@ -141,9 +142,9 @@ export function collect(src: string, e: Env): string {
 const lines = (t: string) => (t ? t.replace(/\n$/, '').split('\n') : []);
 const join = (l: string[]) => (l.length ? l.join('\n') + '\n' : '');
 /** Text tools that a pipe may use, the same everywhere. */
-export function tool(a: string[], input: string, read: (p: string) => string | null): Result | null {
+export function tool(a: string[], input: string, read: (p: string) => string | null, busybox = false): Result | null {
   const [name, ...rest] = a; const flags = rest.filter((x) => /^-[A-Za-z]/.test(x)), args = rest.filter((x) => !/^-[A-Za-z\d]/.test(x)); const has = (f: string) => flags.some((x) => !x.startsWith('--') && x.includes(f));
-  const text = (files: string[]) => { if (!files.length) return { t: input }; let t = ''; for (const f of files) { const x = read(f); if (x === null) return { t: '', e: `${name}: ${f}: No such file or directory\n` }; t += x; } return { t }; };
+  const text = (files: string[]) => { if (!files.length) return { t: input }; let t = ''; for (const f of files) { const x = read(f); if (x === null) return { t: '', e: `${name}: ${busybox && name !== 'grep' ? `can't open '${f}'` : f}: No such file or directory\n` }; t += x; } return { t }; };
   const num = (def: number) => { const i = rest.findIndex((x) => /^-n?\d+$/.test(x) || x === '-n'); if (i < 0) return { n: def, files: args }; const inline = /\d+/.exec(rest[i])?.[0], n = +(inline ?? rest[i + 1]); return { n, files: args.filter((x) => inline || x !== rest[i + 1]) }; };
   switch (name) {
     case 'echo': { const n = rest[0] === '-n', e = rest[0] === '-e'; const t = rest.slice(n || e ? 1 : 0).join(' '); return { rc: 0, out: (e ? t.replace(/\\n/g, '\n').replace(/\\t/g, '\t') : t) + (n ? '' : '\n') }; }
@@ -194,7 +195,7 @@ export function step(steps: Step[], at: Place, e: Env): Stepped {
     while (argv.length > 1 && /^[A-Z_][A-Z0-9_]*=/.test(argv[0])) argv = argv.slice(1); // ETCDCTL_API=3 etcdctl …
     if (argv[0] === 'exec' || argv[0] === 'command') argv = argv.slice(1);
     if (!argv.length) continue;
-    const r = e.run(argv, stdin) ?? tool(argv, stdin ?? '', e.read) ?? { rc: 127, err: e.notFound(argv[0]) };
+    const r = e.run(argv, stdin) ?? tool(argv, stdin ?? '', e.read, e.busybox) ?? { rc: 127, err: e.notFound(argv[0]) };
     let out = r.out ?? '', err = r.err ?? ''; if (c.err === 'out') { out += err; err = ''; } else if (c.err === 'drop') err = '';
     if (c.out) { const p = expand(c.out.to, e, at)[0]; const bad = p === '/dev/null' ? null : e.write(p, out, c.out.add); out = ''; if (bad) { err += bad; r.rc = 1; } }
     seen += err; if (last) seen += out; else stdin = out; at.rc = r.rc;

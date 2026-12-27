@@ -46,6 +46,9 @@ function peerMatches(peers: any[] | undefined, policyNs: string, remote: any, ns
   });
 }
 
+/** The port that a name stands for in this Pod: same protocol, in a container or a sidecar. As endpointslice.FindPort does it. */
+export const namedPort = (pod: any, name: string, protocol = 'TCP'): number | undefined => [...(pod?.spec?.containers ?? []), ...(pod?.spec?.initContainers ?? []).filter((c: any) => c.restartPolicy === 'Always')].flatMap((c: any) => c.ports ?? []).find((p: any) => p.name === name && (p.protocol ?? 'TCP') === protocol)?.containerPort;
+
 function portMatches(ports: any[] | undefined, port: number | undefined, protocol: string, target: any): boolean {
   if (!ports || ports.length === 0 || port === undefined) return true;
   return ports.some((p) => {
@@ -53,7 +56,7 @@ function portMatches(ports: any[] | undefined, port: number | undefined, protoco
     if (p.port === undefined) return true;
     let n = p.port;
     if (typeof n === 'string') { // named port → resolve against target pod's container ports
-      n = (target.spec?.containers ?? []).flatMap((c: any) => c.ports ?? []).find((cp: any) => cp.name === p.port)?.containerPort;
+      n = namedPort(target, n, protocol);
       if (n === undefined) return false;
     }
     return p.endPort ? port >= n && port <= p.endPort : port === n;
@@ -73,9 +76,10 @@ export function evaluateTraffic(policies: any[], nsLabels: Record<string, Record
   const eg = of(src).filter((np) => policyTypes(np).includes('Egress'));
   const ingAllowed = ing.filter((np) => (np.spec.ingress ?? []).some((r: any) => meets(r, 'from', np, src) && portMatches(r.ports, port, protocol, dst)));
   const egAllowed = eg.filter((np) => (np.spec.egress ?? []).some((r: any) => meets(r, 'to', np, dst) && portMatches(r.ports, port, protocol, dst)));
+  const self = src === dst || (src.metadata.namespace === dst.metadata.namespace && !!src.metadata.name && src.metadata.name === dst.metadata.name); // a Pod cannot be kept from itself
   const ingress = { isolated: ing.length > 0, allowedBy: ingAllowed.map((n) => n.metadata.name) };
   const egress = { isolated: eg.length > 0, allowedBy: egAllowed.map((n) => n.metadata.name) };
-  return { allowed: (!ingress.isolated || ingAllowed.length > 0) && (!egress.isolated || egAllowed.length > 0), ingress, egress };
+  return { allowed: self || ((!ingress.isolated || ingAllowed.length > 0) && (!egress.isolated || egAllowed.length > 0)), ingress, egress };
 }
 
 export { ipInCidr };

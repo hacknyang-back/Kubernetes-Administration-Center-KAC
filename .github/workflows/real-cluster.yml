@@ -1,0 +1,83 @@
+# Asks a real Kubernetes what KAC's practice cluster claims. The cluster is made with kind on a machine of GitHub and is gone when the job ends.
+name: real cluster
+on:
+  push:
+    branches: ['release/**']
+    paths: ['tests/real/**', '.github/workflows/real-cluster.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: real-${{ github.sha }}
+jobs:
+  cases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24.24.0 }
+      - run: npm ci --ignore-scripts
+      - run: tests/real/up.sh
+      - run: node tests/real/run.ts --ground real --jobs 6 --part ${{ matrix.part }}/4 --out real-${{ matrix.part }}.json
+      - if: always()
+        run: kubectl get pods -A -o wide; kubectl get events -A --field-selector type=Warning | tail -50
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: real-${{ matrix.part }}
+          path: real-*.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  faults:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24.24.0 }
+      - run: npm ci --ignore-scripts
+      - run: tests/real/up.sh
+        env: { MORE_IMAGES: images-play.txt }
+      - run: node tests/real/faults.ts --ground real --jobs 6 --out faults.json
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: faults
+          path: faults.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  answers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [cka, repair, lessons]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24.24.0 }
+      - run: npm ci --ignore-scripts
+      - run: tests/real/up.sh
+        env: { WORKERS: '3', MORE_IMAGES: images-play.txt }
+      - run: tests/real/addons.sh
+      - run: node tests/real/play.ts --what ${{ matrix.what }} --out played-${{ matrix.what }}.json
+      - if: always()
+        run: kubectl get pods -A -o wide; kubectl get events -A --field-selector type=Warning | tail -50
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: played-${{ matrix.what }}
+          path: played-*.json
+          if-no-files-found: ignore
+          retention-days: 14

@@ -181,9 +181,9 @@ await check('the first connection fails: reason and retry instead of an endless 
 if (await part('unread')) {
 await check('one refused list: network, topology, trace and diagnosis say what is unknown', async () => {
   await context('nopolicy'); await page.waitForTimeout(800); const notice = page.getByText('networkpolicies(권한 없음 · forbidden)').first();
-  for (const h of ['#/network', '#/topology', '#/diagnose']) { await go(h); await notice.waitFor(); }
-  const partial = await page.getByText('일부 확인 못 함').count() > 0;
-  await go('#/topology?src=kac-demo%2Fdb-0&svc=kac-demo%2Fweb'); await page.getByText('미확인 (unknown) — 읽지 못한 목록이 있음').waitFor(); return partial && gone('도달 가능 (스펙 기준)');
+  const quiet: string[] = [];
+  for (const h of ['#/network', '#/topology', '#/diagnose']) { await go('#/audit'); await notice.waitFor({ state: 'detached' }); await go(h); await notice.waitFor(); if (!await page.getByText('일부 확인 못 함').count()) quiet.push(h); }
+  await go('#/topology?src=kac-demo%2Fdb-0&svc=kac-demo%2Fweb'); await page.getByText('미확인 (unknown) — 읽지 못한 목록이 있음').waitFor(); if (quiet.length) throw new Error(`not called partial: ${quiet.join(', ')}`); return gone('도달 가능 (스펙 기준)');
 });
 await check('a refused list is never shown as "none"', async () => {
   await context('noread'); await page.waitForTimeout(800); const none: string[] = []; const never = async (where: string, text: string | RegExp) => { if (!(await gone(text))) none.push(where); };
@@ -224,7 +224,7 @@ await check('namespace-only account: picks its namespace and restarts a Deployme
   await page.getByRole('button', { name: 'rollout restart' }).click(); await page.getByText('rollout restart web 요청됨').waitFor(); return true;
 });
 await check('namespace-only account: network, topology, trace, matrix and simulation work in its namespace', async () => {
-  await go('#/network'); await page.locator('.pod', { hasText: 'db-0' }).first().waitFor(); await page.locator('.np-matrix').or(page.getByText('네임스페이스 라벨을 읽지 못해')).first().waitFor();
+  await go('#/network'); await page.locator('.pod', { hasText: 'db-0' }).first().waitFor(); await page.getByText('네임스페이스 라벨을 읽지 못해').first().waitFor(); if (await page.locator('.np-matrix').count()) throw new Error('a matrix without the labels it needs');
   await go('#/topology?src=kac-demo%2Fdb-0&svc=kac-demo%2Fweb'); await page.locator('[data-anchor="pod:kac-demo/db-0"]').waitFor(); await page.getByText('DNS 질의').first().waitFor();
   await page.reload(); await page.locator('[data-anchor="pod:kac-demo/db-0"]').waitFor(); return true;
 });
@@ -312,6 +312,7 @@ await check('a case is kept over a reload, another round has other names, the bo
 });
 }
 if (await part('bench')) {
+const posts: string[] = []; const note = (r: any) => { if (r.method() !== 'GET' && /\/api\//.test(r.url())) posts.push(`${r.method()} ${r.url()}`); }; page.on('request', note);
 await check('a value with a typo is named, not accepted; starting again leaves the clock running', async () => {
   await go('#/learn/configmap'); await page.getByLabel('명령 입력').fill('kubectl create configmap hello --from-literal=GREETING=anyeong'); await page.keyboard.press('Enter'); await page.locator('.near', { hasText: 'anyeong' }).waitFor(); if (await page.locator('.steps li.done').count()) throw new Error('the step was accepted');
   page.once('dialog', (d) => d.accept()); await page.getByRole('button', { name: '처음부터' }).first().click(); await page.locator('.near').waitFor({ state: 'detached' }); return await page.getByText('시간이 멈춰 있어요').count() === 0;
@@ -339,6 +340,7 @@ await check('presentation mode: only the lesson, large; Esc ends it', async () =
   await page.keyboard.press('Escape'); await page.locator('.hn-topbar').waitFor(); return +big > 1.2 && over <= 0;
 });
 await check('progress is exported as a table', async () => { await go('#/learn'); const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /CSV/ }).click()]); const text = (await import('node:fs')).readFileSync((await d.path())!, 'utf8'); return d.suggestedFilename().endsWith('.csv') && text.split('\r\n').length > 30 && text.includes('ConfigMap'); });
+await check('nothing of all that left the browser: what is practised does not reach the server or a cluster', async () => { page.off('request', note); if (posts.length) throw new Error(posts.slice(0, 3).join(', ')); return true; });
 }
 
 // ── "실시간" is what the connection really is
@@ -412,6 +414,20 @@ await check("KAC's own read-only account is applied with one confirmation", asyn
 await check('three documents, the second refused: saved, failed and not tried are shown, the text stays', async () => {
   rule = (m, p) => (m === 'PATCH' && p.endsWith('/two') ? 422 : undefined); await apply(['one', 'two', 'three'].map((n) => `apiVersion: v1\nkind: ConfigMap\nmetadata: { name: ${n}, namespace: kac-demo }\n`).join('---\n'));
   for (const t of ['적용됨', '실패 · failed', '시도 안 함 · not tried']) await page.locator('.card').getByText(t, { exact: true }).first().waitFor(); rule = () => {}; return (await page.getByLabel('YAML', { exact: true }).inputValue()).includes('three');
+});
+await check('the object changed after the preview: nothing is sent, the old preview goes, a new one can be applied', async () => {
+  const yaml = 'apiVersion: apps/v1\nkind: Deployment\nmetadata: { name: web, namespace: kac-demo }\nspec: { replicas: 5 }\n', look = page.getByRole('button', { name: '서버 검증 + Diff' }), put = page.getByRole('button', { name: '적용', exact: true }), url = `http://127.0.0.1:${fakes.edit.port}/apis/apps/v1/namespaces/kac-demo/deployments/web`;
+  await go('#/apply'); await page.getByLabel('YAML', { exact: true }).fill(yaml); await look.click(); await page.locator('.diff .add').first().waitFor(); await fetch(url, { method: 'PATCH', headers: { 'content-type': 'application/merge-patch+json' }, body: '{"spec":{"replicas":9}}' }); const n = sent(/^PATCH .*\/deployments\/web$/);
+  await put.click(); await page.locator('.toast-wrap').getByText(/클러스터에서 바뀌었습니다/).waitFor(); await page.getByText('서버 검증 결과가 여기에 표시됩니다.').waitFor(); if (sent(/^PATCH .*\/deployments\/web$/) !== n) throw new Error('it was sent');
+  await look.click(); await page.locator('.diff .del, .diff .rm').first().waitFor(); await put.click(); await page.locator('.card').getByText('적용됨', { exact: true }).first().waitFor(); return (await (await fetch(url)).json() as any).spec.replicas === 5;
+});
+await check('a confirmation belongs to the cluster it was asked for: elsewhere it is refused, and it goes with the page', async () => {
+  const other = await open(), box = page.locator('.modal').last(), ask = async () => { await go('#/o/apps/v1/deployments/kac-demo/api'); await page.getByRole('button', { name: '삭제…' }).click(); await page.locator('.modal').getByRole('button', { name: '삭제', exact: true }).click(); await box.getByRole('textbox').fill('api'); };
+  const turn = async (name: string) => { const said = other.waitForResponse((r) => r.url().endsWith('/api/context')); await context(name, other); await said; if (name === 'a') await admin(other); }, n = seen.edit.length, m = seen.a.length;
+  await ask(); await turn('a'); await box.getByRole('button', { name: '실행', exact: true }).click(); await page.locator('.toast-wrap').getByText('다른 클러스터로 바뀌었습니다. 다시 불러오세요.').waitFor();
+  await turn('edit'); await page.reload(); await page.waitForSelector('.hn-topbar'); await admin(); await ask(); await turn('a');
+  await page.getByRole('button', { name: '새로고침' }).first().evaluate((b) => (b as HTMLButtonElement).click()); await page.getByRole('button', { name: /다시 불러오기/ }).evaluate((b) => (b as HTMLButtonElement).click()); await box.waitFor({ state: 'detached' });
+  const sentTo = [...seen.edit.slice(n), ...seen.a.slice(m)].filter((x) => x.startsWith('DELETE')); await turn('edit'); await other.close(); await page.reload(); await page.waitForSelector('.hn-topbar'); await admin(); if (sentTo.length) throw new Error(sentTo.join()); return true;
 });
 await check('audit page: a cut line is reported, an unfinished change is visible', async () => {
   appendFileSync(join(data, 'audit.jsonl'), '{"at":"2026-01-01T00:00:00Z","id":"x1","action":"drain","target":"Node cut-node","result":"started"}\n{"at":"2026'); await go('#/audit');

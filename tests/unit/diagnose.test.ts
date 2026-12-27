@@ -94,3 +94,22 @@ it('the printed can-i asks the same question: all namespaces, typed groups, quot
   const q = { verb: 'list', group: '', resource: 'pods' }; expect(canI({ ...q, user: '' })).toBe('kubectl auth can-i list pods -A'); expect(canI({ ...q, resource: 'nodes', user: '' })).toBe('kubectl auth can-i list nodes');
   expect(canI({ ...q, namespace: 'd', user: 'alice', groups: reviewGroups('alice', ['system:serviceaccounts']) })).toContain('--as-group=system:serviceaccounts'); expect(canI({ ...q, resource: '*', user: '' })).toBe("kubectl auth can-i list '*' -A"); expect(canI({ ...q, namespace: 'd', user: 'a b' })).toContain("--as='a b'");
 });
+
+describe('an old event is not the present cause', () => {
+  const now = Date.parse('2026-01-01T02:00:00Z'), at = (min: number) => new Date(now - min * 60_000).toISOString(), say = (reason: string, kind: string, name: string, min: number, note: string) => normalizeEvent({ metadata: { uid: note, name: note, namespace: ns }, regarding: { kind, name, namespace: ns, uid: 'new' }, type: 'Warning', reason, note, deprecatedLastTimestamp: at(min), deprecatedCount: 3 }), rules = (s: any, e: any[]) => diagnose({ s, events: e, now }).map((f) => `${f.rule} ${f.severity}`);
+  const pending = (state: any, more: any = {}) => ({ metadata: meta, spec: { nodeName: 'n', containers: [{ name: 'c', image: 'x' }], ...more.spec }, status: { phase: 'Pending', conditions: more.conditions ?? [], containerStatuses: [cs('c', state)], ...more.status } }), mount = [say('FailedMount', 'Pod', 'p', 30, 'MountVolume.SetUp failed for volume "v"')];
+  it('volumes that are there by now', () => {
+    expect(rules({ pods: [pending({ waiting: { reason: 'ContainerCreating' } })] }, mount)).toEqual(['mount-failed err']);
+    expect(rules({ pods: [pending({ waiting: { reason: 'ImagePullBackOff' } })] }, mount)).not.toContain('mount-failed err');
+    expect(rules({ pods: [pending({ waiting: { reason: 'PodInitializing' } }, { spec: { initContainers: [{ name: 'i', image: 'x' }] }, status: { initContainerStatuses: [cs('i', run)] } })] }, mount)).toEqual([]);
+    expect(rules({ pods: [pending({ waiting: { reason: 'ContainerCreating' } }, { conditions: [cond('PodReadyToStartContainers', 'True')] })] }, mount)).toEqual([]);
+    expect(rules({ pods: [pending({ waiting: { reason: 'PodInitializing' } }, { conditions: [cond('PodReadyToStartContainers', 'False')], spec: { initContainers: [{ name: 'i', image: 'x' }] }, status: { initContainerStatuses: [cs('i', { terminated: { exitCode: 0 } })] } })] }, mount)).toEqual(['mount-failed err']); // the node was started again
+  });
+  it('a StatefulSet that waits for its first Pod, not for the quota', () => {
+    const set = (status: any, spec: any = {}) => ({ statefulsets: [{ metadata: meta, spec: { replicas: 3, ...spec }, status }] }), no = (min: number) => [say('FailedCreate', 'StatefulSet', 'p', min, 'exceeded quota')];
+    expect(rules(set({ replicas: 1, readyReplicas: 1 }), no(5))).toEqual(['sts-unmet err']); expect(rules(set({ replicas: 1, readyReplicas: 0 }), no(5))).toEqual(['sts-unmet warn']); expect(rules(set({ replicas: 1, readyReplicas: 1 }), no(57))).toEqual(['sts-unmet warn']);
+    const web = (i: number) => ({ metadata: { ...meta, name: `p-${i}`, uid: `u${i}`, ownerReferences: [{ kind: 'StatefulSet', name: 'p', controller: true }] }, spec: { nodeName: 'n', containers: [{ name: 'c', image: 'x' }] }, status: { phase: 'Running', conditions: [cond('Ready', 'False')], containerStatuses: [cs('c', run)] } }), sts = (pods: any[], e: any[]) => rules({ ...set({ replicas: pods.length, readyReplicas: 0 }), pods }, e).filter((r) => r.startsWith('sts')), miss = (i: number) => [say('FailedCreate', 'StatefulSet', 'p', 1, `create Pod p-${i} in StatefulSet p failed error: exceeded quota`)];
+    expect(sts([web(1)], miss(0))).toEqual(['sts-unmet err']); expect(sts([web(0)], miss(1))).toEqual(['sts-unmet warn']);
+  });
+  it('a Job that counts per index says so', () => { const f = diagnose({ s: { jobs: [{ metadata: meta, spec: { completions: 3, backoffLimit: 2147483647, backoffLimitPerIndex: 1 }, status: { failed: 1, active: 1 } }] }, events: [], now })[0]; expect(f.rule).toBe('job-retrying'); expect(f.summary).toContain('인덱스마다 1회'); expect(JSON.stringify(f)).not.toContain('2147483647'); });
+});

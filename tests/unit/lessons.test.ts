@@ -56,7 +56,7 @@ describe('sandbox objects do not hang', () => {
     let st = runStorage(storageAct(storageAct(createStorage(), { type: 'createPVC', name: 'v', request: 1, storageClassName: 'local-wffc' }), { type: 'createPod', name: 'a', pvc: 'v', node: 'worker-1' }), 6);
     st = runStorage(storageAct(runStorage(storageAct(st, { type: 'deletePod', name: 'a' }), 3), { type: 'createPod', name: 'b', pvc: 'v', node: 'worker-2' }), 6);
     expect(st.pods[0].status).toBe('Pending'); expect(st.log.at(-1)!.message).toContain("didn't match PersistentVolume's node affinity");
-    expect(st.log.some((e) => e.message.includes('nodeSelector kubernetes.io/hostname=worker-2'))).toBe(true);
+    expect(st.log.filter((e) => e.message.includes('nodeSelector')).map((e) => /hostname=([\w-]+)/.exec(e.message)![1])).toEqual(['worker-1', 'worker-2']);
   });
 });
 

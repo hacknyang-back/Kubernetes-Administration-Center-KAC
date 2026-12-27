@@ -1,0 +1,166 @@
+[
+ {
+  "why": "v0.7.1, R2: one request that was delivered twice was done twice",
+  "story": [
+   [
+    "mode",
+    "admin"
+   ],
+   [
+    "try",
+    "scale",
+    "web",
+    1
+   ],
+   [
+    "again"
+   ]
+  ]
+ },
+ {
+  "why": "v0.7.1, R2: the same for a manifest whose name was typed",
+  "story": [
+   [
+    "mode",
+    "admin"
+   ],
+   [
+    "do",
+    "save",
+    "role"
+   ],
+   [
+    "again"
+   ]
+  ]
+ },
+ {
+  "why": "v0.7.1, R2: what had changed since the preview was written over",
+  "story": [
+   [
+    "mode",
+    "admin"
+   ],
+   [
+    "preview",
+    "web"
+   ],
+   [
+    "edit",
+    "a",
+    "web"
+   ],
+   [
+    "do",
+    "save",
+    "web"
+   ]
+  ]
+ },
+ {
+  "why": "v0.7.1, R2: another object with the same name was deleted",
+  "story": [
+   [
+    "mode",
+    "admin"
+   ],
+   [
+    "look",
+    "web"
+   ],
+   [
+    "replace",
+    "a",
+    "web"
+   ],
+   [
+    "do",
+    "delete",
+    "web"
+   ]
+  ]
+ },
+ {
+  "why": "v0.7.1, R1: the \"go to\" window did not say which kinds it could not read",
+  "story": [
+   [
+    "fault",
+    "a",
+    "429",
+    "pods",
+    1
+   ],
+   [
+    "read",
+    5
+   ]
+  ]
+ },
+ {
+  "why": "v0.7.1, R1: nor that it saw one namespace only",
+  "story": [
+   [
+    "fault",
+    "a",
+    "403",
+    "deployments",
+    1
+   ],
+   [
+    "read",
+    5
+   ]
+  ]
+ },
+ {
+  "why": "v0.7.1, R1: a page of a proxy instead of a list counted as an empty list",
+  "story": [
+   [
+    "fault",
+    "a",
+    "html",
+    "services",
+    2
+   ],
+   [
+    "read",
+    5
+   ]
+  ]
+ },
+ {
+  "why": "v0.7.1, R1: the events of a Deployment without its unread Pods looked complete",
+  "story": [
+   [
+    "forbid",
+    "a",
+    "deployments"
+   ],
+   [
+    "read",
+    8
+   ]
+  ]
+ },
+ {
+  "why": "v0.7.1, R1: a trace forgot what it could not read when it fell back to one namespace",
+  "story": [
+   [
+    "forbid",
+    "a",
+    "pods"
+   ],
+   [
+    "fault",
+    "a",
+    "503",
+    "daemonsets",
+    2
+   ],
+   [
+    "read",
+    4
+   ]
+  ]
+ }
+]

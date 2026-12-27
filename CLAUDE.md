@@ -3,7 +3,7 @@
 제품: KAC / 쿠버네티스 배움터 클러스터 지도 / 웹
 현황: PROJECT_STATUS.md
 
-발행 문은 [HackNyang Dev Kit](https://github.com/hacknyang-back/HackNyang-Dev-Kit) v0.1.0에서 왔다. 시험 명령과 발행 순서는 PROJECT_STATUS.md에 있다.
+발행 문은 [HackNyang Dev Kit](https://github.com/hacknyang-back/HackNyang-Dev-Kit) v0.1.1에서 왔다. 시험 명령과 발행 순서는 PROJECT_STATUS.md에 있다.
 
 ## 시작할 때
 

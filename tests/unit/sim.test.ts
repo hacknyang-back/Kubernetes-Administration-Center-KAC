@@ -54,7 +54,7 @@ describe('Cube Sandbox simulator', () => {
     st = act(st, { type: 'setImage', deployment: 'web', image: 'nginx:1.28-typo' });
     st = run(st, TIMING.progressDeadline + 6);
     expect(readyCount(st)).toBe(3);
-    expect(depPods(st).some((p) => p.status === 'ImagePullBackOff')).toBe(true);
+    expect(depPods(st).map((p) => `${p.image} ${p.status}`).sort()).toEqual(['nginx:1.27 Running', 'nginx:1.27 Running', 'nginx:1.27 Running', 'nginx:1.28-typo ImagePullBackOff']);
     expect(reasons(st)).toContain('ProgressDeadlineExceeded');
     expect(st.services[0].endpoints.filter((e) => e.ready)).toHaveLength(3);
     st = settle(act(st, { type: 'rollback', deployment: 'web' }));
@@ -73,9 +73,9 @@ describe('Cube Sandbox simulator', () => {
     expect(reasons(st)).toContain('TaintManagerEviction');
     expect(readyCount(st)).toBe(3);
     expect(depPods(st).every((p) => p.node !== node)).toBe(true);
-    expect(st.pods.some((p) => p.node === node && p.status === 'Terminating')).toBe(true); // stuck until kubelet returns
+    expect(st.pods.filter((p) => p.node === node).map((p) => p.status)).toEqual(['Terminating']); // stuck until kubelet returns
     st = settle(act(st, { type: 'nodeUp', node }));
-    expect(st.pods.some((p) => p.node === node && p.status === 'Terminating')).toBe(false);
+    expect(st.pods.filter((p) => p.status === 'Terminating')).toEqual([]);
   });
 
   it('drain evicts pods and they land on other nodes; selector mismatch empties endpoints', () => {
@@ -89,7 +89,7 @@ describe('Cube Sandbox simulator', () => {
 
   it('crashing image ends up in CrashLoopBackOff with restarts', () => {
     const st = run(createSim({ image: 'busybox:crash' }), 20);
-    expect(depPods(st).some((p) => p.status === 'CrashLoopBackOff' || p.restarts > 1)).toBe(true);
+    expect(depPods(st).map((p) => [p.status, p.restarts > 1])).toEqual(Array(3).fill(['CrashLoopBackOff', true]));
     expect(readyCount(st)).toBe(0);
   });
 
@@ -138,8 +138,9 @@ describe('scheduling constraints', () => {
     const ssd = st.nodes.filter((n) => n.labels.disktype === 'ssd').map((n) => n.name);
     expect(depPods(st).every((p) => ssd.includes(p.node!))).toBe(true);
     expect(readyCount(st)).toBe(5);
+    const there = depPods(st).filter((p) => p.node === ssd[0]).length; expect(there).toBeGreaterThan(0);
     st = settle(act(st, { type: 'taint', node: ssd[0], taint: { key: 'maintenance', effect: 'NoExecute' }, on: true }), 8);
-    expect(st.log.some((e) => e.reason === 'TaintManagerEviction')).toBe(true);
+    expect(st.log.filter((e) => e.reason === 'TaintManagerEviction').map((e) => e.node).every((n) => n === ssd[0])).toBe(true); expect(st.log.filter((e) => e.reason === 'TaintManagerEviction')).toHaveLength(there); expect(depPods(st).filter((p) => p.node === ssd[0])).toEqual([]);
     const msg = st.log.filter((e) => e.reason === 'FailedScheduling').at(-1)!.message;
     expect(msg).toContain("didn't match Pod's node affinity/selector");
     expect(msg).toContain('untolerated taint {maintenance: }');
@@ -153,7 +154,7 @@ describe('PodDisruptionBudget + drain', () => {
     st = act(st, { type: 'createPDB', minAvailable: 2 });
     expect(pdbStatus(st)!.disruptionsAllowed).toBe(1);
     st = act(act(st, { type: 'drain', node: 'worker-1' }), { type: 'drain', node: 'worker-2' });
-    expect(st.log.some((e) => e.reason === 'EvictionBlocked')).toBe(true);
+    expect(st.log.filter((e) => e.reason === 'EvictionBlocked').map((e) => e.node)).toEqual(['worker-2']);
     for (let i = 0; i < 20; i++) { st = tick(st); expect(readyCount(st)).toBeGreaterThanOrEqual(2); }
     expect(st.draining).toHaveLength(0);
     expect(depPods(st).every((p) => p.node === 'worker-3')).toBe(true);
@@ -161,7 +162,7 @@ describe('PodDisruptionBudget + drain', () => {
     st = run(act(st, { type: 'drain', node: 'worker-3' }), 6);
     expect(st.draining).toContain('worker-3'); expect(readyCount(st)).toBe(3); // blocked forever
     st = run(act(st, { type: 'nodeDown', node: 'worker-3' }), TIMING.evictAfter + 2);
-    expect(st.log.some((e) => e.reason === 'TaintManagerEviction')).toBe(true); // involuntary: PDB does not apply
+    expect(st.log.filter((e) => e.reason === 'TaintManagerEviction').map((e) => e.node)).toEqual(['worker-3', 'worker-3', 'worker-3']); // involuntary: PDB does not apply
   });
 });
 

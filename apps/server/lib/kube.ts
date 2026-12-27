@@ -141,12 +141,14 @@ export function credentials(): Promise<any> {
 
 /** Admission webhooks may take 30 s. A change that is given up earlier may still be made, and would be recorded as failed. */
 export const WRITE = { limitMs: 60_000 };
+/** Longest silence of the API server while something is read. */
+export const READ = { limitMs: 15_000 };
 /** Largest answer that is read: one text cannot hold more than 512 MB, and trying would end KAC. */
 export const ANSWER = { maxBytes: 256 * 1024 * 1024 };
 
 async function open(r: Req): Promise<http.IncomingMessage> {
   const u = buildUrl(r.path, r.query);
-  const opts: any = { method: r.method ?? 'GET', signal: r.signal, headers: { Accept: r.accept ?? 'application/json', 'User-Agent': 'hacknyang-kac/0.7' } };
+  const opts: any = { method: r.method ?? 'GET', signal: r.signal, headers: { Accept: r.accept ?? 'application/json', 'User-Agent': 'hacknyang-kac/0.8' } };
   const { headers, ...auth } = await credentials(); Object.assign(opts, auth); Object.assign(opts.headers, headers);
   if (u.protocol === 'http:') delete opts.agent; // plain-http servers (local test fixtures only)
   let payload: string | undefined;
@@ -158,7 +160,7 @@ async function open(r: Req): Promise<http.IncomingMessage> {
   const mod = u.protocol === 'https:' ? https : http;
   return new Promise((resolve, reject) => {
     const req = mod.request(u, opts, resolve); let sent = false; req.once('finish', () => { sent = true; });
-    const limit = r.timeoutMs ?? 15_000;
+    const limit = r.timeoutMs ?? READ.limitMs;
     req.setTimeout(limit, () => req.destroy(new KubeError(0, 'timeout', `API 서버 응답 시간 초과 (${limit}ms)`)));
     req.on('error', (e: any) => reject(Object.assign(e instanceof KubeError ? e : new KubeError(0, 'network', `API 서버 연결 실패: ${e.code ?? ''} ${e.message}`), { sent })));
     if (payload) req.write(payload);
@@ -190,7 +192,7 @@ export async function kreq<T = any>(r: Req): Promise<KubeResult<T>> {
   const text = await readAll(res);
   const status = res.statusCode ?? 0;
   if (status < 200 || status >= 300) throw toError(status, text);
-  if (!r.accept && text && !/json/.test(res.headers['content-type'] ?? '')) throw new KubeError(502, 'error', 'API 서버가 JSON이 아닌 답을 보냈습니다 (not JSON — 중간의 프록시나 로그인 화면일 수 있습니다).');
+  if ((!r.accept || /json/.test(r.accept)) && text && !/json/.test(res.headers['content-type'] ?? '')) throw new KubeError(502, 'error', 'API 서버가 JSON이 아닌 답을 보냈습니다 (not JSON — 중간의 프록시나 로그인 화면일 수 있습니다).');
   return { data: (text && /json/.test(res.headers['content-type'] ?? '') ? JSON.parse(text) : text) as T, warnings: parseWarnings(res.headers.warning) };
 }
 

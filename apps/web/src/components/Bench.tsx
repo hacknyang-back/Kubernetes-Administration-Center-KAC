@@ -7,20 +7,20 @@ import { diagnose } from '../../../../packages/core/diagnose.ts';
 import { mapOfNetwork, placeProblems } from '../../../../packages/core/cluster-map.ts';
 import type { Bench as BenchState, BenchAct } from '../../../../packages/core/kube/bench.ts';
 import { enter, prompt, unfinished } from '../../../../packages/core/kube/desk.ts';
-import { HOME, type World } from '../../../../packages/core/kube/world.ts';
+import { at, copy, HOME, type World } from '../../../../packages/core/kube/world.ts';
 import { ClusterMap, MapLegend } from './ClusterMap.tsx';
 import { Card } from './ui.tsx';
 
 type Props = { st: BenchState; onAct: (a: BenchAct) => void; playing: boolean; onPlay: (p: boolean) => void; onTick: () => void; selected: string | null; onSelect: (id: string | null) => void; /** commands offered as buttons */ chips?: string[]; /** show what the diagnosis finds on the map; off where finding it is the exercise */ tell?: boolean; wave?: number; map?: boolean };
 
 /** What a command would answer now, without touching the cluster of the exercise. */
-const peek = (w: World, line: string) => { const c = structuredClone(w); c.at = 'desk'; c.root = false; c.cwd = HOME; try { return enter(c, line).out; } catch { return '[연습장] 이 객체는 자세히 보여 주지 못합니다. 터미널의 kubectl get … -o yaml로 보세요.'; } }; // drawn with the page: a throw here would take the whole page away
+const peek = (w: World, line: string) => { const c = copy(w); c.at = 'desk'; c.root = false; c.cwd = HOME; try { return enter(c, line).out; } catch { return '[연습장] 이 객체는 자세히 보여 주지 못합니다. 터미널의 kubectl get … -o yaml로 보세요.'; } }; // drawn with the page: a throw here would take the whole page away
 
 export function Bench({ st, onAct, playing, onPlay, onTick, selected, onSelect, chips = [], tell = true, wave = 0, map = true }: Props) {
   const [system, setSystem] = useState(false), w = st.w;
   const whole = useMemo(() => mapOfNetwork(buildNetwork(w.s)), [w]);
   const model = useMemo(() => (system ? whole : { ...whole, pods: whole.pods.filter((p) => !p.system), services: whole.services.filter((s) => !s.system) }), [whole, system]);
-  const problems = useMemo(() => (tell ? placeProblems(whole, diagnose({ s: w.s, events: w.events.map(normalizeEvent) })).filter((p) => p.finding.severity !== 'info') : []), [whole, tell]);
+  const problems = useMemo(() => (tell ? placeProblems(whole, diagnose({ s: w.s, events: w.events.map(normalizeEvent), now: Date.parse(at(w.t)) })).filter((p) => p.finding.severity !== 'info') : []), [whole, tell]);
   return <div className="bench">
     <div className="sbx-bar">
       <button className="btn sm primary" data-coach="play" onClick={() => onPlay(!playing)}>{playing ? <><Pause />시간 멈추기</> : <><Play />시간 흐르게</>}</button>

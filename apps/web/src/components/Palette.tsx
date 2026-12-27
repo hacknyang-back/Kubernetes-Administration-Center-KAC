@@ -19,11 +19,11 @@ export function score(e: Pick<Entry, 'label' | 'words'>, query: string): number 
 
 export function Palette({ onClose, onGuide }: { onClose: () => void; onGuide: () => void }) {
   const app = useApp(); const dlg = useRef<HTMLDialogElement>(null), list = useRef<HTMLDivElement>(null);
-  const [q, setQ] = useState(''), [at, setAt] = useState(0), [names, setNames] = useState<[gvr: string, ns: string, name: string][]>([]), [lessons, setLessons] = useState<Entry[]>([]);
+  const [q, setQ] = useState(''), [at, setAt] = useState(0), [names, setNames] = useState<[gvr: string, ns: string, name: string][]>([]), [lessons, setLessons] = useState<Entry[]>([]), [unread, setUnread] = useState<string[]>([]);
   useEffect(() => { const d = dlg.current!; d.showModal(); return () => d.close(); }, []);
   useEffect(() => {
     const ac = new AbortController();
-    if (app.session?.connected) api(`/names${app.ns ? `?namespace=${encodeURIComponent(app.ns)}` : ''}`, { signal: ac.signal }).then((r) => setNames(r.names)).catch(() => {}); // without them the rest still works
+    if (app.session?.connected) api(`/names${app.ns ? `?namespace=${encodeURIComponent(app.ns)}` : ''}`, { signal: ac.signal }).then((r) => { setNames(r.names); setUnread([...Object.keys(r.unavailable), ...(r.partly.length ? [`${app.ns} 밖의 ${r.partly.join(', ')}`] : [])]); }).catch((e) => { if (e.name !== 'AbortError') setUnread(['이 클러스터의 모든 이름']); }); // without them the rest still works
     import('../../../../packages/core/lessons.ts').then((m) => { if (!ac.signal.aborted) setLessons(m.LESSONS.map((l) => ({ group: '레슨', label: l.title, note: `${l.level} · ${l.minutes}분`, words: `${l.id} ${l.summary} ${l.concepts?.join(' ') ?? ''} 배우기 레슨`, run: to(`#/learn/${l.id}`) }))); });
     return () => ac.abort();
   }, []);
@@ -56,7 +56,7 @@ export function Palette({ onClose, onGuide }: { onClose: () => void; onGuide: ()
           {shown.map((e, i) => <div key={`${e.group}${e.label}${e.note}${i}`} id={`pal-${i}`} role="option" aria-selected={i === at} className="pal-i" onMouseMove={() => setAt(i)} onClick={() => pick(e)}><span className="g">{e.group}</span><b>{e.label}</b><small>{e.note}</small></div>)}
           {!shown.length && <p className="muted">찾은 것이 없어요. 다른 말로 찾아보세요. 영어 이름(pod, service)도 됩니다.</p>}
         </div>
-        <div className="pal-f small muted"><kbd>↑</kbd><kbd>↓</kbd> 고르기 <kbd>Enter</kbd> 가기 <kbd>Esc</kbd> 닫기</div>
+        <div className="pal-f small muted"><kbd>↑</kbd><kbd>↓</kbd> 고르기 <kbd>Enter</kbd> 가기 <kbd>Esc</kbd> 닫기{unread.length > 0 && <span role="status"> · 읽지 못해 빠진 것(확인 못 함): {unread.join(', ')}</span>}</div>
       </div>
     </dialog>
   );

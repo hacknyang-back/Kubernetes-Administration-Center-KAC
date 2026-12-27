@@ -100,7 +100,7 @@ describe('read paths', () => {
   it('graph, network, diagnose, events', async () => {
     const g = (await get('/api/graph?namespace=kac-demo')).json(); expect(g.nodes.length).toBeGreaterThan(20); expect(g.unavailable.gateways).toBe('not_served');
     const n = (await get('/api/network?namespace=kac-demo')).json(); expect(n.domain).toBe('cluster.local'); expect(n.serviceCIDRs).toEqual(['10.96.0.0/12']);
-    const d = (await get('/api/diagnose?namespace=kac-demo')).json(); expect(d.findings.some((f: any) => f.rule === 'image-pull')).toBe(true);
+    const d = (await get('/api/diagnose?namespace=kac-demo')).json(); expect(d.findings.map((f: any) => `${f.rule} ${f.resource.kind}/${f.resource.name}`).sort()).toEqual(['config-error Pod/config-missing', 'crashloop Pod/worker-9f8e7d6c5-p5l6m', 'image-pull Pod/api-7c9d8b6f5-h2j4k', 'netpol-deny Pod/locked', 'oom Pod/mem-hog', 'pod-unschedulable Pod/big-request', 'pvc-sc-missing PersistentVolumeClaim/fast-data', 'pvc-wffc PersistentVolumeClaim/later-data', 'replicas-unmet Deployment/worker', 'requests-exceed Pod/big-request', 'rollout-stuck Deployment/api', 'service-notready Service/api', 'service-selector Service/backend']); // every defect of the sample, and nothing else
     const sim = (await post('/api/netpol/simulate', { src: { namespace: 'kac-demo', name: 'mem-hog' }, dst: { namespace: 'kac-demo', name: 'locked' }, port: 80 })).json();
     expect(sim.verdict.allowed).toBe(false);
   });
@@ -116,13 +116,17 @@ describe('writes: read-only mode, dry-run, confirm, audit', () => {
   it('read-only mode blocks writes but allows dry-run with diff and PSA warnings', async () => {
     const w = await post('/api/apply', { yaml: dep }); expect(w.statusCode).toBe(403); expect(w.json().error).toBe('read_only');
     const d = (await post('/api/apply', { yaml: dep, dryRun: true })).json();
-    expect(d.results[0].created).toBe(true); expect(d.results[0].diff.some((l: any) => l.op === '+' && l.text.includes('nginx:1.27'))).toBe(true);
+    expect(d.results[0].created).toBe(true); expect(d.results[0].diff.filter((l: any) => l.text.includes('image:')).map((l: any) => [l.op, l.text.trim()])).toEqual([['+', 'image: nginx:1.27']]); expect(d.results[0].diff.filter((l: any) => l.op !== '+').map((l: any) => l.text)).toEqual(['']); // a new object: every line is new, but the empty end
     expect(d.results[0].warnings[0]).toContain('PodSecurity'); expect(d.results[0].kubectl.run[0]).toContain('--dry-run=server');
     expect((await get('/api/list?gvr=apps/v1/deployments&namespace=kac-demo')).json().items.some((x: any) => x.metadata.name === 'hello')).toBe(false);
   });
   it('admin mode: apply, scale(0 needs confirm), restart, rollback, delete(confirm)', async () => {
     await post('/api/mode', { mode: 'admin' });
     expect((await post('/api/apply', { yaml: dep })).statusCode).toBe(200);
+    // the same object twice in one file: the second does not stop at what the first has changed
+    const same = ['1', '2'].map((n) => `apiVersion: v1\nkind: ConfigMap\nmetadata: { name: twice, namespace: kac-demo }\ndata: { n: "${n}" }\n`).join('---\n'), look = (await post('/api/apply', { yaml: same, dryRun: true })).json(), seen = Object.fromEntries(look.results.map((r: any) => [r.target, r.seen]));
+    expect((await post('/api/apply', { yaml: same, seen })).json().results.map((r: any) => r.status)).toEqual(['saved', 'saved']);
+    const late = await post('/api/apply', { yaml: same, seen }); expect(late.statusCode).toBe(409); expect(late.json().message).toContain('아무것도 보내지 않았습니다');
     expect((await get('/api/object?gvr=apps/v1/deployments&namespace=kac-demo&name=hello')).json().object.spec.replicas).toBe(1);
     const z = await post('/api/action/scale', { gvr: 'apps/v1/deployments', namespace: 'kac-demo', name: 'hello', replicas: 0 }); expect(z.statusCode).toBe(428);
     expect((await post('/api/action/scale', { gvr: 'apps/v1/deployments', namespace: 'kac-demo', name: 'hello', replicas: 3 })).json().kubectl.run[0]).toBe('kubectl scale deployment/hello --replicas=3 -n kac-demo');
@@ -150,8 +154,8 @@ describe('writes: read-only mode, dry-run, confirm, audit', () => {
   });
   it('audit records actions with target and result', async () => {
     const a = (await get('/api/audit')).json();
-    expect(a.some((e: any) => e.action === 'delete' && e.target === 'Deployment kac-demo/hello' && e.result === 'ok')).toBe(true);
-    expect(a.some((e: any) => e.action === 'apply.dry-run' && e.dryRun)).toBe(true);
+    expect(a.filter((e: any) => e.target === 'Deployment kac-demo/hello' && e.action === 'delete').map((e: any) => e.result)).toEqual(['ok']);
+    const tries = a.filter((e: any) => /dry-run/.test(e.action)); expect(tries.length).toBeGreaterThan(0); expect(tries.every((e: any) => e.dryRun === true)).toBe(true); expect(a.filter((e: any) => !/dry-run/.test(e.action)).every((e: any) => !e.dryRun)).toBe(true);
   });
   it('403 from a read-only credential is shown as forbidden, context switch resets to read mode', async () => {
     expect((await post('/api/context', { context: 'readonly' })).json().ok).toBe(true);

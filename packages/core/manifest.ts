@@ -30,7 +30,7 @@ export function rbacProblem(o: any): Problem {
     r.nonResourceURLs?.length ? null : first(r.apiGroups?.length ? null : required(`${p}.apiGroups`, 'resource rules must supply at least one api group (core는 "")'), r.resources?.length ? null : required(`${p}.resources`, 'resource rules must supply at least one resource')));
   const subject: Check = (s, p) => first(
     oneOf(`${p}.kind`, s.kind, ['User', 'Group', 'ServiceAccount']), s.name ? text(s.name, `${p}.name`) : required(`${p}.name`),
-    s.kind === 'ServiceAccount' ? (s.namespace ? text(s.namespace, `${p}.namespace`) : required(`${p}.namespace`)) : null);
+    s.kind === 'ServiceAccount' ? (s.namespace ? text(s.namespace, `${p}.namespace`) : o.kind === 'ClusterRoleBinding' ? required(`${p}.namespace`) : null) : null);
   return first(metadata(o), () => (o.kind.endsWith('Binding')
     ? first(maps(o.subjects, 'subjects', subject),
       !isMap(o.roleRef) ? (o.roleRef == null ? required('roleRef') : invalid('roleRef', o.roleRef, '필드 묶음(kind, name)이어야 합니다')) : null,

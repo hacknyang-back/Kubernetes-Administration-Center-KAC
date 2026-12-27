@@ -24,15 +24,15 @@ const deepMerge = (a: any, b: any): any => {
   return o;
 };
 
-export function startFake(port = 0, opts: { cluster?: ReturnType<typeof sampleCluster>; readonly?: boolean; intercept?: (method: string, path: string, res: http.ServerResponse, url: URL) => number | void | Promise<number | void>; upgrade?: (url: URL, sock: import('node:stream').Duplex, req: http.IncomingMessage) => boolean } = {}) { // intercept: delay a request, answer it through res, or return a status ≥ 400 to make it fail · upgrade: true = handled
+export function startFake(port = 0, opts: { cluster?: ReturnType<typeof sampleCluster>; readonly?: boolean; intercept?: (method: string, path: string, res: http.ServerResponse, url: URL, body?: any) => number | void | Promise<number | void>; upgrade?: (url: URL, sock: import('node:stream').Duplex, req: http.IncomingMessage) => boolean } = {}) { // intercept: delay a request, answer it through res, or return a status ≥ 400 to make it fail · upgrade: true = handled
   const c = opts.cluster ?? sampleCluster();
   const store: Record<string, any[]> = c.objects;
   store.events = store.events ?? [];
   let rv = 5000;
-  const bus = new EventEmitter(); bus.setMaxListeners(100);
+  const bus = new EventEmitter(); bus.setMaxListeners(100); const past: { rv: number; e: any }[] = []; bus.on('ev', (e) => { past.push({ rv, e: { ...e, o: structuredClone(e.o) } }); if (past.length > 500) past.shift(); });
   const readonly = opts.readonly ?? process.env.FAKE_READONLY === '1';
   const keyOf = (r: Res) => r.resource;
-  const list = (r: Res) => (r.group === '' && r.resource === 'events' ? [] : (store[keyOf(r)] ??= []));
+  const list = (r: Res) => (store[keyOf(r)] ??= []);
 
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url!, 'http://x'); const p = decodeURIComponent(u.pathname).replace(/\/$/, '') || '/'; // decoded before it is split, as net/http does
@@ -41,7 +41,7 @@ export function startFake(port = 0, opts: { cluster?: ReturnType<typeof sampleCl
     const send = (code: number, o: any, headers: Record<string, string> = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', ...headers }); res.end(JSON.stringify(o)); };
     const text = (code: number, t: string) => { res.writeHead(code, { 'Content-Type': 'text/plain' }); res.end(t); };
 
-    const forced = await opts.intercept?.(req.method!, p, res, u); if (res.headersSent) return;
+    const forced = await opts.intercept?.(req.method!, p, res, u, body); if (res.headersSent) return;
     if (forced) return send(forced, status(forced, forced === 403 ? 'Forbidden' : 'InternalError', `forced ${forced} for ${p}`));
 
     // discovery & health
@@ -82,6 +82,7 @@ export function startFake(port = 0, opts: { cluster?: ReturnType<typeof sampleCl
       if (u.searchParams.get('watch')) {
         res.writeHead(200, { 'Content-Type': 'application/json', 'Transfer-Encoding': 'chunked' }); res.flushHeaders(); // like a real API server
         const on = (e: any) => { if (e.r === r && (!ns || e.o.metadata.namespace === ns)) res.write(JSON.stringify({ type: e.type, object: e.o }) + '\n'); };
+        const from = u.searchParams.get('resourceVersion'); if (from) for (const x of past) if (x.rv > +from) on(x.e); // what happened since the list
         bus.on('ev', on);
         const bm = setInterval(() => res.write(JSON.stringify({ type: 'BOOKMARK', object: { kind: r.kind, metadata: { resourceVersion: String(rv) } } }) + '\n'), 10000);
         const t = setTimeout(() => res.end(), (+u.searchParams.get('timeoutSeconds')! || 240) * 1000);
@@ -125,6 +126,7 @@ export function startFake(port = 0, opts: { cluster?: ReturnType<typeof sampleCl
     if (req.method === 'GET') { const o = find(); return o ? send(200, o) : send(404, status(404, 'NotFound', `${resource}${group ? '.' + group : ''} "${name}" not found`)); }
     if (req.method === 'DELETE') {
       const o = find(); if (!o) return send(404, status(404, 'NotFound', `${resource} "${name}" not found`));
+      if (body?.preconditions?.uid && body.preconditions.uid !== o.metadata.uid) return send(409, status(409, 'Conflict', `Operation cannot be fulfilled on ${resource} "${name}": Precondition failed: UID in precondition: ${body.preconditions.uid}, UID in object meta: ${o.metadata.uid}`));
       if (!dry) { items.splice(items.indexOf(o), 1); rv++; emit('DELETED', o); }
       return send(200, o, warn);
     }
@@ -134,6 +136,7 @@ export function startFake(port = 0, opts: { cluster?: ReturnType<typeof sampleCl
       let next: any;
       if (ct.startsWith('application/apply-patch')) {
         if (!body.metadata?.name) return send(422, status(422, 'Invalid', 'metadata.name: Required value'));
+        if (body.metadata.resourceVersion && body.metadata.resourceVersion !== (cur?.metadata.resourceVersion ?? '')) return send(409, status(409, 'Conflict', `Operation cannot be fulfilled on ${resource} "${name}": the object has been modified; please apply your changes to the latest version and try again`));
         next = cur ? deepMerge(cur, body) : { ...body, metadata: { ...body.metadata, uid: `uid-new-${rv}`, creationTimestamp: new Date().toISOString() } };
       } else {
         if (!cur) return send(404, status(404, 'NotFound', `${resource} "${name}" not found`));
@@ -176,5 +179,5 @@ export function startFake(port = 0, opts: { cluster?: ReturnType<typeof sampleCl
       return fail(127, `sh: ${cmd[0]}: not found\n`);
     });
   });
-  return new Promise<{ port: number; /** change an object as a controller would */ touch: (resource: string, name: string, f: (o: any) => void) => void; add: (resource: string, o: any) => void; drop: (resource: string, which: (o: any) => boolean) => void; close: () => void }>((resolve) => server.listen(port, '127.0.0.1', () => resolve({ port: (server.address() as any).port, touch: (resource, name, f) => { const r = SERVED.find((x) => x.resource === resource)!, o = store[resource].find((x) => x.metadata.name === name); f(o); o.metadata.resourceVersion = String(++rv); bus.emit('ev', { type: 'MODIFIED', r, o }); }, add: (resource, o) => { store[resource].push(o); }, drop: (resource, which) => { store[resource] = store[resource].filter((o) => !which(o)); }, close: () => { wss.close(); server.close(); } })));
+  return new Promise<{ port: number; /** change an object as a controller would */ touch: (resource: string, name: string, f: (o: any) => void) => void; add: (resource: string, o: any) => void; drop: (resource: string, which: (o: any) => boolean) => void; close: () => void }>((resolve) => server.listen(port, '127.0.0.1', () => resolve({ port: (server.address() as any).port, touch: (resource, name, f) => { const r = SERVED.find((x) => x.resource === resource)!, o = store[resource].find((x) => x.metadata.name === name); if (!o) return; f(o); o.metadata.resourceVersion = String(++rv); bus.emit('ev', { type: 'MODIFIED', r, o }); }, add: (resource, o) => { store[resource].push(o); }, drop: (resource, which) => { store[resource] = store[resource].filter((o) => !which(o)); }, close: () => { wss.close(); server.close(); } })));
 }

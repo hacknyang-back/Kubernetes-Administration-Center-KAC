@@ -16,7 +16,7 @@ const html = (x: Ctx, root: string, def: string) => (path: string) => { const f 
 /** A program that needs its database: says why it cannot start, in the words of a Go program. */
 function database(x: Ctx, who: string): string | null {
   const e = x.cr.env; for (const k of ['DB_HOST', 'DB_PASSWORD']) if (e.DB_HOST !== undefined || e.DB_REQUIRED === 'true') if (!e[k]) return `panic: required environment variable ${k} is not set`;
-  if (!e.DB_HOST) return null; const port = +(e.DB_PORT ?? 5432), r = tcp(x.w, { pod: x.pod }, e.DB_HOST, port), at = `${e.DB_HOST}:${port}`;
+  if (!e.DB_HOST) return null; const port = /^\d+$/.test(e.DB_PORT ?? '') ? +e.DB_PORT : 5432, r = tcp(x.w, { pod: x.pod }, e.DB_HOST, port), at = `${e.DB_HOST}:${port}`;
   if (!r.ok) return r.err === 'dns' ? `${who}: cannot connect to database: dial tcp: lookup ${e.DB_HOST} on 10.96.0.10:53: ${r.slow ? 'read udp: i/o timeout' : 'no such host'}` : `${who}: cannot connect to database: dial tcp ${at}: ${r.err === 'refused' ? 'connect: connection refused' : 'i/o timeout'}`;
   const db: CR[] = Object.values((r.pod && x.w.rt[r.pod.metadata.uid]) ?? {}), want = db.find((c) => c.env.POSTGRES_PASSWORD !== undefined)?.env.POSTGRES_PASSWORD; return want !== undefined && want !== e.DB_PASSWORD ? `${who}: cannot connect to database: FATAL: password authentication failed for user "${e.DB_USER ?? 'postgres'}" (SQLSTATE 28P01)` : null;
 }
@@ -61,8 +61,10 @@ export const fullName = (image: string) => { const [first] = image.split('/'), r
 export type Plan = { serve: true } | { script: string } | { missing: string } | { done: true };
 const q = (a: string[]) => a.map((x) => `'${x.replaceAll("'", `'\\''`)}'`).join(' ');
 const SHELLS = ['sh', '/bin/sh', 'bash', '/bin/bash', 'ash', '/bin/ash'], TOOLS = ['sleep', 'echo', 'cat', 'ls', 'env', 'printenv', 'date', 'wget', 'curl', 'nslookup', 'nc', 'tail', 'true', 'false', 'id', 'hostname', 'touch', 'printf', 'grep', 'head', 'test', 'whoami'];
-export function planOf(c: any, app: App): Plan {
-  const own = c.command?.length ? c.command : [], args = c.args ?? []; let argv: string[] = [...own, ...args];
+/** $(NAME) in command and args is filled in by the kubelet; $$(NAME) is written as $(NAME), and an unknown name stays as it is. */
+const filled = (l: string[] | undefined, env: Record<string, string>) => (l ?? []).map((a) => a.replace(/\$\$|\$\(([^)]*)\)/g, (m, n) => (m === '$$' ? '$' : Object.hasOwn(env, n) ? env[n] : m)));
+export function planOf(c: any, app: App, env: Record<string, string> = {}): Plan {
+  const own = filled(c.command, env), args = filled(c.args, env); let argv: string[] = [...own, ...args];
   if (!own.length && app.name === 'stress' && args.length) return args[0] === 'stress' ? { serve: true } : { missing: args[0] }; // this image has a CMD and no ENTRYPOINT: args take its place
   if (!own.length && app.bin && !(app.shell && (SHELLS.includes(args[0]) || TOOLS.includes(args[0])))) return { serve: true };
   if (!argv.length) return { done: true }; const name = argv[0].split('/').pop()!; if (app.bin && (argv[0] === app.bin || name === app.bin.split('/').pop())) return { serve: true };
@@ -80,7 +82,7 @@ export const trim = (cr: CR) => { if (cr.log.length > 120) cr.log.splice(0, cr.l
 
 /** What a command typed or scripted inside a container does. */
 export function inside(x: Ctx): Env {
-  const { w, pod, cr } = x, from = { pod }, app = appIn(x.c)!.app; const e: Env = { env: cr.env, read: (p) => readFile(x, p), write: (p, t, add) => writeFile(x, p, t, add), notFound: (n) => `sh: ${n}: not found\n`, run: (a, stdin) => run(a, stdin) };
+  const { w, pod, cr } = x, from = { pod }, app = appIn(x.c)!.app; const e: Env = { env: cr.env, busybox: app.name === 'busybox', read: (p) => readFile(x, p), write: (p, t, add) => writeFile(x, p, t, add), notFound: (n) => `sh: ${n}: not found\n`, run: (a, stdin) => run(a, stdin) };
   const run = (a: string[], _in: string | null): Result | null => {
     const name = a[0].split('/').pop()!, plain = a.slice(1).filter((y) => !y.startsWith('-'));
     if (SHELLS.includes(a[0])) { const i = a.findIndex((y) => /^-[a-z]*c$/.test(y)); return i > 0 ? { rc: 0, out: collect(a[i + 1], e) } : { rc: 0, out: '' }; }
@@ -89,7 +91,7 @@ export function inside(x: Ctx): Env {
       case 'env': case 'printenv': if (plain[0]) return e.env[plain[0]] === undefined ? { rc: 1 } : { rc: 0, out: `${e.env[plain[0]]}\n` }; return { rc: 0, out: Object.entries(e.env).map(([k, v]) => `${k}=${v}\n`).join('') };
       case 'date': return { rc: 0, out: `${new Date(Date.parse('2027-01-04T00:00:00Z') + w.t * 1000).toUTCString()}\n` };
       case 'hostname': return { rc: 0, out: `${pod.spec.hostname ?? pod.metadata.name}\n` };
-      case 'id': case 'whoami': { const u = userOf(x); return { rc: 0, out: name === 'id' ? `uid=${u} gid=${x.c.securityContext?.runAsGroup ?? pod.spec.securityContext?.runAsGroup ?? 0}${pod.spec.securityContext?.fsGroup ? ` groups=${pod.spec.securityContext.fsGroup}` : ''}\n` : u ? `whoami: unknown uid ${u}\n` : 'root\n' }; }
+      case 'id': case 'whoami': { const u = userOf(x); if (name === 'id' && a[1] === '-u') return { rc: 0, out: `${u}\n` }; return { rc: 0, out: name === 'id' ? `uid=${u} gid=${x.c.securityContext?.runAsGroup ?? pod.spec.securityContext?.runAsGroup ?? 0}${pod.spec.securityContext?.fsGroup ? ` groups=${pod.spec.securityContext.fsGroup}` : ''}\n` : u ? `whoami: unknown uid ${u}\n` : 'root\n' }; }
       case 'ls': { const p = (plain[0] ?? '/').replace(/\/$/, '') || '/', names = listFiles(x, p); return names ? { rc: 0, out: names.map((n) => `${n}\n`).join('') } : { rc: 1, err: `ls: ${p}: No such file or directory\n` }; }
       case 'touch': { const m = plain[0] && writeFile(x, plain[0], '', true); return m ? { rc: 1, err: m } : { rc: 0 }; } case 'mkdir': return { rc: 0 };
       case 'rm': { const k = plain[0] && readFile(x, plain[0]) !== null; if (k) { const m = writeFile(x, plain[0], null, false); return m ? { rc: 1, err: m } : { rc: 0 }; } return a.includes('-f') || a.includes('-rf') ? { rc: 0 } : { rc: 1, err: `rm: can't remove '${plain[0]}': No such file or directory\n` }; }
