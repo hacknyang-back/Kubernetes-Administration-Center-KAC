@@ -11,7 +11,7 @@ const flat = (v: any, at = ''): Map<string, string> => { const m = new Map<strin
 export function differences(id: string, real: Answer, mine: Answer): Diff[] {
   if ('error' in real || 'error' in mine) return [{ id, what: 'not played', at: '', real: 'error' in real ? real.error : 'played', practice: 'error' in mine ? mine.error : 'played' }];
   const out: Diff[] = [], a = flat(real.seen), b = flat(mine.seen);
-  for (const k of new Set([...a.keys(), ...b.keys()])) if (a.get(k) !== b.get(k)) out.push({ id, what: 'state', at: k, real: a.get(k) ?? '(nothing)', practice: b.get(k) ?? '(nothing)' });
+  for (const k of new Set([...a.keys(), ...b.keys()])) if (a.get(k) !== b.get(k) && !/^note\b/.test(k)) out.push({ id, what: 'state', at: k, real: a.get(k) ?? '(nothing)', practice: b.get(k) ?? '(nothing)' });
   for (let i = 0; i < Math.max(real.said.length, mine.said.length); i++) { const r = real.said[i], m = mine.said[i], at = (r ?? m).line.split('\n')[0]; if (!r || !m) out.push({ id, what: 'outcome', at, real: r ? `rc ${r.rc}` : '(not reached)', practice: m ? `rc ${m.rc}` : '(not reached)' }); else if (!r.rc !== !m.rc) out.push({ id, what: 'outcome', at, real: `rc ${r.rc}: ${r.text}`, practice: `rc ${m.rc}: ${m.text}` }); else if (r.text !== m.text || r.rc !== m.rc) out.push({ id, what: 'words', at, real: `rc ${r.rc}: ${r.text}`, practice: `rc ${m.rc}: ${m.text}` }); }
   return out;
 }

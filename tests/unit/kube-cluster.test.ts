@@ -51,7 +51,7 @@ describe('workloads', () => {
 });
 describe('placement', () => {
   it('says why a Pod does not fit, node by node', () => {
-    putDocs(w, pod('big', '{ containers: [{ name: a, image: nginx, resources: { requests: { cpu: "9" } } }] }') + pod('sel', '{ nodeSelector: { disk: ssd }, containers: [{ name: a, image: nginx }] }')); pass(w, 3); expect(events('FailedScheduling')).toContain('0/4 nodes are available: 1 node(s) had untolerated taint(s), 3 Insufficient cpu. preemption: 0/4 nodes are available: 1 Preemption is not helpful for scheduling, 3 No preemption victims found for incoming pod.');
+    putDocs(w, pod('big', '{ containers: [{ name: a, image: nginx, resources: { requests: { cpu: "9" } } }] }') + pod('sel', '{ nodeSelector: { disk: ssd }, containers: [{ name: a, image: nginx }] }')); pass(w, 3); expect(events('FailedScheduling')).toContain('0/4 nodes are available: 1 node(s) had untolerated taint(s), 3 Insufficient cpu. preemption: 0/4 nodes are available: 4 Preemption is not helpful for scheduling.');
     expect(events('FailedScheduling').some((m) => m.includes("3 node(s) didn't match Pod's node affinity/selector"))).toBe(true); sh('kubectl label node worker-2 disk=ssd'); pass(w, 8); expect(get(w, 'pods', 'default', 'sel').spec.nodeName).toBe('worker-2'); expect(status('sel')).toBe('Running');
   });
   it('spreads over zones, keeps apart what must be apart, and pushes out the less important', () => {

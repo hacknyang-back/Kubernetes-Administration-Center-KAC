@@ -39,4 +39,4 @@ export function ask(g: Ground, from: string, url: string, box = ''): string {
 }
 /** The same question until the answer stays the same: rules of the network need a moment. */
 export const steady = (g: Ground, f: () => string): string => g.still(f, { least: 2, calm: 4, max: 40 });
-export const events = (g: Ground, reason: RegExp) => [...new Set(g.list('events').filter((e) => reason.test(e.reason)).map((e) => `${e.type} ${e.reason}: ${e.message}`))].sort();
+export const events = (g: Ground, reason: RegExp) => [...new Set(g.list('events').filter((e) => reason.test(e.reason)).map((e) => `${e.type} ${e.reason}: ${e.message.trim()}`))].sort();

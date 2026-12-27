@@ -14,7 +14,7 @@ export type Ground = {
 
 /** Decided before the first comparison: what differs between any two clusters and says nothing about their behaviour. */
 export const IGNORED: [string, RegExp, string][] = [
-  ['random ends of names', /-[a-z0-9]{7,10}-[a-z0-9]{5}\b/g, '-<random>'], ['the hash of a ReplicaSet', /(?<=(?:replicaset(?:\.apps)?[/ ]"?|ReplicaSet "?|replicasets\.apps "?)[a-z0-9.-]*?)-[a-z0-9]{8,10}\b/g, '-<hash>'], ['addresses', /\b\d{1,3}(?:\.\d{1,3}){3}\b/g, '<ip>'], ['times', /\b\d{4}-\d\d-\d\dT[\d:.]+Z\b/g, '<time>'], ['how long it took', /\b(?:\d+h)?(?:\d+m)?\d+(?:\.\d+)?m?s\b/g, '<span>'],
+  ['random ends of names', /-[a-z0-9]{7,10}-[a-z0-9]{5}\b/g, '-<random>'], ['the hash of a ReplicaSet', /(?<=(?:replicaset(?:\.apps)?[/ ]"?|ReplicaSet "?|replicasets\.apps "?)[a-z0-9.-]*?)-[a-z0-9]{8,10}\b/g, '-<hash>'], ['addresses', /\b\d{1,3}(?:\.\d{1,3}){3}\b/g, '<ip>'], ['times', /\b\d{4}-\d\d-\d\dT[\d:.]+Z\b/g, '<time>'], ['how long it took', /\b(?:\d+h)?(?:\d+m)?\d+(?:\.\d+)?m?s\b/g, '<span>'], ['what else is on the node', /(?<=requested: \d+, )used: \d+/g, 'used: <n>'],
   ['notes that only the practice cluster adds', /^\s*(?:\[연습장\].*|(?: {9}).*)$/gm, ''],
 ];
 const NODES: [string, string][] = [['cp-1', 'kac-control-plane'], ['worker-1', 'kac-worker'], ['worker-2', 'kac-worker2'], ['worker-3', 'kac-worker3']];

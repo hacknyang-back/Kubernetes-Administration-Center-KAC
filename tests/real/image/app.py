@@ -77,7 +77,7 @@ def database():
                 end(f'panic: required environment variable {k} is not set')
     if not env.get('DB_HOST'):
         return
-    host, port = env['DB_HOST'], int(env.get('DB_PORT', 5432))
+    host, port = env['DB_HOST'], int(env['DB_PORT']) if env.get('DB_PORT', '').isdigit() else 5432  # a Service named db sets DB_PORT=tcp://...
     why = dial(host, port)
     if why:
         end(f'shop-api: cannot connect to database: {why}')

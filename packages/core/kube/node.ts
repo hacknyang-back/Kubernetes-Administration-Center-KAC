@@ -1,11 +1,12 @@
 // The kubelet of each node: static Pods, volumes, images, containers one after the other, probes, restarts, and what it reports about its Pods.
 import YAML from 'yaml';
 import { parseQuantity } from '../podstatus.ts';
-import { at, ApiErr, cond, create, CP, drop, get, hash, list, say, secondsOf, setCond, touch, apiUp, type CR, type World } from './world.ts';
+import { at, ApiErr, cond, create, CP, drop, get, hash, list, say, secondsOf, setCond, touch, apiUp, sumOf, type CR, type World } from './world.ts';
 import { appOf, ctxOf, exec, fullName, inside, listening, planOf, portOf, respond, trim, userOf, type Ctx } from './apps.ts';
 import { claimOf, fieldOf, secretText } from './files.ts';
 import { compile, start, step, Unsupported } from './sh.ts';
 import { nodeIp } from './net.ts';
+import { nodeFits, resourcesOf } from './control.ts';
 
 const PULL = 2, BACKOFF = [5, 10, 20, 40]; // real: 10 s, doubled up to 5 minutes
 const fresh = (t: number): CR => ({ st: 'wait', why: 'ContainerCreating', at: t, n: 0, until: 0, started: false, ready: false, ok: 0, bad: 0, live: 0, env: {}, sub: {}, files: {}, log: [], prev: null, mem: 0, cpu: 0 });
@@ -14,17 +15,25 @@ const yaml = (t: string) => { if (!parsed.has(t)) { if (parsed.size > 60) parsed
 const mib = (q: any) => parseQuantity(q) / 2 ** 20;
 export const all = (pod: any) => [...(pod.spec.initContainers ?? []).map((c: any) => ({ c, init: true, side: c.restartPolicy === 'Always' })), ...pod.spec.containers.map((c: any) => ({ c, init: false, side: false }))];
 
+/** The variables that tell a container where the Services of its namespace are. Only those that exist when it starts. */
+function linksTo(s: any): Record<string, string> {
+  const up = (t: string) => t.toUpperCase().replaceAll('-', '_'), n = up(s.metadata.name), ip = s.spec.clusterIP, ps = s.spec.ports ?? [], o: Record<string, string> = { [`${n}_SERVICE_HOST`]: ip, [`${n}_SERVICE_PORT`]: String(ps[0]?.port) };
+  ps.forEach((p: any, i: number) => { const proto = p.protocol ?? 'TCP', url = `${proto.toLowerCase()}://${ip}:${p.port}`, k = `${n}_PORT_${p.port}_${proto}`; if (p.name) o[`${n}_SERVICE_PORT_${up(p.name)}`] = String(p.port); if (!i) o[`${n}_PORT`] = url; Object.assign(o, { [k]: url, [`${k}_PROTO`]: proto.toLowerCase(), [`${k}_PORT`]: String(p.port), [`${k}_ADDR`]: ip }); }); return o;
+}
+/** $(NAME) as the kubelet reads it: what is not known stays, and $$ is one $. */
+export const expand = (t: string, env: Record<string, string>) => t.replace(/\$(\$|\(([^)]*)\))/g, (m, a, n) => (a === '$' ? '$' : env[n] ?? m));
 /** The environment that a container gets, or the reason why it cannot be started. */
 export function envOf(w: World, pod: any, c: any): { env: Record<string, string> } | { why: string } {
-  const env: Record<string, string> = { PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', HOSTNAME: pod.spec.hostname ?? pod.metadata.name, KUBERNETES_SERVICE_HOST: '10.96.0.1', KUBERNETES_SERVICE_PORT: '443' }, ns = pod.metadata.namespace;
+  const env: Record<string, string> = { PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', HOSTNAME: pod.spec.hostname ?? pod.metadata.name, KUBERNETES_SERVICE_HOST: '10.96.0.1', KUBERNETES_SERVICE_PORT: '443' }, ns = pod.metadata.namespace, links: Record<string, string> = {};
+  for (const s of [...list(w, 'services', 'default').filter((x) => x.metadata.name === 'kubernetes'), ...(pod.spec.enableServiceLinks === false ? [] : list(w, 'services', ns))]) if (s.spec.clusterIP && s.spec.clusterIP !== 'None') Object.assign(links, linksTo(s));
   const read = (kind: 'configmaps' | 'secrets', name: string) => { const o = get(w, kind, ns, name); return o ? (kind === 'secrets' ? secretText(o) : o.data ?? {}) : null; };
   for (const f of c.envFrom ?? []) { const [kind, r] = f.configMapRef ? ['configmaps', f.configMapRef] as const : ['secrets', f.secretRef] as const, d = read(kind, r?.name); if (!d) { if (r?.optional) continue; return { why: `${kind.slice(0, -1)} "${r?.name}" not found` }; } for (const [k, v] of Object.entries(d)) env[(f.prefix ?? '') + k] = String(v); }
   for (const e of c.env ?? []) {
-    const v = e.valueFrom; if (!v) { env[e.name] = String(e.value ?? '').replace(/\$\((\w+)\)/g, (m, n) => env[n] ?? m); continue; }
+    const v = e.valueFrom; if (!v) { env[e.name] = expand(String(e.value ?? ''), { ...links, ...env }); continue; }
     if (v.fieldRef) { env[e.name] = fieldOf(pod, v.fieldRef.fieldPath, w); continue; } if (v.resourceFieldRef) { const [what, r] = v.resourceFieldRef.resource.split('.'), q = c.resources?.[what]?.[r]; env[e.name] = r === 'cpu' ? String(Math.ceil(parseQuantity(q))) : String(parseQuantity(q)); continue; }
     const [kind, r] = v.configMapKeyRef ? ['configmaps', v.configMapKeyRef] as const : ['secrets', v.secretKeyRef] as const, d = read(kind, r?.name); if (!d) { if (r?.optional) continue; return { why: `${kind.slice(0, -1)} "${r?.name}" not found` }; } if (d[r.key] === undefined) { if (r.optional) continue; return { why: `couldn't find key ${r.key} in ${kind === 'configmaps' ? 'ConfigMap' : 'Secret'} ${ns}/${r.name}` }; } env[e.name] = String(d[r.key]);
   }
-  return { env };
+  return { env: { ...links, ...env } };
 }
 /** What keeps the volumes of a Pod from being mounted. */
 function volumeTrouble(w: World, pod: any): string | null {
@@ -40,6 +49,8 @@ const put = (cr: CR, text: string) => { cr.log.push(...text.replace(/\n$/, '').s
 function ended(w: World, cr: CR, code: number, why?: string) {
   const reason = why ?? (code ? 'Error' : 'Completed'); cr.last = { why: reason, code, at: w.t, from: cr.at }; cr.st = 'done'; cr.why = reason; cr.code = code; cr.ready = cr.started = false; cr.live = cr.ok = cr.bad = 0; delete cr.place;
 }
+/** Told to stop: a server ends well, a shell that only sleeps has to be killed. */
+const stopped = (w: World, c: any, cr: CR) => { const kind = appOf(c.image)?.app.bin && !cr.place; ended(w, cr, kind ? 0 : 137, kind ? 'Completed' : 'Error'); };
 /** Waiting for its next try; the pause grows. */
 function again(w: World, pod: any, c: any, cr: CR) {
   const pause = BACKOFF[Math.min(cr.n, BACKOFF.length - 1)]; if (w.t - (cr.last?.from ?? 0) > 600) cr.n = 0;
@@ -49,6 +60,8 @@ function again(w: World, pod: any, c: any, cr: CR) {
 /** Image, settings, user, program: the first that does not work is what the Pod shows. */
 function launch(w: World, pod: any, c: any, cr: CR) {
   const host = w.hosts[pod.spec.nodeName], found = appOf(c.image), wait = (why: string, msg: string) => { cr.st = 'wait'; cr.why = why; cr.msg = msg; };
+  const repo = c.image.replace(/@.*$/, '').replace(/:[^/:]*$/, ''), path = /[.:]|^localhost\//.test(repo.split('/')[0]) ? repo.split('/').slice(1).join('/') : repo;
+  if (/[A-Z]/.test(path) || !path) { const m = `Failed to apply default image tag "${c.image}": couldn't parse image name "${c.image}": invalid reference format${path ? `: repository name (${repo.includes('/') ? path : `library/${path}`}) must be lowercase` : ''}`; if (cr.why !== 'InvalidImageName') say(w, 'Warning', 'InspectFailed', pod, m, 'kubelet'); wait('InvalidImageName', m); say(w, 'Warning', 'Failed', pod, 'Error: InvalidImageName', 'kubelet'); return; }
   if (!host.images.includes(c.image) || (c.imagePullPolicy === 'Always' && cr.pulling === undefined)) {
     if (c.imagePullPolicy === 'Never') { wait('ErrImageNeverPull', `Container image "${c.image}" is not present with pull policy of Never`); say(w, 'Warning', 'ErrImageNeverPull', pod, cr.msg!, 'kubelet'); return; }
     if (cr.until > w.t) return; if (cr.pulling === undefined || cr.why === 'ImagePullBackOff') { cr.pulling = w.t; cr.why = cr.why === 'ImagePullBackOff' ? cr.why : 'ContainerCreating'; say(w, 'Normal', 'Pulling', pod, `Pulling image "${c.image}"`, 'kubelet'); if (cr.why === 'ImagePullBackOff') cr.why = 'ErrImagePull'; return; } if (w.t - cr.pulling < PULL) return;
@@ -97,15 +110,22 @@ function live(w: World, pod: any, c: any, cr: CR) {
 /** What kubectl shows of the containers. */
 function report(w: World, pod: any) {
   const rt = w.rt[pod.metadata.uid] ?? {}, st = structuredClone(pod.status ?? {}), had = JSON.stringify(st); const one = ({ c }: any) => { const cr = rt[c.name] ?? { ...fresh(w.t), why: 'PodInitializing' }; const term = (l: any) => ({ terminated: { exitCode: l.code, reason: l.why, startedAt: at(l.from), finishedAt: at(l.at), ...(l.msg ? { message: l.msg } : {}) } });
-    return { name: c.name, image: c.image, ready: cr.ready || (cr.st === 'done' && cr.code === 0 && (pod.spec.initContainers ?? []).includes(c)), started: cr.st === 'run' && cr.started, restartCount: cr.n, state: cr.st === 'run' ? { running: { startedAt: at(cr.at) } } : cr.st === 'done' ? term(cr.last) : { waiting: { reason: cr.why, ...(cr.msg ? { message: cr.msg } : {}) } }, ...(cr.last && cr.st !== 'done' ? { lastState: term(cr.last) } : { lastState: {} }), ...(cr.st === 'run' ? { containerID: `containerd://${hash([pod.metadata.uid, c.name, cr.n])}` } : {}) }; };
+    return { name: c.name, image: c.image, ready: (pod.spec.initContainers ?? []).includes(c) && c.restartPolicy !== 'Always' ? cr.st === 'done' && cr.code === 0 : cr.ready, started: cr.st === 'run' && cr.started, restartCount: cr.n, state: cr.st === 'run' ? { running: { startedAt: at(cr.at) } } : cr.st === 'done' ? term(cr.last) : { waiting: { reason: cr.why, ...(cr.msg ? { message: cr.msg } : {}) } }, ...(cr.last && cr.st !== 'done' ? { lastState: term(cr.last) } : { lastState: {} }), ...(cr.st === 'run' ? { containerID: `containerd://${hash([pod.metadata.uid, c.name, cr.n])}` } : {}) }; };
   const l = all(pod), inits = l.filter((y) => y.init), apps = l.filter((y) => !y.init); if (inits.length) st.initContainerStatuses = inits.map(one); st.containerStatuses = apps.map(one);
-  const ini = inits.every(({ c, side }) => (side ? rt[c.name]?.started && rt[c.name]?.st === 'run' : rt[c.name]?.st === 'done' && rt[c.name].code === 0)); const crs = apps.map(({ c }) => rt[c.name]), policy = pod.spec.restartPolicy;
+  const ini = inits.every(({ c, side }) => (side ? (rt[c.name]?.started && rt[c.name]?.st === 'run') || apps.some((a) => rt[a.c.name]?.last || rt[a.c.name]?.st === 'run') : rt[c.name]?.st === 'done' && rt[c.name].code === 0)); const crs = apps.map(({ c }) => rt[c.name]), policy = pod.spec.restartPolicy;
   const over = ini && crs.every((r) => r?.st === 'done') && (policy === 'Never' || (policy === 'OnFailure' && crs.every((r) => r!.code === 0))), badInit = policy === 'Never' && inits.some(({ c, side }) => !side && rt[c.name]?.st === 'done' && rt[c.name].code !== 0);
   st.phase = badInit ? 'Failed' : over ? (crs.every((r) => r!.code === 0) ? 'Succeeded' : 'Failed') : ini && crs.some((r) => r && (r.st === 'run' || r.n > 0 || r.st === 'done' || r.last)) ? 'Running' : 'Pending';
   const ready = ini && !['Succeeded', 'Failed'].includes(st.phase) && crs.every((r) => r?.ready) && inits.every(({ c, side }) => !side || rt[c.name]?.ready), done = st.phase === 'Succeeded', names = apps.filter(({ c }) => !rt[c.name]?.ready).map(({ c }) => c.name).join(' '); const o = { ...pod, status: st };
   setCond(w, o, 'PodReadyToStartContainers', !!st.podIP); setCond(w, o, 'Initialized', ini, ini ? (done ? 'PodCompleted' : undefined) : 'ContainersNotInitialized', ini ? undefined : `containers with incomplete status: [${inits.filter(({ c, side }) => !side && !(rt[c.name]?.st === 'done' && rt[c.name].code === 0)).map(({ c }) => c.name).join(' ')}]`);
   for (const t of ['Ready', 'ContainersReady']) setCond(w, o, t, !!ready, ready ? undefined : done ? 'PodCompleted' : 'ContainersNotReady', ready || done ? undefined : `containers with unready status: [${names}]`); st.startTime ??= at(w.t);
   if (JSON.stringify(st) !== had) { pod.status = st; touch(w, pod); }
+}
+/** The kubelet looks once more before it takes a Pod: one that names its node (`nodeName`) never met the scheduler. Null when it is welcome. */
+function refused(w: World, node: any, pod: any): { reason: string; message: string } | null {
+  if (pod.metadata.annotations?.['kubernetes.io/config.source'] === 'file') return null; const no = (reason: string, t: string) => ({ reason, message: `Pod was rejected: ${t}` }), here = list(w, 'pods').filter((p) => p !== pod && p.spec.nodeName === node.metadata.name && !['Succeeded', 'Failed'].includes(p.status?.phase) && Object.keys(w.rt[p.metadata.uid] ?? {}).length), short = (r: string, need: number, used: number, has: number) => no(`OutOf${r}`, `Node didn't have enough resource: ${r}, requested: ${need}, used: ${used}, capacity: ${has}`), most = +(node.status.allocatable.pods ?? Infinity);
+  if (here.length + 1 > most) return short('pods', 1, here.length, most);
+  for (const r of resourcesOf(pod.spec)) { if (node.status.allocatable[r] === undefined) continue; const k = r === 'cpu' ? 1000 : 1, sum = (p: any) => Math.round(sumOf(p.spec, 'requests', r) * k), need = sum(pod), used = here.reduce((s, p) => s + sum(p), 0), has = Math.round(parseQuantity(node.status.allocatable[r]) * k); if (need > 0 && need > has - used) return short(r, need, used, has); }
+  if (!nodeFits(pod.spec, node)) return no('NodeAffinity', "Predicate NodeAffinity failed: node(s) didn't match Pod's node affinity/selector"); return null;
 }
 function podIp(w: World, node: any): string { const net = node.spec.podCIDR.split('.').slice(0, 3).join('.'), used = new Set(list(w, 'pods').map((p) => p.status?.podIP)); for (let i = 0; i < 250; i++) { const k = `ip:${node.metadata.name}`; w.hits[k] = ((w.hits[k] ?? 9) + 1) % 250; const ip = `${net}.${w.hits[k] + 2}`; if (!used.has(ip)) return ip; } return `${net}.254`; }
 function podOn(w: World, node: any, pod: any) {
@@ -115,8 +135,9 @@ function podOn(w: World, node: any, pod: any) {
     if (w.t - began >= Math.min(pod.metadata.deletionGracePeriodSeconds ?? 30, pre + (slow ? 5 : 2))) return drop(w, 'pods', pod); for (const { c } of l) if (rt[c.name]?.st === 'run') rt[c.name].ready = pre > w.t - began; return report(w, pod);
   }
   if (['Succeeded', 'Failed'].includes(pod.status?.phase)) return;
-  if (pod.spec.activeDeadlineSeconds && pod.status?.startTime && w.t - secondsOf(pod.status.startTime) > pod.spec.activeDeadlineSeconds) { pod.status.phase = 'Failed'; pod.status.reason = 'DeadlineExceeded'; pod.status.message = 'Pod was active on the node longer than the specified deadline'; touch(w, pod); return; }
+  if (pod.spec.activeDeadlineSeconds && pod.status?.startTime && w.t - secondsOf(pod.status.startTime) > pod.spec.activeDeadlineSeconds) { for (const { c } of l) if (rt[c.name]?.st === 'run') stopped(w, c, rt[c.name]); report(w, pod); for (const t of ['Ready', 'ContainersReady']) setCond(w, pod, t, false, 'PodFailed'); pod.status.phase = 'Failed'; pod.status.reason = 'DeadlineExceeded'; pod.status.message = 'Pod was active on the node longer than the specified deadline'; touch(w, pod); return; }
   if (!pod.status?.podIP) {
+    const no = Object.keys(rt).length ? null : refused(w, node, pod); if (no) { pod.status = { ...pod.status, phase: 'Failed', ...no, startTime: at(w.t) }; say(w, 'Warning', no.reason, pod, no.message.replace('Pod was rejected: ', ''), 'kubelet'); touch(w, pod); return; }
     for (const { c } of l) rt[c.name] ??= { ...fresh(w.t), why: pod.spec.initContainers?.length ? 'PodInitializing' : 'ContainerCreating' }; const v = volumeTrouble(w, pod); if (v) { say(w, 'Warning', v.startsWith('Multi') ? 'FailedAttachVolume' : 'FailedMount', pod, v, v.startsWith('Multi') ? 'attachdetach-controller' : 'kubelet'); return report(w, pod); }
     if (pod.spec.hostNetwork) pod.status.podIP = nodeIp(w, node.metadata.name); else { const cni = list(w, 'pods', 'kube-system').some((p) => p.metadata.labels?.['k8s-app'] === 'calico-node' && p.spec.nodeName === node.metadata.name && cond(p, 'Ready')?.status === 'True'); if (!cni) { say(w, 'Warning', 'FailedCreatePodSandBox', pod, 'Failed to create pod sandbox: rpc error: code = Unknown desc = failed to setup network for sandbox: plugin type="calico" failed (add): stat /var/lib/calico/nodename: no such file or directory: check that the calico/node container is running and has mounted /var/lib/calico/', 'kubelet'); return report(w, pod); } pod.status.podIP = podIp(w, node); }
     pod.status.podIPs = [{ ip: pod.status.podIP }]; pod.status.hostIP = nodeIp(w, node.metadata.name); touch(w, pod);
@@ -128,6 +149,7 @@ function podOn(w: World, node: any, pod: any) {
     else if (open && cr.last && !(init && !side && cr.st === 'done' && cr.code === 0) && (policy === 'Always' || (policy === 'OnFailure' && cr.last.code !== 0))) again(w, pod, c, cr);
     if (init && !(side ? cr.st === 'run' && cr.started : cr.st === 'done' && cr.code === 0)) open = false;
   }
+  const main = l.filter((y) => !y.init).map(({ c }) => rt[c.name]); if (open && pod.spec.restartPolicy !== 'Always' && main.every((r) => r?.st === 'done' && (pod.spec.restartPolicy === 'Never' || r.code === 0))) for (const { c, side } of l) if (side && rt[c.name]?.st === 'run') stopped(w, c, rt[c.name]); // the work is done, so its helpers go
   report(w, pod);
 }
 /** Files in the manifest folder become Pods without the scheduler. The API server only gets a mirror of them. */

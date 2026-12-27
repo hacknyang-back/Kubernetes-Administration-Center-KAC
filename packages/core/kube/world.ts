@@ -55,11 +55,12 @@ export const up = (w: World, part: string) => { const p = get(w, 'pods', 'kube-s
 export const apiUp = (w: World) => up(w, 'kube-apiserver') && up(w, 'etcd');
 
 // ── what the API server fills in
-const podDefaults = (sp: any) => {
+/** A limit without a request is also the request, but only in a Pod: a template keeps what was written. */
+const podDefaults = (sp: any, pod = false) => {
   if (!sp || typeof sp !== 'object') return; sp.restartPolicy ??= 'Always'; sp.dnsPolicy ??= 'ClusterFirst'; sp.terminationGracePeriodSeconds ??= 30; sp.schedulerName ??= 'default-scheduler'; sp.securityContext ??= {}; if (sp.serviceAccount && !sp.serviceAccountName) sp.serviceAccountName = sp.serviceAccount;
   for (const c of [...(sp.initContainers ?? []), ...(sp.containers ?? [])]) {
     if (c.image) c.imagePullPolicy ??= !/:[^/]+$/.test(c.image) || c.image.endsWith(':latest') ? 'Always' : 'IfNotPresent';
-    c.terminationMessagePath ??= '/dev/termination-log'; c.terminationMessagePolicy ??= 'File'; c.resources ??= {}; for (const [k, v] of Object.entries(c.resources.limits ?? {})) if (c.resources.requests?.[k] === undefined) (c.resources.requests ??= {})[k] = v;
+    c.terminationMessagePath ??= '/dev/termination-log'; c.terminationMessagePolicy ??= 'File'; c.resources ??= {}; if (pod) for (const [k, v] of Object.entries(c.resources.limits ?? {})) if (c.resources.requests?.[k] === undefined) (c.resources.requests ??= {})[k] = v;
     for (const p of c.ports ?? []) p.protocol ??= 'TCP';
     for (const p of [c.livenessProbe, c.readinessProbe, c.startupProbe]) if (p) { p.periodSeconds ??= 10; p.timeoutSeconds ??= 1; p.successThreshold ??= 1; p.failureThreshold ??= 3; if (p.httpGet) { p.httpGet.path ??= '/'; p.httpGet.scheme ??= 'HTTP'; } }
   }
@@ -70,7 +71,7 @@ export const unb64 = (t: string) => { try { return new TextDecoder().decode(Uint
 function fill(w: World, o: any) {
   const s = o.spec;
   switch (o.kind) {
-    case 'Pod': podDefaults(s); break;
+    case 'Pod': podDefaults(s, true); break;
     case 'Deployment': s.replicas ??= 1; s.strategy ??= {}; s.strategy.type ??= 'RollingUpdate'; if (s.strategy.type === 'RollingUpdate') { s.strategy.rollingUpdate ??= {}; s.strategy.rollingUpdate.maxSurge ??= '25%'; s.strategy.rollingUpdate.maxUnavailable ??= '25%'; } s.revisionHistoryLimit ??= 10; s.progressDeadlineSeconds ??= 600; podDefaults(s.template?.spec); break;
     case 'StatefulSet': s.replicas ??= 1; s.podManagementPolicy ??= 'OrderedReady'; s.updateStrategy ??= { type: 'RollingUpdate', rollingUpdate: { partition: 0 } }; s.revisionHistoryLimit ??= 10; podDefaults(s.template?.spec); for (const t of s.volumeClaimTemplates ?? []) { t.apiVersion ??= 'v1'; t.kind ??= 'PersistentVolumeClaim'; } break;
     case 'DaemonSet': s.updateStrategy ??= { type: 'RollingUpdate', rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } }; s.revisionHistoryLimit ??= 10; podDefaults(s.template?.spec); break;
@@ -103,7 +104,8 @@ const VOLUME_TYPES = ['emptyDir', 'configMap', 'secret', 'persistentVolumeClaim'
 export const cronOk = (s: string) => { const f = s.trim().split(/\s+/); return /^@(hourly|daily|weekly|monthly|yearly)$/.test(s) || (f.length === 5 && f.every((x, i) => x.split(',').every((y) => { const m = /^(\*|\d+)(?:-(\d+))?(?:\/(\d+))?$/.exec(y); const [lo, hi] = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]][i]; return !!m && (m[1] === '*' || (+m[1] >= lo && +m[1] <= hi)) && (!m[2] || +m[2] <= hi) && m[3] !== '0'; }))); };
 function podProblems(sp: any, p: string, out: string[]) {
   const names = new Set<string>(), vols = new Set((sp.volumes ?? []).map((v: any) => v.name));
-  for (const [i, v] of (sp.volumes ?? []).entries()) { const t = VOLUME_TYPES.filter((k) => v[k]); if (t.length > 1) out.push(`${p}.volumes[${i}].${t[1]}: Forbidden: may not specify more than 1 volume type`); if (v.configMap && !v.configMap.name) out.push(`${p}.volumes[${i}].configMap.name: Required value`); if (v.secret && !v.secret.secretName) out.push(`${p}.volumes[${i}].secret.secretName: Required value`); }
+  for (const k of Object.keys(sp.nodeSelector ?? {})) if (!QUALIFIED.test(k)) out.push(`${p}.nodeSelector: Invalid value: "${k}": ${SAY_KEY}`); const seen = new Set<string>();
+  for (const [i, v] of (sp.volumes ?? []).entries()) { if (seen.has(v.name)) out.push(`${p}.volumes[${i}].name: Duplicate value: "${v.name}"`); seen.add(v.name); const t = VOLUME_TYPES.filter((k) => v[k]); if (t.length > 1) out.push(`${p}.volumes[${i}].${t[1]}: Forbidden: may not specify more than 1 volume type`); if (v.configMap && !v.configMap.name) out.push(`${p}.volumes[${i}].configMap.name: Required value`); if (v.secret && !v.secret.secretName) out.push(`${p}.volumes[${i}].secret.secretName: Required value`); }
   for (const kind of ['initContainers', 'containers']) for (const [i, c] of (sp[kind] ?? []).entries()) {
     const at = `${p}.${kind}[${i}]`;
     if (names.has(c.name)) out.push(`${at}.name: Duplicate value: "${c.name}"`); names.add(c.name); if (!LABEL.test(c.name ?? '')) out.push(`${at}.name: Invalid value: "${c.name}": a lowercase RFC 1123 label must consist of lower case alphanumeric characters or '-', and must start and end with an alphanumeric character`);

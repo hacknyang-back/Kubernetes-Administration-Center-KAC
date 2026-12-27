@@ -41,6 +41,7 @@ export const BENCH_SIMPLIFICATIONS: { topic: string; sim: string; real: string }
   { topic: 'Helm 릴리스', sim: '연습장이 따로 기억합니다', real: '릴리스마다 Namespace의 Secret(sh.helm.release.v1.…)에 저장합니다' },
   { topic: '숫자와 단위', sim: '적은 글자 그대로 저장합니다', real: 'API Server가 고쳐 저장합니다. 2048Mi는 2Gi로, 0.1은 100m으로 보입니다' },
   { topic: 'Gateway의 포트', sim: 'listener에 적은 80번을 그대로 받습니다', real: '컨트롤러마다 다릅니다. Traefik을 Helm으로 깔면 listener의 포트가 Traefik의 entryPoint 포트(기본 8000)와 같아야 합니다' },
+  { topic: 'LoadBalancer 주소', sim: 'type: LoadBalancer인 Service에 바로 외부 주소를 줍니다', real: '클라우드나 MetalLB 같은 것이 주소를 줍니다. 없으면 EXTERNAL-IP가 <pending>에 머뭅니다' },
   { topic: 'CoreDNS가 하나도 없을 때', sim: '모든 앱이 시간 초과를 말합니다', real: '프로그램에 따라 연결 거절(connection refused)이라고 말하기도 합니다' },
   { topic: 'ServiceAccount 토큰', sim: '토큰 모양의 글자입니다', real: '서명된 JWT이고 만료 시각과 audience가 있습니다' },
   { topic: '명령', sim: 'kubectl, helm, kustomize, 셸의 자주 쓰는 부분만 됩니다. 없는 것은 "지원하지 않습니다"라고 알립니다', real: '모든 하위 명령과 옵션을 쓸 수 있습니다' },

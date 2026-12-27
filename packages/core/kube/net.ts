@@ -24,13 +24,13 @@ const proxied = (w: World, from: From) => { const node = 'pod' in from ? from.po
 const OUTSIDE: Record<string, string> = { 'kubernetes.io': '15.197.167.90', 'example.com': '23.192.228.80' };
 export type Lookup = { name: string; ips: string[]; cname?: string } | { err: 'dns' | 'timeout' };
 /** nslookup: the search list of the Pod is tried in order, as its /etc/resolv.conf says. */
-export function lookup(w: World, from: From, host: string): Lookup {
+export function lookup(w: World, from: From, host: string, deep = 0): Lookup {
   if ('outside' in from || 'node' in from) { const n = get(w, 'nodes', null, host); return n ? { name: host, ips: [nodeIp(w, host)!] } : OUTSIDE[host] ? { name: host, ips: [OUTSIDE[host]] } : { err: 'dns' }; }
   if (dnsServer(w, from) !== 'ok') return { err: 'timeout' }; const zone = dnsZone(w), ns = from.pod.metadata.namespace, h = host.replace(/\.$/, '');
   for (const name of host.endsWith('.') ? [h] : [`${h}.${ns}.svc.cluster.local`, `${h}.svc.cluster.local`, `${h}.cluster.local`, h]) {
     if (OUTSIDE[name]) return { name, ips: [OUTSIDE[name]] }; if (!zone || !name.endsWith(`.svc.${zone}`)) continue;
     const p = name.slice(0, -`.svc.${zone}`.length).split('.'), svc = p.length === 2 ? get(w, 'services', p[1], p[0]) : p.length === 3 ? get(w, 'services', p[2], p[1]) : null; if (!svc) continue;
-    if (p.length === 2) { if (svc.spec.type === 'ExternalName') return { name, ips: OUTSIDE[svc.spec.externalName] ? [OUTSIDE[svc.spec.externalName]] : [], cname: svc.spec.externalName }; if (svc.spec.clusterIP !== 'None') return { name, ips: [svc.spec.clusterIP] }; const ips = slicesOf(w, svc).flatMap((s) => (s.endpoints ?? []).filter((e: any) => e.conditions?.ready !== false).flatMap((e: any) => e.addresses)); if (ips.length) return { name, ips }; continue; }
+    if (p.length === 2) { if (svc.spec.type === 'ExternalName') return { name, ips: OUTSIDE[svc.spec.externalName] ? [OUTSIDE[svc.spec.externalName]] : [], cname: svc.spec.externalName, ...(OUTSIDE[svc.spec.externalName] || deep > 4 ? {} : (() => { const r = lookup(w, from, `${svc.spec.externalName.replace(/\.$/, '')}.`, deep + 1); return 'err' in r ? {} : { ips: r.ips }; })()) }; if (svc.spec.clusterIP !== 'None') return { name, ips: [svc.spec.clusterIP] }; const ips = slicesOf(w, svc).flatMap((s) => (s.endpoints ?? []).filter((e: any) => e.conditions?.ready !== false).flatMap((e: any) => e.addresses)); if (ips.length) return { name, ips }; continue; }
     const pod = list(w, 'pods', p[2]).find((x) => x.spec.hostname === p[0] && x.spec.subdomain === p[1] && x.status?.podIP); if (pod && svc.spec.clusterIP === 'None') return { name, ips: [pod.status.podIP] };
   }
   return { err: 'dns' };
@@ -46,22 +46,22 @@ function toPod(w: World, from: From, pod: any, port: number, proto = 'TCP'): End
   if (!v || !get(w, 'nodes', null, pod.spec.nodeName) || !w.hosts[pod.spec.nodeName]?.runtime) return { err: 'timeout' }; return listening(w, pod, port) ? { pod, port } : { err: 'refused' };
 }
 /** Endpoints that kube-proxy on this node would use for a port: ready ones, else those that are ending but still answer. `elsewhere`: only other nodes have one, and the Service says Local. */
-function usable(w: World, from: From, svc: any, sp: any): { to: { ip: string; port: number }[]; elsewhere: boolean } {
-  const all = slicesOf(w, svc).flatMap((s) => { const port = (s.ports ?? []).find((p: any) => (p.name ?? '') === (sp.name ?? '') && (p.protocol ?? 'TCP') === (sp.protocol ?? 'TCP'))?.port; return port === undefined ? [] : (s.endpoints ?? []).map((e: any) => ({ ip: e.addresses[0], port, node: e.nodeName, ready: e.conditions?.ready !== false, ending: !!e.conditions?.terminating && e.conditions?.serving !== false })); }), pick = (l: typeof all) => (l.some((e) => e.ready) ? l.filter((e) => e.ready) : l.filter((e) => e.ending));
+function usable(w: World, from: From, svc: any, sp: any): { to: { ip: string; port: number; pod?: string }[]; elsewhere: boolean } {
+  const all = slicesOf(w, svc).flatMap((s) => { const port = (s.ports ?? []).find((p: any) => (p.name ?? '') === (sp.name ?? '') && (p.protocol ?? 'TCP') === (sp.protocol ?? 'TCP'))?.port; return port === undefined ? [] : (s.endpoints ?? []).map((e: any) => ({ ip: e.addresses[0], port, pod: e.targetRef?.uid, node: e.nodeName, ready: e.conditions?.ready !== false, ending: !!e.conditions?.terminating && e.conditions?.serving !== false })); }), pick = (l: typeof all) => (l.some((e) => e.ready) ? l.filter((e) => e.ready) : l.filter((e) => e.ending));
   const node = 'pod' in from ? from.pod.spec.nodeName : 'node' in from ? from.node : null, near = node && svc.spec.internalTrafficPolicy === 'Local' ? all.filter((e) => e.node === node) : all, to = pick(near); return { to, elsewhere: !to.length && pick(all).length > 0 };
 }
 function toService(w: World, from: From, svc: any, sp: any): End {
   if (!proxied(w, from)) return { err: 'timeout' }; if (svc.metadata.namespace === 'default' && svc.metadata.name === 'kubernetes') return api(w, from);
   const { to, elsewhere } = usable(w, from, svc, sp); if (!to.length) return { err: elsewhere ? 'timeout' : 'refused' };
-  const e = to[(w.hits[`rr:${svc.metadata.uid}`] = (w.hits[`rr:${svc.metadata.uid}`] ?? -1) + 1) % to.length], pod = list(w, 'pods').find((p) => p.status?.podIP === e.ip); return pod ? toPod(w, from, pod, e.port, sp.protocol) : { err: 'timeout' };
+  const e = to[(w.hits[`rr:${svc.metadata.uid}`] = (w.hits[`rr:${svc.metadata.uid}`] ?? -1) + 1) % to.length], pod = list(w, 'pods').find((p) => (e.pod ? p.metadata.uid === e.pod : p.status?.podIP === e.ip)); return pod ? toPod(w, from, pod, e.port, sp.protocol) : { err: 'timeout' };
 }
-export function connect(w: World, from: From, ip: string, port: number): End {
+export function connect(w: World, from: From, ip: string, port: number, proto = 'TCP'): End {
   for (const s of list(w, 'services')) {
     const front = s.spec.clusterIP === ip || (s.spec.externalIPs ?? []).includes(ip) || (s.status?.loadBalancer?.ingress ?? []).some((x: any) => x.ip === ip); if (!front || (s.spec.clusterIP === ip && 'outside' in from)) continue;
-    const sp = (s.spec.ports ?? []).find((p: any) => p.port === port); return sp ? toService(w, from, s, sp) : { err: 'timeout' };
+    const sp = (s.spec.ports ?? []).find((p: any) => p.port === port && (p.protocol ?? 'TCP') === proto); return sp ? toService(w, from, s, sp) : { err: 'timeout' };
   }
   const gw = list(w, 'gateways').find((g) => (g.status?.addresses ?? []).some((a: any) => a.value === ip)); if (gw) { const t = list(w, 'pods').find((p) => ready(p) && appOf(p.spec.containers[0].image)?.app.name === 'traefik'); return t && gw.spec.listeners.some((l: any) => l.port === port) ? { pod: t, port: 8000 } : { err: 'refused' }; }
-  const node = list(w, 'nodes').find((n) => nodeIp(w, n.metadata.name) === ip); if (node) { if (port === 6443) return node.metadata.name === 'cp-1' ? api(w, from) : { err: 'refused' }; for (const s of list(w, 'services')) { const sp = (s.spec.ports ?? []).find((p: any) => p.nodePort === port); if (sp) return toService(w, from, s, sp); } const p = list(w, 'pods').find((x) => x.spec.hostNetwork && x.spec.nodeName === node.metadata.name && listening(w, x, port)); return p ? { pod: p, port } : { err: 'refused' }; }
+  const node = list(w, 'nodes').find((n) => nodeIp(w, n.metadata.name) === ip); if (node) { if (port === 6443) return node.metadata.name === 'cp-1' ? api(w, from) : { err: 'refused' }; for (const s of list(w, 'services')) { const sp = (s.spec.ports ?? []).find((p: any) => p.nodePort === port && (p.protocol ?? 'TCP') === proto); if (sp) return toService(w, from, s, sp); } const p = list(w, 'pods').find((x) => x.spec.hostNetwork && x.spec.nodeName === node.metadata.name && listening(w, x, port)); return p ? { pod: p, port } : { err: 'refused' }; }
   const pod = list(w, 'pods').find((p) => p.status?.podIP === ip && !p.spec.hostNetwork); if (pod) return 'outside' in from ? { err: 'timeout' } : toPod(w, from, pod, port); return { err: 'timeout' };
 }
 const WHY = { refused: 'Connection refused', timeout: 'Connection timed out', reset: 'Connection reset by peer', dns: 'Could not resolve host' };

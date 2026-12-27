@@ -11,7 +11,8 @@ export type Subject = { kind: 'User' | 'Group' | 'ServiceAccount'; name: string;
 export type Request = { user: string; groups?: string[]; verb: string; group: string; resource: string; subresource?: string; namespace?: string; name?: string };
 export type RbacObjects = { roles: any[]; clusterroles: any[]; rolebindings: any[]; clusterrolebindings: any[] };
 export type Grant = { binding: string; bindingKind: 'RoleBinding' | 'ClusterRoleBinding'; role: string; roleKind: 'Role' | 'ClusterRole'; rule: any; scope: string };
-export type Decision = { allowed: boolean; grants: Grant[]; reason: string };
+/** `missing`: roles that a binding of this subject names but that are not there. */
+export type Decision = { allowed: boolean; grants: Grant[]; reason: string; missing?: string[] };
 
 /** Identity of a ServiceAccount as the API server sees it. */
 export function saIdentity(namespace: string, name: string) {
@@ -45,21 +46,21 @@ export function ruleMatches(rule: any, r: Request) {
 
 export function authorize(o: RbacObjects, r: Request): Decision {
   const groups = r.groups ?? [];
-  const grants: Grant[] = [];
+  const grants: Grant[] = [], missing: string[] = [], lost = (b: any) => { missing.push(`${b.roleRef.kind.toLowerCase()}.rbac.authorization.k8s.io "${b.roleRef.name}" not found`); return []; };
   const roleRules = (ref: any, ns?: string) => ref.kind === 'ClusterRole'
     ? o.clusterroles.find((c) => c.metadata.name === ref.name)?.rules
     : o.roles.find((x) => x.metadata.name === ref.name && x.metadata.namespace === ns)?.rules;
   for (const b of o.clusterrolebindings) {
     if (!(b.subjects ?? []).some((s: any) => subjectMatches(s, r.user, groups))) continue;
-    for (const rule of roleRules(b.roleRef) ?? []) if (ruleMatches(rule, r)) grants.push({ binding: b.metadata.name, bindingKind: 'ClusterRoleBinding', role: b.roleRef.name, roleKind: 'ClusterRole', rule, scope: '클러스터 전체' });
+    for (const rule of roleRules(b.roleRef) ?? lost(b)) if (ruleMatches(rule, r)) grants.push({ binding: b.metadata.name, bindingKind: 'ClusterRoleBinding', role: b.roleRef.name, roleKind: 'ClusterRole', rule, scope: '클러스터 전체' });
   }
   // a RoleBinding only grants inside its own namespace — never cluster-scoped resources
   if (r.namespace) for (const b of o.rolebindings.filter((x) => x.metadata.namespace === r.namespace)) {
     if (!(b.subjects ?? []).some((s: any) => subjectMatches(s, r.user, groups, b.metadata.namespace))) continue;
-    for (const rule of roleRules(b.roleRef, b.metadata.namespace) ?? []) if (ruleMatches(rule, r)) grants.push({ binding: b.metadata.name, bindingKind: 'RoleBinding', role: b.roleRef.name, roleKind: b.roleRef.kind, rule, scope: `네임스페이스 ${b.metadata.namespace}` });
+    for (const rule of roleRules(b.roleRef, b.metadata.namespace) ?? lost(b)) if (ruleMatches(rule, r)) grants.push({ binding: b.metadata.name, bindingKind: 'RoleBinding', role: b.roleRef.name, roleKind: b.roleRef.kind, rule, scope: `네임스페이스 ${b.metadata.namespace}` });
   }
   if (grants.length) return { allowed: true, grants, reason: `${grants[0].bindingKind} ${grants[0].binding} → ${grants[0].roleKind} ${grants[0].role}` };
-  return { allowed: false, grants, reason: 'RBAC에는 거부 규칙이 없습니다. 이 요청과 맞는 허용 규칙이 어떤 바인딩에도 없어서 거부됩니다 (기본 거부).' };
+  return { allowed: false, grants, missing, reason: missing.length ? `바인딩이 가리키는 역할이 없습니다: ${missing.join(', ')}. 바인딩은 역할이 없어도 만들어지고, 그동안은 아무 권한도 주지 않습니다.` : 'RBAC에는 거부 규칙이 없습니다. 이 요청과 맞는 허용 규칙이 어떤 바인딩에도 없어서 거부됩니다 (기본 거부).' };
 }
 
 export const canI = (r: Request) => {
@@ -121,7 +122,7 @@ export const PROBES: Probe[] = [
 ];
 export const RBAC_LIBRARY: { id: string; title: string; why: string; obj: any }[] = [
   { id: 'role-pod-reader', title: 'Role pod-reader (dev)', why: 'Role은 네임스페이스 안의 권한 묶음입니다. 무엇을(resources), 어떻게(verbs) 할 수 있는지만 적고, 누구에게 주는지는 적지 않습니다.', obj: { apiVersion: R, kind: 'Role', metadata: m('pod-reader', 'dev'), rules: [{ apiGroups: [''], resources: ['pods'], verbs: ['get', 'list', 'watch'] }] } },
-  { id: 'rb-ci-pod-reader', title: 'RoleBinding ci-bot → pod-reader', why: 'RoleBinding이 "누구에게"를 연결합니다. ServiceAccount 주체는 namespace를 꼭 적어야 합니다.', obj: { apiVersion: R, kind: 'RoleBinding', metadata: m('ci-bot-pod-reader', 'dev'), subjects: [{ kind: 'ServiceAccount', name: 'ci-bot', namespace: 'dev' }], roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'pod-reader' } } },
+  { id: 'rb-ci-pod-reader', title: 'RoleBinding ci-bot → pod-reader', why: 'RoleBinding이 "누구에게"를 연결합니다. ServiceAccount 주체에는 namespace를 적습니다. 빼면 RoleBinding과 같은 네임스페이스의 계정으로 보고, ClusterRoleBinding에서는 거부됩니다.', obj: { apiVersion: R, kind: 'RoleBinding', metadata: m('ci-bot-pod-reader', 'dev'), subjects: [{ kind: 'ServiceAccount', name: 'ci-bot', namespace: 'dev' }], roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'pod-reader' } } },
   { id: 'role-deployer', title: 'Role deployer (dev) — 수정만, 삭제 없음', why: '최소 권한: 배포 파이프라인은 get/list/patch/update만 필요합니다. delete를 빼 두면 실수로 지우지 못합니다.', obj: { apiVersion: R, kind: 'Role', metadata: m('deployer', 'dev'), rules: [{ apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'list', 'patch', 'update'] }] } },
   { id: 'rb-ci-deployer', title: 'RoleBinding ci-bot → deployer', why: '한 주체에 여러 바인딩을 붙이면 권한이 합쳐집니다(합집합). RBAC에는 "빼기"가 없습니다.', obj: { apiVersion: R, kind: 'RoleBinding', metadata: m('ci-bot-deployer', 'dev'), subjects: [{ kind: 'ServiceAccount', name: 'ci-bot', namespace: 'dev' }], roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'deployer' } } },
   { id: 'rb-team-view', title: 'RoleBinding dev-team → ClusterRole view (dev)', why: 'ClusterRole을 RoleBinding으로 연결하면 그 네임스페이스 안에서만 적용됩니다. 공통 역할을 네임스페이스마다 재사용하는 표준 방법입니다. 이 실습의 view 역할은 실습용 축약입니다(실제 view는 더 많은 리소스를 읽습니다).', obj: { apiVersion: R, kind: 'RoleBinding', metadata: m('dev-team-view', 'dev'), subjects: [{ kind: 'Group', name: 'dev-team', apiGroup: 'rbac.authorization.k8s.io' }], roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: 'view' } } },
