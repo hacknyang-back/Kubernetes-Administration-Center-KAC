@@ -148,7 +148,7 @@ export const ANSWER = { maxBytes: 256 * 1024 * 1024 };
 
 async function open(r: Req): Promise<http.IncomingMessage> {
   const u = buildUrl(r.path, r.query);
-  const opts: any = { method: r.method ?? 'GET', signal: r.signal, headers: { Accept: r.accept ?? 'application/json', 'User-Agent': 'hacknyang-kac/0.7' } };
+  const opts: any = { method: r.method ?? 'GET', signal: r.signal, headers: { Accept: r.accept ?? 'application/json', 'User-Agent': 'hacknyang-kac/0.8' } };
   const { headers, ...auth } = await credentials(); Object.assign(opts, auth); Object.assign(opts.headers, headers);
   if (u.protocol === 'http:') delete opts.agent; // plain-http servers (local test fixtures only)
   let payload: string | undefined;

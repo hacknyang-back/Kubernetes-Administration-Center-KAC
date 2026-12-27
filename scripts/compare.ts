@@ -1,7 +1,8 @@
 // Old and new, in turn, on the same computer: memory, CPU at rest, time to start, first screen, and the map and the diagnosis with 100, 1,000 and 5,000 Pods.
 //   node scripts/compare.ts --old <checkout> --new <checkout> [--rounds 5] [--sizes 100,1000,5000] [--idle 20] [--json out.json]
 // Every measurement starts KAC and the browser anew, and the order turns around every round, so that a busy minute does not fall on one side only.
-// A difference is called "better" or "worse" only when the ranges between the quartiles do not touch and it is above 5 %. Everything else is "same", and fewer than 4 rounds say nothing.
+// A difference is called "better" or "worse" only when the ranges between the quartiles do not touch and it is above 25 %. Everything else is "same", and fewer than 4 rounds say nothing.
+// The 25 % were measured: v0.7.1 against itself (docs/verification/speed-same.json) differed by up to 23 % with ranges that did not touch.
 // Each checkout needs `npm ci && npm run build`. The API server is the fake one: this says nothing about a real network.
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -28,7 +29,7 @@ async function once(root: string, pods: number, rest: boolean) {
   try {
     while (!/auth\?token=\w+\s/.test(log)) { if (kac.exitCode !== null) throw new Error('KAC did not start'); await wait(5); }
     out['start ms'] = performance.now() - t0; const pid = kac.pid!, token = /token=(\w+)/.exec(log)![1];
-    if (rest) { await wait(1500); out['memory after start MB'] = mem(pid, 'VmRSS'); const c = cpuMs(pid); await wait(idle * 1000); out['CPU at rest ms per minute, nobody looks'] = ((cpuMs(pid) - c) * 60) / idle; }
+    if (rest) { await wait(1500); out['memory after start MB'] = mem(pid, 'VmRSS'); await wait(12_000); /* the start itself is not rest */ const c = cpuMs(pid); await wait(idle * 1000); out['CPU at rest ms per minute, nobody looks'] = ((cpuMs(pid) - c) * 60) / idle; }
     browser = await chromium.launch({ executablePath: process.env.KAC_CHROMIUM || undefined }); const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' }), page = await ctx.newPage();
     await ctx.addInitScript(() => localStorage.setItem('kac.guide', 'done')); const ready = (f: () => boolean) => page.waitForFunction(f, null, { timeout: 90_000, polling: 'raf' }), t1 = performance.now();
     await page.goto(`http://127.0.0.1:${PORT}/auth?token=${token}`); await ready(MAP); out['first screen (map) ms'] = performance.now() - t1;
@@ -44,7 +45,7 @@ const values: Record<string, Record<string, number[]>> = {}, note = (side: strin
 const load: number[] = [];
 for (let r = 0; r < rounds; r++) for (const pods of [0, ...sizes]) for (const side of (r % 2 ? ['new', 'old'] : ['old', 'new']) as ('old' | 'new')[]) { load.push(loadavg()[0]); note(side, pods ? `${pods} Pods` : 'sample', await once(sides[side], pods, !pods)); console.error(`round ${r + 1}/${rounds} ${pods || 'sample'} ${side}`); }
 const at = (l: number[], q: number) => { const s = [...l].sort((a, b) => a - b), i = (s.length - 1) * q; return s[Math.floor(i)] + (s[Math.ceil(i)] - s[Math.floor(i)]) * (i % 1); }, n = (x: number) => (x >= 100 ? Math.round(x) : Math.round(x * 10) / 10);
-const rows = Object.entries(values).map(([k, v]) => { const [o, w] = [v.old, v.new].map((l) => ({ median: n(at(l, 0.5)), q1: n(at(l, 0.25)), q3: n(at(l, 0.75)), all: l.map(n) })), d = o.median ? (w.median - o.median) / o.median : 0; return { what: k, old: o, new: w, change: `${d > 0 ? '+' : ''}${Math.round(d * 100)}%`, verdict: rounds < 4 ? 'too few rounds' : Math.abs(d) <= 0.05 || (w.q1 <= o.q3 && o.q1 <= w.q3) ? 'same' : d < 0 ? 'better' : 'worse' }; });
+const rows = Object.entries(values).map(([k, v]) => { const [o, w] = [v.old, v.new].map((l) => ({ median: n(at(l, 0.5)), q1: n(at(l, 0.25)), q3: n(at(l, 0.75)), all: l.map(n) })), d = o.median ? (w.median - o.median) / o.median : 0; return { what: k, old: o, new: w, change: `${d > 0 ? '+' : ''}${Math.round(d * 100)}%`, verdict: rounds < 4 ? 'too few rounds' : Math.abs(d) <= 0.25 || (w.q1 <= o.q3 && o.q1 <= w.q3) ? 'same' : d < 0 ? 'better' : 'worse' }; });
 const commit = (d: string) => execFileSync('git', ['-C', d, 'describe', '--tags', '--always', '--dirty']).toString().trim();
 const result = { date: new Date().toISOString(), old: commit(sides.old), new: commit(sides.new), node: process.version, cpus: cpus().length, cpu: cpus()[0].model, memoryGB: Math.round(totalmem() / 2 ** 30), rounds, load1: { median: n(at(load, 0.5)), max: n(Math.max(...load)) }, rows };
 console.log(`| | ${result.old} | ${result.new} | |\n|---|---|---|---|\n${rows.map((r) => `| ${r.what.replace('|', '·')} | ${r.old.median} (${r.old.q1}–${r.old.q3}) | ${r.new.median} (${r.new.q1}–${r.new.q3}) | ${r.change} ${r.verdict} |`).join('\n')}`);

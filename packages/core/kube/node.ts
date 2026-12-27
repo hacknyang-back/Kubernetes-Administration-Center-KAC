@@ -23,6 +23,8 @@ function linksTo(s: any): Record<string, string> {
 /** $(NAME) as the kubelet reads it: what is not known stays, and $$ is one $. */
 export const expand = (t: string, env: Record<string, string>) => t.replace(/\$(\$|\(([^)]*)\))/g, (m, a, n) => (a === '$' ? '$' : env[n] ?? m));
 /** The environment that a container gets, or the reason why it cannot be started. */
+/** What $(NAME) in command and args may stand for. PATH and HOSTNAME come from the image and the runtime, so the kubelet does not know them. */
+const given = (env: Record<string, string>, c: any) => Object.fromEntries(Object.entries(env).filter(([k]) => !['PATH', 'HOSTNAME'].includes(k) || (c.env ?? []).some((e: any) => e.name === k)));
 export function envOf(w: World, pod: any, c: any): { env: Record<string, string> } | { why: string } {
   const env: Record<string, string> = { PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', HOSTNAME: pod.spec.hostname ?? pod.metadata.name, KUBERNETES_SERVICE_HOST: '10.96.0.1', KUBERNETES_SERVICE_PORT: '443' }, ns = pod.metadata.namespace, links: Record<string, string> = {};
   for (const s of [...list(w, 'services', 'default').filter((x) => x.metadata.name === 'kubernetes'), ...(pod.spec.enableServiceLinks === false ? [] : list(w, 'services', ns))]) if (s.spec.clusterIP && s.spec.clusterIP !== 'None') Object.assign(links, linksTo(s));
@@ -73,7 +75,7 @@ function launch(w: World, pod: any, c: any, cr: CR) {
   if (!found) return wait('ErrImagePull', 'image is not in the practice registry');
   const e = envOf(w, pod, c); if ('why' in e) { wait('CreateContainerConfigError', e.why); say(w, 'Warning', 'Failed', pod, `Error: ${e.why}`, 'kubelet'); return; }
   const x: Ctx = { w, pod, c, cr, tag: found.tag }; if ((c.securityContext?.runAsNonRoot ?? pod.spec.securityContext?.runAsNonRoot) && userOf(x) === 0) { const m = `container has runAsNonRoot and image will run as root (pod: "${pod.metadata.name}_${pod.metadata.namespace}(${pod.metadata.uid})", container: ${c.name})`; wait('CreateContainerConfigError', m); say(w, 'Warning', 'Failed', pod, `Error: ${m}`, 'kubelet'); return; }
-  cr.env = e.env; const plan = planOf(c, found.app, e.env); say(w, 'Normal', 'Created', pod, `Created container: ${c.name}`, 'kubelet'); cr.at = w.t; cr.mem = found.app.mem ?? 1; delete cr.msg;
+  cr.env = e.env; const plan = planOf(c, found.app, given(e.env, c)); say(w, 'Normal', 'Created', pod, `Created container: ${c.name}`, 'kubelet'); cr.at = w.t; cr.mem = found.app.mem ?? 1; delete cr.msg;
   if ('missing' in plan) { const m = `failed to create containerd task: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: exec: "${plan.missing}": executable file not found in $PATH`; say(w, 'Warning', 'Failed', pod, `Error: ${m}`, 'kubelet'); ended(w, cr, 128, 'StartError'); cr.last!.msg = m; return; }
   for (const m of c.volumeMounts ?? []) if (m.subPath) { const v = pod.spec.volumes.find((y: any) => y.name === m.name); if (v?.configMap || v?.secret) inside(x).read(m.mountPath); }
   cr.st = 'run'; delete cr.why; cr.started = !c.startupProbe; cr.ready = false; say(w, 'Normal', 'Started', pod, `Started container ${c.name}`, 'kubelet');
@@ -86,7 +88,7 @@ function restored(w: World, pod: any) {
 }
 /** One second in the life of a running container. */
 function live(w: World, pod: any, c: any, cr: CR) {
-  const app = appOf(c.image)!.app, x = ctxOf(w, pod, c)!, plan = planOf(c, app, cr.env), age = w.t - cr.at; w.hits[pod.metadata.uid] ??= 0;
+  const app = appOf(c.image)!.app, x = ctxOf(w, pod, c)!, plan = planOf(c, app, given(cr.env ?? {}, c)), age = w.t - cr.at; w.hits[pod.metadata.uid] ??= 0;
   if (cr.place) {
     if (cr.place.vars['#end']) return ended(w, cr, 0); if (!cr.place.hang && cr.place.wake <= w.t && 'script' in plan) {
       try { const steps = compile(plan.script), e = inside(x); for (let n = 0; n < 40; n++) { const r = step(steps, cr.place, e); if (r.out) put(cr, r.out); if (r.done) return ended(w, cr, r.exit ?? 0); if (r.hang) break; if (r.sleep) { cr.place.wake = w.t + r.sleep; break; } if (n === 39) cr.place.wake = w.t + 1; } }
