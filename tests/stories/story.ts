@@ -150,7 +150,7 @@ export class Play {
 
   // ── R1: what could not be read is said to be unread
   async read(url: string) {
-    if (!this.two) await this.calm(); // what an earlier page still asks does not count for this one
+    if (!this.two) { await this.calm(); await sleep(20); await this.calm(); } // what an earlier step still asks does not count for this one: a drain that failed has its other questions on their way
     const c = this.c(this.view.cluster), failed = new Set<string>(); c.onRead = (p, bad) => { if (bad) failed.add(p); else if (p.endsWith('/events') || url.startsWith('/trace')) for (const f of failed) if (f.split('/').at(-1) === p.split('/').at(-1)) failed.delete(f); /* asked again (the older API, or the one namespace that matters) and answered */ }; const got = await this.http('GET', url); c.onRead = () => {}; this.secret(got.body); if (got.status !== 200) await sleep(20); /* its other questions are still on their way, and must not count for the next page */ if (got.status !== 200 || this.view.cluster !== this.now) return;
     const { faults, forbidden } = c; c.faults = []; c.forbidden = new Set(); const kc = this.k.kube; void kc; const truth = await this.http('GET', url); c.faults = faults; c.forbidden = forbidden; if (truth.status !== 200) return; const g = got.json, t = truth.json, name = url.split('?')[0].slice(1);
     const no = (m: string): never => { throw new Broken(`R1 ${name}: ${m} (not read: ${[...failed].join(', ')})`); }; const key = (f: any) => `${f.rule} ${f.resource.kind}/${f.resource.name}`;
