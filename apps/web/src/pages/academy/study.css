@@ -40,3 +40,11 @@
 .revision-grid .active { border-color: var(--suite); }
 .revision-pod { margin-top: 8px; border-radius: var(--r); padding: 8px; background: var(--surface); }
 .revision-grid article p { margin: 4px 0; }
+@media (max-width: 850px) {
+  .study-page .ac-scene { grid-template-columns: minmax(0,1fr); }
+}
+@media print {
+  .ac-paper.project-paper .ac-table { font-size: 10pt; color: black; }
+  .ac-paper.project-paper .ac-table b { color: black; }
+  .ac-paper.project-paper .ac-table :is(th,td) { padding-block: 3px; }
+}

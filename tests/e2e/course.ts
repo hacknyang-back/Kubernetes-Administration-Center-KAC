@@ -1,6 +1,7 @@
 
 
 
+
 import { examples, faults, routeLab } from '../../packages/core/academy/service-lab.ts';
 import assert from 'node:assert/strict';
 import type { Page } from '@playwright/test';
@@ -176,6 +177,38 @@ export async function units(p: Page, base: string) {
   await has('여섯 주제 연습 성공');
   await snap('operations');
   console.log('PASS B5 여섯 운영 주제, 수정 전 거부와 복구 후 검증');
+
+  await p.goto(base + '/#/learn/course/project');
+  await click('배포 확인 후 장애 시작');
+  await has('같은 내용의 두 파일');
+  await command('kubectl apply -f catalog.yaml');
+  await command('k scale deploy/catalog --replicas=2');
+  for (const dir of ['data', 'scratch']) await command("k exec deploy/scribe -- sh -c 'echo expo > /" + dir + "/note'");
+  await click('15초');
+  await click('배포 확인 후 장애 시작');
+  await has('신고 · scribe');
+  await p.getByText('연습용 수정 예시', { exact: true }).click();
+  const repair = await p.locator('.route-answer pre').allTextContents();
+  await click(repair[0].includes('selector') ? 'Service 선택 조건' : 'Service 대상 포트');
+  await click('정책의 출발지');
+  await command(repair[0]);
+  await click('15초');
+  await click('두 원인과 접근 검증');
+  await has('미충족');
+  await command(repair[1]);
+  await click('15초');
+  await click('두 원인과 접근 검증');
+  await click('Delete 정책에서는 원본도 잃을 수 있다');
+  const scribe = await p.locator('[data-writer]').getAttribute('data-writer');
+  await command('k delete pod ' + scribe);
+  await click('15초');
+  await click('보존 확인과 발표 준비');
+  await has('종합 실습 복구 완료');
+  await snap('project');
+  for (const area of await p.locator('.ac-box textarea').all()) await area.fill('관찰한 근거와 수정 그리고 남은 위험 '.repeat(10).slice(0, 160));
+  const report = await p.pdf({ format: 'A4', path: process.env.E2E_OUT ? process.env.E2E_OUT + '/project.pdf' : undefined });
+  assert.equal((report.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length, 1);
+  console.log('PASS B6 배포, 혼합 장애, 접근 통제, 기록 보존, 최대 길이 관찰지 A4 한 장');
   assert.equal(await legacy(), old);
   assert.deepEqual(errors, []);
 }

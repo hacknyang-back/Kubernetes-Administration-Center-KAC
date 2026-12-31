@@ -9,6 +9,7 @@ export const study = {
   rollout: { label: '배포와 복구', question: '요청은 성공하는데 새 배포가 왜 멈췄을까?', minutes: 15, prior: 'ReplicaSet과 Ready', review: ['rolling-update', 'configmap', 'logs', 'scheduling'] },
   resources: { label: '자원과 저장소', question: 'Pod에 필요한 자원과 남겨야 할 데이터는 무엇일까?', minutes: 20, prior: '배치와 롤링 업데이트', review: ['qos', 'scheduling', 'storage', 'statefulset'] },
   operations: { label: '운영과 권한', question: '누가 어디까지 접근할 수 있어야 할까?', minutes: 35, prior: '배치와 Service', review: ['drain', 'pdb', 'serviceaccount', 'rbac', 'dns', 'netpol', 'ingress', 'gateway'] },
+  project: { label: '종합 프로젝트', question: '전시 카탈로그를 복구하고 기록을 지킬 수 있을까?', minutes: 30, prior: '배포·요청·저장소·정책', review: ['service', 'storage', 'netpol', 'rolling-update'] },
 };
 export type Unit = keyof typeof study;
 export const order = Object.keys(study) as Unit[];

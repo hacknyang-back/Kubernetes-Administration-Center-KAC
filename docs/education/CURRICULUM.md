@@ -67,10 +67,6 @@
 | CKA · 서비스와 네트워크 | `#/cka/p/` | `netpol` `ingress` `gateway` `nodeport` |
 | CKA · 문제 해결 | `#/cka/p/` | `node` `control` `broken-svc` `logs` `top` `config` `dns` |
 
-## 이후 검토할 범위
-
-종합 실습은 후속 검토 대상이다. 이번 수업에는 이 단원의 추가 판정, 계정, 중앙 성적, 실클러스터 연동을 넣지 않았다.
-
 ## B1 · Pod와 소유 관계
 
 배움터의 첫 카드 `#/learn/course/pods`에서 시작한다. [순서와 복습 레슨](../../apps/web/src/lib/study.ts)은 기존 7장과 분리했다. Docker로 앱을 실행해 본 학생이 독립 Pod 삭제, 관리 Pod 교체, 선언 수 축소, 다시 확장까지 네 번 직접 조작한다. 한 Pod의 두 컨테이너가 IP와 포트 공간을 공유하는 점, 관리되는 Pod가 UID가 다른 객체로 돌아오는 점을 구별한다.
@@ -107,3 +103,9 @@
 - [Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/)와 [RBAC 권장 사항](https://kubernetes.io/docs/concepts/security/rbac-good-practices/)에 따라 주체, 권한 범위와 동사를 점검한다. watcher의 목록·감시와 삭제·Secret 조회 거부를 함께 확인한다.
 - [DNS](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/) 이름과 IP 요청을 대조한다. [NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/)에서는 한 방향의 허용 규칙을 더한 뒤 허용·차단 출발지를 모두 확인한다. 네트워크 플러그인 구현별 차이는 재현하지 않는다.
 - [Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/)와 [Gateway API](https://kubernetes.io/docs/concepts/services-networking/gateway/)에서 클래스, 서비스 포트, 리스너, HTTPRoute 부모 연결을 구별한다. 모형의 컨트롤러가 처리한 대상과 다른 호스트의 404를 대조한다. 실제 외부 DNS, 인증서와 부하분산기는 확인하지 않는다.
+
+## B6 · 전시 카탈로그 종합 프로젝트
+
+`#/learn/course/project`에서 B1부터 B5까지의 판정 근거를 한 연습판에 결합한다. 제출물은 배포·장애·복구를 대조한 관찰지 한 장과 3분 발표다. 학생은 제공된 catalog.yaml을 읽고 적용한 다음 복제 수를 2로 바꾸고 기록 담당의 두 파일에 같은 내용을 쓴다. 강의 엔진이 이 세계의 복사본에 장애를 두 개 주입한다. 원래 Service와 Deployment의 UID, 두 준비 주소와 프로세스, 정상 요청, 거부 요청, 원래 회수 정책과 파일을 다시 확인한다.
+
+과제는 교체 전과 교체 후에 각각 연속 5초의 사본을 확인한다. 구현 근거는 앞 단원과 같다. 원격 서비스나 발표 자체를 자동 검사하지 않는다. 관찰지에는 연습판의 비교 값과 학생이 입력한 발표 메모만 인쇄한다. 명령 이력이나 파일 내용은 넣지 않는다.
