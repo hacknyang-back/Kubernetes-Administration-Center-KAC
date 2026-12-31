@@ -49,6 +49,24 @@ export async function layouts(p: Page, base: string) {
         assert.deepEqual(links, study[id].review.map(k => '#/learn/' + k));
       }
       await checkWidth(id);
+      if (width === 390 && id === 'routing') {
+        const controls = p.locator('.hn-main > .scope select');
+        assert.equal(await controls.count(), 2);
+        const clipped = await controls.evaluateAll(async items => {
+          await document.fonts.ready;
+          return items.flatMap(el => {
+            const select = el as HTMLSelectElement;
+            const sample = select.cloneNode(false) as HTMLSelectElement;
+            sample.append(select.selectedOptions[0].cloneNode(true));
+            sample.style.cssText = 'position:absolute;visibility:hidden;width:max-content;max-width:none';
+            select.after(sample);
+            const required = sample.offsetWidth;
+            sample.remove();
+            return select.offsetWidth < required ? [[select.getAttribute('aria-label'), select.offsetWidth, required]] : [];
+          });
+        });
+        assert.deepEqual(clipped, [], '모바일에서 선택한 항목의 문구가 잘림 ' + JSON.stringify(clipped));
+      }
       if (process.env.E2E_OUT && id === 'routing') await p.screenshot({ path: process.env.E2E_OUT + '/' + design + '-route.png' });
     }
     console.log('PASS 화면', design, look.theme, width, height, zoom, '수업 7개와 복습 링크, 초기 지연 로드, 키보드, 모션 감소');

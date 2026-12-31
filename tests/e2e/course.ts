@@ -116,7 +116,20 @@ export async function units(p: Page, base: string) {
   await p.setViewportSize({ width: 1366, height: 768 });
   // Solve the unseen case from the displayed evidence alone, using both YAML editors.
   const app = (await p.locator('.ac-caption b:visible').innerText()).split(' / ')[1];
-  const port = Number((await p.locator('.service-flow b').nth(3).innerText()).split(' → ')[1]);
+  const [target, port] = (await p.locator('.service-flow b').nth(3).innerText()).split(' → ').map(Number);
+  const output = p.locator('.bterm pre.out').last();
+  await command('kubectl get svc ' + app + ' -o yaml');
+  assert.equal(Number((await output.innerText()).match(/targetPort: (\d+)/)?.[1]), target);
+  await command('kubectl logs deploy/' + app);
+  assert.equal(Number((await output.innerText()).match(/listening on :(\d+)/)?.[1]), port);
+  const checkAddresses = async () => {
+    await command('kubectl get endpointslices -l kubernetes.io/service-name=' + app + ' -o yaml');
+    const yaml = await output.innerText();
+    assert.match(yaml, /kind: EndpointSlice/);
+    const ready = (yaml.match(/ready: true/g) ?? []).length;
+    assert.equal(parseInt(await p.locator('.service-flow b').nth(2).innerText(), 10), ready);
+  };
+  await checkAddresses();
   const path = (await p.getByText(/두 라벨을 모두 선택하고/).locator('code').innerText()).trim();
   await p.locator('.ac-evidence:visible .ac-path button').first().click();
   const badLabel = p.locator('.ac-evidence:visible .ac-label-row').filter({ hasText: '불일치' }).first();
@@ -137,6 +150,7 @@ export async function units(p: Page, base: string) {
     await editor.waitFor({ state: 'detached' });
     await click('15초');
     await click('15초');
+    await checkAddresses();
     await submit();
     if (!i) await has('미충족');
   }

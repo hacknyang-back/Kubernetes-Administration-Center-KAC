@@ -125,7 +125,9 @@ function edge(id: 'ingress' | 'gateway', seed: number): Exercise {
     const w = copy(original), o = get(w, resource, ns, 'art'), g = get(w, 'gateways', ns, 'entry');
     const addr = gw ? g?.status?.addresses?.[0]?.value : o?.status?.loadBalancer?.ingress?.[0]?.ip;
     const req = (name: string) => addr ? http(w, { outside: true }, 'http://' + addr + '/', { host: name }) : null;
-    const q = req(host), other = req('absent.kac.local');
+    const otherHost = 'absent.kac.local';
+    const q = req(host), other = req(otherHost);
+    const hosts: string[] = gw ? o?.spec.hostnames ?? [] : (o?.spec.rules ?? []).map(r => r.host || '*');
     const rows: Row[] = [];
     let config = false;
     if (gw) {
@@ -141,9 +143,11 @@ function edge(id: 'ingress' | 'gateway', seed: number): Exercise {
       config = dest?.name === 'gallery' && dest?.port?.number === 80;
     }
     const svc = get(w, 'services', ns, 'gallery')?.spec.ports?.[0];
-    rows.push(['Service → Pod', `${svc?.port} → ${svc?.targetPort}`], [host + '/', answer(q)], ['다른 호스트', answer(other)]);
+    rows.push(['호스트 조건', hosts.join(', ') || (gw && o ? '제한 없음' : '없음')], ['Service → Pod', `${svc?.port} → ${svc?.targetPort}`],
+      [host + '/', answer(q)], [otherHost + '/', answer(other)]);
     const before = get(bench.w, resource, ns, 'art');
-    const valid = config && !!q?.ok && q.pod?.metadata.labels?.app === 'gallery' && other?.code === 404 &&
+    const valid = config && hosts.length > 0 && hosts.every(h => h === host) &&
+      !!q?.ok && q.pod?.metadata.labels?.app === 'gallery' && other?.code === 404 &&
       o?.metadata.uid === before.metadata.uid && w.did.every(d => d.ns === ns && d.name === 'art' && d.kind === before.kind);
     return { rows, valid };
   };

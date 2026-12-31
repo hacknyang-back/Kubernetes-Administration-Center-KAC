@@ -73,6 +73,15 @@ it('B2 retired, simultaneous and missing records fail closed without consuming l
   expect(issue().review).toBe(true);
 });
 
+it('B2 treats malformed attempt numbers as review without overwriting the record', () => {
+  for (const raw of ['', ' ', '0', '-0', '1e4', '0x2710', '12345.0', 'bad', '999999999']) {
+    const setItem = vi.fn();
+    vi.stubGlobal('localStorage', { getItem: () => raw, setItem });
+    expect(issue().review, JSON.stringify(raw)).toBe(true);
+    expect(setItem).not.toHaveBeenCalled();
+  }
+});
+
 it.each([83412, 83413, 83414, 83415])('B2 %i accepts direct YAML edits, saving only one object is insufficient', seed => {
   const lab = routeLab(seed);
   let b = lab.bench;

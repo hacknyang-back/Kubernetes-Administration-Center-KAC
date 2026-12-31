@@ -1,5 +1,6 @@
 .academy { max-width: 1180px; }
 .academy h1 { font-size: clamp(20px, 2vw, 27px); outline: none; }
+.hn-main:has(.academy) > .scope select.input { flex-basis: max-content; }
 .academy h2 { font-size: 18px; }
 .ac-top, .ac-head, .ac-tools { display: flex; align-items: center; gap: 10px 18px; flex-wrap: wrap; margin-bottom: 14px; }
 .ac-top { color: var(--text-2); font-size: 13px; }

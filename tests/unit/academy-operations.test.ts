@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { benchAct, type Bench } from '../../packages/core/kube/bench.ts';
 import { get, list } from '../../packages/core/kube/world.ts';
+import { http } from '../../packages/core/kube/net.ts';
 import { exercise, restored, topicsInOrder, type Exercise } from '../../packages/core/academy/operations.ts';
 const cmd = (b: Bench, line: string) => benchAct(b, { type: 'cmd', line });
 const wait = (b: Bench) => benchAct(b, { type: 'pass', n: 45 });
@@ -31,6 +32,22 @@ it.each(topicsInOrder)('B5 %s checks both sides of the repair with a private cop
     expect(restored(lab, b.w)).toBe(false);
   }
 });
+it.each(['ingress', 'gateway'] as const)('B5 %s rejects another working host even when the sampled host returns 404', id => {
+  const lab = exercise(id, 2), fixed = fix(lab), gateway = id === 'gateway';
+  const host = 'extra.kac.local';
+  const entry = get(fixed.w, gateway ? 'httproutes' : 'ingresses', lab.ns, 'art');
+  const path = gateway ? '/spec/hostnames/-' : '/spec/rules/-';
+  const value = gateway ? host : { ...entry.spec.rules[0], host };
+  const patch = JSON.stringify([{ op: 'add', path, value }]);
+  const b = wait(cmd(fixed, `kubectl patch ${gateway ? 'httproute' : 'ingress'} art --type=json -p '${patch}'`));
+  const addr = gateway ? get(b.w, 'gateways', lab.ns, 'entry').status.addresses[0].value : entry.status.loadBalancer.ingress[0].ip;
+  expect(http(b.w, { outside: true }, 'http://' + addr + '/', { host }).code).toBe(200);
+  const rows = Object.fromEntries(lab.inspect(b.w).rows);
+  expect(rows['호스트 조건']).toBe('gallery.kac.local, extra.kac.local');
+  expect(rows['absent.kac.local/']).toBe('HTTP 404');
+  expect(restored(lab, b.w)).toBe(false);
+});
+
 it('B5 a missing subject, missing verb and two DNS faults remain distinct', () => {
   const a = exercise('rbac', 1), b = exercise('dns', 4);
   expect(a.reason).not.toBe(exercise('rbac', 2).reason);
