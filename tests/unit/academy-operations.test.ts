@@ -1,0 +1,53 @@
+import { expect, it } from 'vitest';
+import { benchAct, type Bench } from '../../packages/core/kube/bench.ts';
+import { get, list } from '../../packages/core/kube/world.ts';
+import { exercise, restored, topicsInOrder, type Exercise } from '../../packages/core/academy/operations.ts';
+const cmd = (b: Bench, line: string) => benchAct(b, { type: 'cmd', line });
+const wait = (b: Bench) => benchAct(b, { type: 'pass', n: 45 });
+const fix = (lab: Exercise) => wait(lab.fix.reduce(cmd, lab.bench));
+
+it.each(topicsInOrder)('B5 %s checks both sides of the repair with a private copy', id => {
+  const lab = exercise(id, 2);
+  const initial = lab.inspect(lab.bench.w);
+  expect(initial.valid).toBe(false);
+  expect(restored(lab, wait(lab.bench).w)).toBe(false);
+  for (const line of lab.read) {
+    const result = cmd(lab.bench, line);
+    expect(result.missing).toEqual([]);
+    expect(result.log.at(-1)?.text).not.toMatch(/^(Error|error)|지원하지/);
+  }
+  const b = fix(lab), time = b.w.t;
+  expect(b.missing).toEqual([]);
+  expect(restored(lab, b.w)).toBe(true);
+  expect(b.w.t).toBe(time);
+  expect(lab.inspect(b.w).rows).not.toEqual(initial.rows);
+  expect(lab.inspect(lab.bench.w)).toEqual(initial);
+  if (id === 'ingress' || id === 'gateway') {
+    expect(lab.inspect(b.w).rows.at(-1)?.[1]).toBe('HTTP 404');
+    expect(lab.inspect(b.w).rows.at(-2)?.[1]).toMatch(/^HTTP 200/);
+    const o = get(b.w, id === 'gateway' ? 'httproutes' : 'ingresses', lab.ns, 'art');
+    if (id === 'gateway') o.spec.hostnames = [];
+    else delete o.spec.rules[0].host;
+    expect(restored(lab, b.w)).toBe(false);
+  }
+});
+it('B5 a missing subject, missing verb and two DNS faults remain distinct', () => {
+  const a = exercise('rbac', 1), b = exercise('dns', 4);
+  expect(a.reason).not.toBe(exercise('rbac', 2).reason);
+  expect(b.reason).not.toBe(exercise('dns', 2).reason);
+  expect(restored(a, fix(a).w)).toBe(true);
+  expect(restored(b, fix(b).w)).toBe(true);
+  expect(b.inspect(b.bench.w).rows.at(-2)?.[1]).toMatch(/^HTTP 200/);
+});
+it('B5 rejects broad permissions, absent isolation, wide ports and only one enabled node', () => {
+  const r = exercise('rbac', 1), rb = fix(r);
+  get(rb.w, 'roles', r.ns, 'watcher').rules[0].verbs.push('update');
+  expect(restored(r, rb.w)).toBe(false);
+  const n = exercise('netpol', 1), nb = fix(n);
+  const wide = list(nb.w, 'networkpolicies', n.ns).find(p => p.metadata.name !== 'default-deny');
+  delete wide.spec.ingress[0].ports;
+  expect(restored(n, nb.w)).toBe(false);
+  expect(restored(n, wait(cmd(n.bench, 'k delete networkpolicy default-deny')).w)).toBe(false);
+  const c = exercise('cordon', 1);
+  expect(restored(c, wait(cmd(c.bench, 'k uncordon worker-1')).w)).toBe(false);
+});

@@ -1,5 +1,6 @@
 
 
+
 import { examples, faults, routeLab } from '../../packages/core/academy/service-lab.ts';
 import assert from 'node:assert/strict';
 import type { Page } from '@playwright/test';
@@ -156,6 +157,25 @@ export async function units(p: Page, base: string) {
   await has('교체 후 파일 검증 완료');
   await snap('volumes');
   console.log('PASS B4 CPU 배치와 OOM, PVC와 emptyDir 교체 비교');
+
+  await p.goto(base + '/#/learn/course/operations');
+  for (let i = 0; i < 6; i++) {
+    await has('처음의 근거와 맞는 원인');
+    await p.locator('.ac-choice').first().click();
+    if (await button('복구와 보존 조건 검사').isDisabled()) await p.locator('.ac-choice').last().click();
+    await click('복구와 보존 조건 검사');
+    await has('아직 충족하지 못한 값');
+    await p.getByText('연습 전용 수정 예시').click();
+    for (const line of await p.locator('.route-answer pre').allTextContents()) await command(line);
+    await click('15초');
+    await click('15초');
+    await click('15초');
+    await click('복구와 보존 조건 검사');
+    if (i < 5) await click('다음 운영 주제');
+  }
+  await has('여섯 주제 연습 성공');
+  await snap('operations');
+  console.log('PASS B5 여섯 운영 주제, 수정 전 거부와 복구 후 검증');
   assert.equal(await legacy(), old);
   assert.deepEqual(errors, []);
 }
