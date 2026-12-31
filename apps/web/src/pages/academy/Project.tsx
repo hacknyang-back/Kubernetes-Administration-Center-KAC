@@ -97,7 +97,7 @@ function Lab({ finish }: { finish: Finish }) {
             <h2>신고 · scribe가 목록을 읽지 못합니다</h2>
             <p>장애 직후의 두 원인을 고르고 Service와 readers 정책을 복구하세요. 정책은 scribe의 TCP 8080만 허용해야 합니다. Deployment와 기록 Pod는 유지하세요.</p>
             <div className="row">{options.map((x, i) => <button className="btn sm" key={x} aria-pressed={picks.includes(i)}
-              onClick={() => select(picks.includes(i) ? picks.filter(p => p !== i) : [...picks, i])}>{x}</button>)}</div>
+              onClick={() => { say(''); select(picks.includes(i) ? picks.filter(p => p !== i) : [...picks, i]); }}>{x}</button>)}</div>
             <details className="route-answer"><summary>연습용 수정 예시</summary>{outage.examples.map(x => <Example key={x} line={x} />)}</details>
           </> : <>
             <h2>scribe Pod만 교체</h2>

@@ -8,19 +8,24 @@ const levels: Earned[] = ['start', 'concept', 'repair', 'independent'];
 const entry = (earned: Earned) => ({ unit, variant, source, rule, earned });
 let seenHere = false;
 
-export function readCourse() {
+function parseCourse(raw: string | null) {
   try {
-    const raw = localStorage.getItem(recordKey);
     if (raw === null) return { earned: 'start' as Earned, error: '' };
     const value = JSON.parse(raw);
     if (levels.includes(value?.earned) && JSON.stringify(entry(value.earned)) === raw)
       return { earned: value.earned as Earned, error: '' };
-  } catch { /* unavailable or damaged */ }
+  } catch { /* damaged */ }
   return { earned: 'start' as Earned, error: '저장 기록을 읽지 못해 이전 성취를 확인할 수 없습니다.' };
 }
+export function readCourse() {
+  try { return parseCourse(localStorage.getItem(recordKey)); }
+  catch { return { earned: 'start' as Earned, error: '저장소에 접근할 수 없어 이전 성취를 확인할 수 없습니다.' }; }
+}
 export function remember(current: Earned, next: Earned) {
-  const earned = [current, next, readCourse().earned].reduce((a, b) => levels.indexOf(a) > levels.indexOf(b) ? a : b);
+  const higher = (a: Earned, b: Earned) => levels.indexOf(a) > levels.indexOf(b) ? a : b;
+  let earned = higher(current, next);
   try {
+    earned = higher(earned, parseCourse(localStorage.getItem(recordKey)).earned);
     localStorage.setItem(recordKey, JSON.stringify(entry(earned)));
     return { earned, error: '' };
   } catch { return { earned, error: '저장 실패 · 이 화면에서만 진행합니다. 나가면 새 결과가 사라집니다.' }; }

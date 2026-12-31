@@ -1,8 +1,28 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { LESSONS } from '../../packages/core/lessons.ts';
 import { LESSON_TITLES } from '../../packages/core/lesson-links.ts';
+import { readCourse, recordKey, remember } from '../../apps/web/src/lib/academy-record.ts';
 import { order, previous, routeFor, saveCredit, study, studyKey, studyStatus, validReview } from '../../apps/web/src/lib/study.ts';
 afterEach(() => vi.unstubAllGlobals());
+
+it('a failed read before saving cannot demote a higher result from another tab', () => {
+  const db = new Map<string, string>();
+  let blocked = false;
+  vi.stubGlobal('localStorage', {
+    getItem(key: string) { if (blocked) throw Error('read failed'); return db.get(key) ?? null; },
+    setItem: (key: string, value: string) => db.set(key, value),
+  });
+  remember('start', 'independent');
+  saveCredit('routing', 'independent');
+  const before = new Map(db);
+  blocked = true;
+  expect(remember('start', 'concept')).toMatchObject({ earned: 'concept', error: expect.stringContaining('저장 실패') });
+  expect(() => saveCredit('routing', 'practice')).toThrow();
+  blocked = false;
+  expect(db.get(recordKey)).toBe(before.get(recordKey));
+  expect(readCourse().earned).toBe('independent');
+  expect(previous('routing')).toBe('independent');
+});
 
 it('every course has distinct routes, prerequisites and unique valid reviews', () => {
   expect(order).toEqual(['pods', 'academy', 'routing', 'rollout', 'resources', 'operations', 'project']);

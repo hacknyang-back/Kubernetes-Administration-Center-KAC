@@ -56,6 +56,18 @@ it('B5 a missing subject, missing verb and two DNS faults remain distinct', () =
   expect(restored(b, fix(b).w)).toBe(true);
   expect(b.inspect(b.bench.w).rows.at(-2)?.[1]).toMatch(/^HTTP 200/);
 });
+it('B5 requires the original watcher workload even if the role now grants the correct permissions', () => {
+  for (const seed of [1, 2]) {
+    const lab = exercise('rbac', seed);
+    const fixed = wait([...lab.read, ...lab.fix].reduce(cmd, lab.bench));
+    expect(restored(lab, fixed.w)).toBe(true);
+    for (const line of ['k set image deploy/watcher watcher=nginx:1.28', 'k scale deploy/watcher --replicas=2']) {
+      const changed = wait(cmd(fixed, line));
+      expect(changed.log.at(-1)?.text).toMatch(/updated|scaled/);
+      expect(restored(lab, changed.w)).toBe(false);
+    }
+  }
+});
 it('B5 rejects broad permissions, absent isolation, wide ports and only one enabled node', () => {
   const r = exercise('rbac', 1), rb = fix(r);
   get(rb.w, 'roles', r.ns, 'watcher').rules[0].verbs.push('update');

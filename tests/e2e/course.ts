@@ -161,6 +161,14 @@ export async function units(p: Page, base: string) {
   await click('새 조건으로 독립 재평가');
   assert.notEqual(await seed(), fresh.seed);
   assert.equal(await p.evaluate(() => localStorage.getItem('kac.academy.solution.broken-svc')), '1');
+  const opened = p.waitForEvent('popup');
+  await p.evaluate(() => { window.open(location.href, '_blank'); });
+  const other = await opened;
+  try {
+    await other.getByRole('button', { name: '새 조건으로 독립 재평가', exact: true }).click();
+    await other.getByText(/독립 재평가 진행 중/).waitFor();
+    await p.locator('.ac-tools h2').filter({ hasText: '이번 판은 복습' }).waitFor();
+  } finally { await other.close(); }
   await p.goto(base + '/#/learn');
   await p.locator('a[href="#/learn/course/routing"]').getByText('이 브라우저의 최고 단계 · 독립 확인 통과').waitFor();
   await p.goBack();
@@ -169,6 +177,7 @@ export async function units(p: Page, base: string) {
   await p.evaluate(() => localStorage.setItem('kac.academy.routing.attempt.v1', 'bad'));
   await click('새 조건으로 독립 재평가');
   await has('이번 판은 복습');
+  await has('출제 번호를 읽거나 저장하지 못했습니다');
   console.log('PASS B2 세 원인, 해설 후 복습, 다른 조건 재평가, 부분 복구 거부, 최고 단계 복원');
 
   await p.goto(base + '/#/learn/course/rollout');
@@ -246,8 +255,13 @@ export async function units(p: Page, base: string) {
   await has('신고 · scribe');
   await p.getByText('연습용 수정 예시', { exact: true }).click();
   const repair = await p.locator('.route-answer pre').allTextContents();
-  await click(repair[0].includes('selector') ? 'Service 선택 조건' : 'Service 대상 포트');
+  await click('배포 이미지');
   await click('정책의 출발지');
+  await click('두 원인과 접근 검증');
+  await has('장애 직후 표에서 정상과 달라진');
+  await click('배포 이미지');
+  await click(repair[0].includes('selector') ? 'Service 선택 조건' : 'Service 대상 포트');
+  assert.equal(await p.getByText(/장애 직후 표에서 정상과 달라진/).count(), 0);
   await command(repair[0]);
   await click('15초');
   await click('두 원인과 접근 검증');
@@ -266,6 +280,22 @@ export async function units(p: Page, base: string) {
   const report = await p.pdf({ format: 'A4', path: process.env.E2E_OUT ? process.env.E2E_OUT + '/project.pdf' : undefined });
   assert.equal((report.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length, 1);
   console.log('PASS B6 배포, 혼합 장애, 접근 통제, 기록 보존, 최대 길이 관찰지 A4 한 장');
+  await p.goto(base + '/#/learn');
+  await p.locator('.learn-hero').waitFor();
+  for (const id of ['pods', 'routing', 'rollout', 'resources', 'operations', 'project']) {
+    const card = p.locator('a[href="#/learn/course/' + id + '"]');
+    assert((await card.innerText()).includes(id === 'routing' ? '독립 확인 통과' : '연습 성공'), id);
+  }
+  await p.goto(base + '/#/learn/course/project');
+  await has('개인 최고 단계 · 연습 성공');
+  assert.equal(await p.locator('.ac-paper, .ac-box textarea').count(), 0);
+  await p.locator('.ac-top summary').click();
+  p.once('dialog', dialog => dialog.accept());
+  await click('이 단원 성취 초기화');
+  await has('개인 최고 단계 · 아직 없음');
+  assert.equal(await p.evaluate(() => localStorage.getItem('kac.academy.course.v1.project')), null);
+  assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('kac.academy.course.v1.routing')!).credit), 'independent');
+  console.log('PASS B 과정 6개 기록, 다른 탭 재출제, B6 재입장과 개별 초기화');
   assert.equal(await legacy(), old);
   assert.deepEqual(writes, [], '연습 중 관리 API 변경 요청');
   assert.deepEqual(errors, []);

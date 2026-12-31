@@ -22,17 +22,20 @@ export function validReview(id: Unit, catalog: readonly { id: string }[], requir
 }
 export const studyKey = (id: Unit) => 'kac.academy.course.v1.' + id;
 export type Credit = 'practice' | 'independent';
-export function previous(id: Unit): Credit | null {
-  const raw = localStorage.getItem(studyKey(id));
+function parseCredit(id: Unit, raw: string | null): Credit | null {
   if (raw === null) return null;
   const r = JSON.parse(raw);
   if (r?.unit === id && r.rule === 1 && r.source === 'kube/bench' && (r.credit === 'practice' || (id === 'routing' && r.credit === 'independent'))) return r.credit;
   throw Error('invalid record');
 }
+export function previous(id: Unit): Credit | null {
+  return parseCredit(id, localStorage.getItem(studyKey(id)));
+}
 export function saveCredit(id: Unit, credit: Credit) {
   if (credit === 'independent' && id !== 'routing') throw Error('practice only');
+  const raw = localStorage.getItem(studyKey(id));
   let old: Credit | null = null;
-  try { old = previous(id); } catch { /* replace damaged record only with a new, verified outcome */ }
+  try { old = parseCredit(id, raw); } catch { /* replace damaged record only with a new, verified outcome */ }
   const earned = old === 'independent' ? old : credit;
   localStorage.setItem(studyKey(id), JSON.stringify({ unit: id, source: 'kube/bench', rule: 1, credit: earned }));
   return earned;

@@ -1,5 +1,5 @@
 import { Example } from './Teaching.tsx';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { observe, type Evidence } from '../../../../../packages/core/academy.ts';
 import { checkRoute, criteria, diagnosis, examples, faults, mix, probeOf, routeLab, routeQueries, type Fault, type RouteLab } from '../../../../../packages/core/academy/service-lab.ts';
@@ -61,6 +61,10 @@ const why = {
   readiness: '실행 중인 앱도 준비 검사가 잘못된 경로나 포트를 확인하면 Ready가 되지 않습니다. 준비 검사 자체를 없애면 고장을 숨기게 됩니다.',
   targetPort: '주소가 준비돼도 Service의 targetPort와 앱 수신 번호가 다르면 요청을 받지 못합니다. Service의 입구는 그대로 유지하세요.',
 };
+function watchAttempts(refresh: () => void) {
+  window.addEventListener('storage', refresh);
+  return () => window.removeEventListener('storage', refresh);
+}
 function Case({ lab, rest, review, advance, assess, finish }: { lab: RouteLab; rest: Fault[]; review: boolean;
   advance: () => void; assess: () => void; finish: Finish }) {
   const [b, set] = useState(lab.bench);
@@ -72,7 +76,7 @@ function Case({ lab, rest, review, advance, assess, finish }: { lab: RouteLab; r
   const [passed, complete] = useState('');
   const { before, target, practice } = lab;
   const now = observe(b.w, target), count = practice ? 1 : 2;
-  const eligible = !practice && !review && !shown && current(lab.seed);
+  const eligible = useSyncExternalStore(watchAttempts, () => !practice && !review && !shown && current(lab.seed));
   const verify = () => {
     const check = checkRoute(lab, b.w);
     result(check);
@@ -98,7 +102,8 @@ function Case({ lab, rest, review, advance, assess, finish }: { lab: RouteLab; r
     <div className="ac-tools"><h2 tabIndex={-1} ref={heading}>{practice ? '섞어 풀기 ' + (3 - rest.length) + ' / 3' : eligible ? '독립 재평가 진행 중' : '이번 판은 복습'} · {target.ns}</h2>
       {!practice && <button className="btn sm" onClick={assess}>이 판을 버리고 새 조건 받기</button>}
     </div>
-    {!practice && !eligible && <p role="status">{shown ? '풀이를 열었습니다.' : '출제 번호를 확인할 수 없거나 더 최근에 연 판이 있습니다.'} 독립 확인은 새 판에서 진행하세요.</p>}
+    {!practice && !eligible && <p role="status">{review ? '출제 번호를 읽거나 저장하지 못했습니다. 브라우저 저장소를 확인한 뒤 새 판을 여세요.' :
+      shown ? '풀이를 열었습니다. 독립 확인은 새 판에서 진행하세요.' : '출제 번호를 확인할 수 없거나 더 최근에 연 판이 있습니다. 독립 확인은 새 판에서 진행하세요.'}</p>}
     <p>요구사항 · 원래 요청자, Service 80번, Deployment와 앱 설정, 복제 {lab.replicas}개를 유지하세요. 두 라벨을 모두 선택하고 앱 수신 포트의 <code>{lab.path}</code>로 준비 상태를 검사해야 합니다.</p>
     {now ? <>
       <Flow e={now} probe={probeOf(b.w, target)} />

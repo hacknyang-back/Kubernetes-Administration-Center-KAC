@@ -36,7 +36,7 @@ export function exercise(id: Topic, seed: number): Exercise {
   const check = (verb: string) => `kubectl auth can-i ${verb} -n ${ns} --as=system:serviceaccount:${ns}:watcher`;
   const additional = {
     cordon: [`kubectl get pods -n ${ns} -l app=${back} -o wide`],
-    rbac: ['kubectl get role watcher -o yaml', check('delete pods'), check('get secrets')],
+    rbac: ['kubectl get role watcher -o yaml', check('get pods'), check('watch pods'), check('delete pods'), check('get secrets')],
     dns: [`kubectl get svc ${back}`],
     netpol: [`kubectl exec deploy/${worker} -- wget -qO- -T 2 http://${to}`, 'kubectl get pods --show-labels'],
   };
@@ -56,16 +56,24 @@ export function exercise(id: Topic, seed: number): Exercise {
       narrow &&= d?.spec.replicas === 6;
     } else if (id === 'rbac') {
       const rb = get(w, 'rolebindings', ns, 'watcher'), role = get(w, 'roles', ns, 'watcher');
-      const sa = get(w, 'deployments', ns, 'watcher')?.spec.template.spec.serviceAccountName;
+      const watcher = get(w, 'deployments', ns, 'watcher');
+      const originalWatcher = get(bench.w, 'deployments', ns, 'watcher');
+      const sa = watcher?.spec.template.spec.serviceAccountName;
+      const allowed = watcher?.metadata.uid === originalWatcher.metadata.uid &&
+        watcher.metadata.generation === originalWatcher.metadata.generation &&
+        w.did.every(d => d.ns === ns && d.name === 'watcher' && (d.kind === 'Role' || d.kind === 'RoleBinding'));
       const subject = rb?.subjects?.[0], rule = role?.rules?.[0];
       rows.push(['Pod → ServiceAccount', sa ?? '없음'], ['RoleBinding → 주체', subject?.name ?? '없음'],
-        ['Role → verbs', rule?.verbs?.join(' · ') ?? '없음']);
-      for (const verb of ['list pods', 'watch pods', 'delete pods', 'get secrets']) {
+        ['Role → verbs', rule?.verbs?.join(' · ') ?? '없음'],
+        ['watcher 준비 / 목표', `${watcher?.status?.readyReplicas ?? 0} / ${watcher?.spec.replicas ?? '?'}`],
+        ['변경 범위', allowed ? '허용 범위 안' : '권한 외 변경 · 이 주제를 다시 시작하세요']);
+      for (const verb of ['get pods', 'list pods', 'watch pods', 'delete pods', 'get secrets']) {
         const line = enter(copy(w), check(verb)).out.trim();
         rows.push([verb, line]);
-        narrow &&= line.startsWith(verb.startsWith('list') || verb.startsWith('watch') ? 'yes' : 'no');
+        narrow &&= line.startsWith(verb === 'delete pods' || verb === 'get secrets' ? 'no' : 'yes');
       }
-      narrow &&= sa === 'watcher' && rb?.subjects?.length === 1 && subject?.name === sa && subject.kind === 'ServiceAccount' &&
+      narrow &&= allowed && watcher.status?.readyReplicas === 1 && sa === 'watcher' &&
+        rb?.subjects?.length === 1 && subject?.name === sa && subject.kind === 'ServiceAccount' &&
         subject.namespace === ns && rb.roleRef?.kind === 'Role' && rb.roleRef.name === 'watcher' && role?.rules?.length === 1 &&
         exactly(rule?.verbs, ['get', 'list', 'watch']) && exactly(rule?.resources, ['pods']) && exactly(rule?.apiGroups, ['']);
     } else if (id === 'dns') {
