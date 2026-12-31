@@ -11,6 +11,7 @@ import { Bench } from '../components/Bench.tsx';
 import { CubeMascot } from '../components/Cube.tsx';
 import { Health } from '../components/ui.tsx';
 import { readCourse, remember, resetCourse, revealSolution, solutionSeen, type Earned } from '../lib/academy-record.ts';
+import { routeFor } from '../lib/study.ts';
 import { Solution, Task } from './Cka.tsx';
 import { Comparison, explain, response, ServiceEvidence } from './ServiceEvidence.tsx';
 import './academy.css';
@@ -203,7 +204,7 @@ function Review({ before, after, next }: { before: Evidence; after: Evidence; ne
         <div className="row"><button className="btn sm" onClick={() => compare('port')}>포트 사례</button><button className="btn sm" onClick={() => compare('readiness')}>준비 실패 사례</button></div>
         <h3>다음은 다른 연습 환경 · CKA 한 문제</h3>
         <p>모의시험은 시작하지 않습니다. 예전 버전과 다른 기기에서 본 풀이는 알 수 없습니다.</p>
-        {seen ? <p>풀이를 열었거나 기록 확인이 어려워 복습만 가능합니다. 새 문제로 독립 확인 대기 중입니다.</p> :
+        {seen ? <p>풀이를 열었거나 기록 확인이 어려워 복습만 가능합니다. <a href={routeFor('routing')}>새 조건으로 독립 재평가 받기</a></p> :
           <button className="btn primary" onClick={() => next(solutionSeen())}>풀이를 본 적 없음 · 독립 적용</button>}
         <button className="btn" onClick={() => next(true)}>풀이를 본 적 있음 · 복습</button>
       </section>
@@ -264,7 +265,7 @@ function Challenge({ review, earn, next }: { review: boolean; earn: () => void; 
       </div>
       {outcome && <><Results outcome={outcome} />
         <button className="btn primary" onClick={() => next(outcome)}>결과표와 30초 설명 <ArrowRight /></button></>}
-      <p className="small">풀이를 먼저 보면 이 문제는 이후에도 복습입니다. 새 조건의 독립 문제는 아직 없습니다.</p>
+      <p className="small">풀이를 먼저 보면 이 문제는 이후에도 복습입니다. 새 조건의 재평가는 다음 수업에서 진행합니다.</p>
       <button className="btn sm" aria-expanded={shown} onClick={reveal}>{shown ? '풀이 접기' : '풀이 보기 · 복습으로 전환'}</button>
       {failed && <p role="alert">열람 기록 저장 실패 · 다음에도 복습을 선택하세요.</p>}
       {shown && <Solution p={problem} />}
@@ -289,7 +290,8 @@ function Sheet({ before, after, outcome }: { before: Evidence; after: Evidence; 
         <p>실제 환경 미확인 · 강사 평가 별도</p>
         <h3>다음 질문</h3>
         <p>주소가 생겼는데도 연결이 거절된다면, 어떤 두 번호를 확인하겠어요?</p>
-        <p>설명지를 먼저 인쇄한 뒤 아래 자유 연습에서 포트나 준비 실패 사례를 풀어 보세요.</p>
+        <p>설명지를 먼저 인쇄한 뒤 다음 수업에서 두 장애를 함께 진단하세요.</p>
+        <a href={routeFor('routing')}>Service 경로 · 새 조건으로 독립 재평가 받기</a>
         <button className="btn primary" onClick={() => window.print()}><Printer />한 장 인쇄</button>
       </section>
       <section className="ac-box">

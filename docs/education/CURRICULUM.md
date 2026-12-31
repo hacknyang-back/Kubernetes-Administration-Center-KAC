@@ -69,7 +69,7 @@
 
 ## 이후 검토할 범위
 
-다른 구조로 독립 재시험하기, 이름 해석·정책, 배포 복구, 자원·저장소, 운영·권한과 종합 실습은 후속 검토 대상이다. 이번 수업에는 이 단원의 추가 판정, 계정, 중앙 성적, 실클러스터 연동을 넣지 않았다.
+이름 해석·정책, 배포 복구, 자원·저장소, 운영·권한과 종합 실습은 후속 검토 대상이다. 이번 수업에는 이 단원의 추가 판정, 계정, 중앙 성적, 실클러스터 연동을 넣지 않았다.
 
 ## B1 · Pod와 소유 관계
 
@@ -78,3 +78,11 @@
 - [Pods](https://kubernetes.io/docs/concepts/workloads/pods/) · [Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/) · [Labels](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/)에서 컨테이너 묶음, 공간별 이름과 선택 조건을 확인했다.
 - [Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) · [ReplicaSet](https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/)에 따라 선언 수와 소유 관계를 나눴다. 화면의 관리 수는 소유 UID를 따라가 종료 중인 Pod를 뺀 수다. 라벨 일치 수와 API status 필드는 다른 시점의 값을 가질 수 있다. 고아 Pod 인수나 삭제 전파 방식 전부를 모사하지 않는다.
 - B 과정은 `kac.academy.course.v1.<단원>`에 단원과 판정 규칙, 출처, 최고 도달 단계만 적는다. 새 판의 합격은 현재 상태로만 결정한다.
+
+## B2 · 경로 비교와 독립 재평가
+
+`#/learn/course/routing`은 Service 첫 진단과 같은 공식 문서를 근거로 삼는다. 이름 해석과 정책은 이 판의 범위에서 제외했다. 연습에서는 세 가지 원인을 한 번씩 섞어 준다. 요청자 → Service → 준비 주소 → 전달 번호와 앱 수신 번호 → 응답을 따라가며, 별도의 HTTP 준비 검사는 Pod 사본에서 직접 확인한다. [연습판과 판정](../../packages/core/academy/service-lab.ts)은 최초 상태에서 실제 관찰한 결함과 학생의 진단을 비교한다.
+
+재평가는 기존 CKA와 분리했다. 매번 이름, 공간, 수신 번호와 조건이 바뀐다. 준비 검사 경로 또는 포트와 함께 selector 또는 targetPort가 잘못된다. 최초 두 원인, 원본 객체, 지정한 두 라벨, 복제 수, 앱 이미지·PORT, 지정 경로, 모든 준비 주소와 대상까지의 응답을 확인한다. 현재 시점과 사본에서 다음 5초를 모두 통과해야 한다. 이 표본만으로 운영 가용성을 보장할 수 없다.
+
+`kac.academy.routing.attempt.v1`에 마지막 출제 번호만 저장한다. 음수는 해설을 열어 복습 전용이 된 판이다. 이전 판을 다시 불러오지 않는다. 다른 탭의 새 출제, 읽기 실패, 저장 실패 시 해당 판은 복습으로 쓸 수 있다. 기기 이동이나 저장소를 직접 편집한 경우까지 추적하지 않는다. 기존 CKA 문제의 열람 표시와 판정은 유지한다.

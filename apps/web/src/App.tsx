@@ -32,6 +32,7 @@ const Access = named(() => import('./pages/Access.tsx'), 'Access', true);
 const Audit = named(() => import('./pages/Audit.tsx'), 'Audit', true);
 const SettingsPage = named(() => import('./pages/Settings.tsx'), 'SettingsPage', true);
 const Usage = named(() => import('./pages/Usage.tsx'), 'Usage', true);
+const ServiceLab = named(() => import('./pages/academy/ServiceLab.tsx'), 'ServiceLab');
 const Basics = named(() => import('./pages/academy/Basics.tsx'), 'Basics');
 const Academy = named(() => import('./pages/Academy.tsx'), 'Academy');
 const Learn = named(() => import('./pages/Learn.tsx'), 'Learn');
@@ -82,6 +83,7 @@ function Shell() {
   const page = (() => {
     const [a, ...rest] = route.path;
     if (here === 'learn/course/pods') return <Basics />;
+    if (here === 'learn/course/routing') return <ServiceLab />;
     if (here === 'learn/academy') return <Academy />;
     if (a === 'learn') return <Learn path={rest} />; // the sandbox works without a cluster
     if (a === 'cka') return <CkaRoom path={rest} />;

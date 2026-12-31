@@ -4,6 +4,8 @@ export const study = {
     prior: '컨테이너 실행 경험', review: ['self-healing', 'init-sidecar'] },
   academy: { label: 'Service 첫 진단', question: 'Pod가 Running인데 왜 Service로 접속할 수 없을까?', minutes: 15,
     prior: 'Pod와 라벨', review: ['service', 'probes'] },
+  routing: { label: 'Service 경로와 재평가', question: '같은 연결 거절이라도 막힌 곳이 다를까요?', minutes: 20,
+    prior: 'Service 첫 진단', review: ['service', 'probes', 'logs'] },
 };
 export type Unit = keyof typeof study;
 export const order = Object.keys(study) as Unit[];

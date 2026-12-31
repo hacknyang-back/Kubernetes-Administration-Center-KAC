@@ -23,3 +23,15 @@
 }
 .ownership details.pod { display: block; }
 .ownership .pod p { margin: 3px 0; }
+.service-flow { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); background: var(--navy); color: white; border-radius: var(--r-lg); padding: 16px; gap: 10px; margin: 12px 0; }
+.service-flow > div { position: relative; padding-right: 20px; }
+.service-flow b { display: block; }
+.service-flow svg { position: absolute; right: 0; top: 35%; }
+.service-flow p { grid-column: 1/-1; border-top: 1px solid #ffffff42; padding-top: 10px; margin: 0; font-size: 13px; }
+.service-flow code { color: inherit; background: transparent; }
+.route-answer pre { padding: 10px; background: var(--surface-2); user-select: all; }
+@media (max-width: 700px) {
+  .service-flow { grid-template-columns: 1fr; }
+  .service-flow > div { display: flex; align-items: center; gap: 10px; }
+  .service-flow svg { transform: rotate(90deg); }
+}
