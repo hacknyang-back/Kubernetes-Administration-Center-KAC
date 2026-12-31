@@ -1,23 +1,20 @@
 // The CKA room: practice one problem at a time, or sit a timed paper. Problems and marking are in core/cka.ts; everything runs in the browser.
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ClipboardCheck, Clock, Flag, RotateCcw } from 'lucide-react';
-import { DOMAINS, EXAMS, PASS, PROBLEMS, mark, paper, problemOf, startProblem, total, type Domain, type ExamKind, type Mark, type Problem } from '../../../../packages/core/cka.ts';
+import { DOMAINS, EXAMS, PASS, PROBLEMS, SETTLE, judge, mark, paper, problemOf, startProblem, total, type Domain, type ExamKind, type Mark, type Problem } from '../../../../packages/core/cka.ts';
 import { benchAct, benchTick, type Bench as BenchState, type BenchAct } from '../../../../packages/core/kube/bench.ts';
-import { copy } from '../../../../packages/core/kube/world.ts';
-import { pass } from '../../../../packages/core/kube/boot.ts';
 import { LESSON_TITLES } from '../../../../packages/core/lesson-links.ts';
 import { clearState, keepBest, loadState, logEv, markDone, readBest, readSaved, savedIds, saveState, writeSaved } from '../lib/progress.ts';
+import { revealSolution } from '../lib/academy-record.ts';
 import { go } from '../App.tsx';
 import { Bench } from '../components/Bench.tsx';
 import { Card, Cmd, Health, Refs, Src } from '../components/ui.tsx';
 
-const KEY = (id: string) => `cka.${id}`, EXAM_KEY = (id: string) => `cka.exam.${id}`, SETTLE = 20;
+const KEY = (id: string) => `cka.${id}`, EXAM_KEY = (id: string) => `cka.exam.${id}`;
 type Exam = { kind: ExamKind; seed: number; ids: string[]; start: number; end: number; cur: string; flags: string[]; marks?: Record<string, Mark>; over?: number };
 const LEARN: Record<Domain, string[]> = { storage: ['storage', 'snapshot'], trouble: ['logs', 'node-failure', 'dns'], work: ['rolling-update', 'hpa', 'configmap', 'taints-affinity'], cluster: ['rbac', 'kustomize', 'helm'], net: ['service', 'netpol', 'ingress', 'gateway'] };
 const better = (a: string, b: string) => +a > +b, pct = (n: number) => Math.round(n * 100), clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const Say = ({ children }: { children: string }) => <>{children.split(/(`[^`]+`)/).map((x, i) => <Fragment key={i}>{x.startsWith('`') ? <code>{x.slice(1, -1)}</code> : x}</Fragment>)}</>;
-/** Marked as it will be a little later: a Pod that is just starting counts, one that is about to fall over does not. */
-function judge(p: Problem, b: BenchState): Mark { const w = copy(b.w); pass(w, SETTLE); return mark(p, w); }
 
 export function CkaRoom({ path }: { path: string[] }) {
   if (path[0] === 'exam') return <ExamRoom />;
@@ -68,23 +65,24 @@ function useProblem(key: string, id: string) {
   const act = (a: BenchAct) => setSt((s) => benchAct(s, a));
   return { st, again: () => { clearState(key); setSel(null); setSt(startProblem(id)); }, bench: <Bench st={st} onAct={act} playing={playing} onPlay={setPlaying} onTick={() => setSt(benchTick)} selected={sel} onSelect={setSel} chips={[`kubectl get all -n ${problemOf(id)!.ns}`, 'kubectl get events -A --sort-by=.lastTimestamp', 'kubectl get nodes']} tell={false} /> };
 }
-const Task = ({ p }: { p: Problem }) => <><p className="small muted">{DOMAINS[p.domain][0]} · 기준 {p.minutes}분{p.ns !== 'default' && <> · Namespace <code>{p.ns}</code></>}</p><ol className="cka-task">{p.task.map((t) => <li key={t}><Say>{t}</Say></li>)}</ol></>;
+export const Task = ({ p }: { p: Problem }) => <><p className="small muted">{DOMAINS[p.domain][0]} · 기준 {p.minutes}분{p.ns !== 'default' && <> · Namespace <code>{p.ns}</code></>}</p><ol className="cka-task">{p.task.map((t) => <li key={t}><Say>{t}</Say></li>)}</ol></>;
 function Result({ p, m, missing }: { p: Problem; m: Mark; missing: string[] }) {
   return <div className="cka-result"><p><Health h={m.share === 1 ? 'ok' : m.share ? 'warn' : 'err'}>{pct(m.share)}점</Health></p>
     <ul className="cka-rows">{m.rows.filter((r) => !r.keep || !r.ok).map((r) => <li key={r.text}><Health h={r.ok ? 'ok' : 'err'}>{r.ok ? '맞음' : r.keep ? '감점' : '아직'}</Health> <span>{r.text}{!r.ok && r.seen && <span className="small muted cka-seen">지금: {r.seen}</span>}</span></li>)}</ul>
     {missing.length > 0 && <p className="small note">연습장이 지원하지 않은 것: {[...new Set(missing)].slice(0, 6).join(', ')}. 틀린 명령이라는 뜻은 아닙니다. 다른 방법으로 해 보세요.</p>}</div>;
 }
-const Solution = ({ p }: { p: Problem }) => <div className="look-back"><h4>왜</h4><p>{p.why}</p><h4>풀이</h4>{p.solve.map((x) => <Cmd key={x} cmd={x.replace('#JOIN', '<앞에서 나온 kubeadm join 명령>')} />)}{p.other && <><h4>다른 풀이</h4>{p.other.map((x) => <Cmd key={x} cmd={x} />)}</>}<Refs ids={p.refs} /></div>;
+export const Solution = ({ p }: { p: Problem }) => <div className="look-back"><h4>왜</h4><p>{p.why}</p><h4>풀이</h4>{p.solve.map((x) => <Cmd key={x} cmd={x.replace('#JOIN', '<앞에서 나온 kubeadm join 명령>')} />)}{p.other && <><h4>다른 풀이</h4>{p.other.map((x) => <Cmd key={x} cmd={x} />)}</>}<Refs ids={p.refs} /></div>;
 
 function Practice({ p }: { p: Problem }) {
+  const [failed, setFailed] = useState(false);
   const key = KEY(p.id), { st, again, bench } = useProblem(key, p.id), [m, setM] = useState<Mark | null>(null), [show, setShow] = useState(false), next = PROBLEMS[PROBLEMS.indexOf(p) + 1];
   useEffect(() => { document.title = `${p.title} · CKA 연습장 · KAC`; }, []);
   const check = () => { const r = judge(p, st); setM(r); keepBest(key, String(pct(r.share)), better); logEv(key, r.share === 1 ? 'complete' : 'step', `${pct(r.share)}`); if (r.share === 1) markDone(key); };
   return <div className="page wide">
     <div className="page-head"><div className="title"><a href="#/cka" className="small"><ArrowLeft size={13} /> CKA 연습장</a><h1>{p.title}</h1></div><div className="actions"><button className="btn" onClick={() => { if (confirm('이 문제를 처음부터 다시 풀까요?')) { again(); setM(null); setShow(false); } }}><RotateCcw />처음부터</button>{next && <a className="btn" href={`#/cka/p/${next.id}`}>다음 문제<ArrowRight /></a>}</div></div>
     <div className="lesson-layout"><aside className="lesson-panel" aria-label="문제"><Task p={p} />
-      <div className="row"><button className="btn primary" onClick={check}><ClipboardCheck />채점하기</button><button className="btn" aria-expanded={show} onClick={() => setShow(!show)}>{show ? '풀이 접기' : '풀이 보기'}</button></div><p className="small muted">{SETTLE}초 뒤의 클러스터를 미리 보고 채점합니다. 몇 번이든 다시 채점할 수 있습니다.</p>
-      <div role="status">{m && <Result p={p} m={m} missing={st.missing} />}</div>{show && <Solution p={p} />}</aside>{bench}</div>
+      <div className="row"><button className="btn primary" onClick={check}><ClipboardCheck />채점하기</button><button className="btn" aria-expanded={show} onClick={() => { if (!show) setFailed(!revealSolution(p.id)); setShow(!show); }}>{show ? '풀이 접기' : '풀이 보기'}</button></div><p className="small muted">{SETTLE}초 뒤의 클러스터를 미리 보고 채점합니다. 몇 번이든 다시 채점할 수 있습니다.</p>
+      <div role="status">{m && <Result p={p} m={m} missing={st.missing} />}</div>{failed && <p role="alert">풀이 열람 기록을 저장하지 못했습니다. 정규 수업에서는 복습으로 진행하세요.</p>}{show && <Solution p={p} />}</aside>{bench}</div>
   </div>;
 }
 
@@ -116,11 +114,13 @@ function Question({ p, n, flagged, onFlag, next }: { p: Problem; n: number; flag
     <div className="row"><button className="btn" aria-pressed={flagged} onClick={onFlag}><Flag />{flagged ? '표시 지우기' : '다시 볼 문제'}</button><button className="btn" onClick={() => { if (confirm('이 문제의 클러스터를 처음으로 되돌릴까요?')) again(); }}><RotateCcw />처음부터</button>{next && <button className="btn primary" onClick={next}>다음<ArrowRight /></button>}</div></aside>{bench}</div>;
 }
 function Report({ ex }: { ex: Exam }) {
+  const [failed, setFailed] = useState(false);
   const t = useMemo(() => total(ex.ids.map((id) => ({ id, share: ex.marks![id].share }))), [ex]), ok = t.score >= PASS, weak = [...t.domains].sort((a, b) => a.share - b.share || b.weight - a.weight)[0], used = Math.min(ex.end, ex.over ?? ex.end) - ex.start;
   return <div className="page">
     <div className="page-head"><div className="title"><a href="#/cka" className="small"><ArrowLeft size={13} /> CKA 연습장</a><h1>{EXAMS[ex.kind].title} 결과</h1></div></div>
     <section className={`heal-card ${ok ? '' : 'short'}`} aria-label="점수"><span className={`big-mark ${ok ? 'm-S' : ''}`}>{t.score}</span><div><h2>{ok ? '합격선을 넘었습니다' : `합격선까지 ${PASS - t.score}점 남았습니다`}</h2><p>합격선 {PASS}점 · 쓴 시간 {clock(used / 1000)} · {ex.ids.length}문제</p>{weak && weak.share < 1 && <p>먼저 볼 영역: <b>{weak.name}</b> <Study d={weak.id} /></p>}</div></section>
     <Card title="영역별 점수">{t.domains.map((d) => <Area key={d.id} name={d.name} weight={d.weight} value={d.share * 100} note={`${d.n}문제`} />)}</Card>
-    {ex.ids.map((id, k) => { const p = problemOf(id)!, m = ex.marks![id]; return <details key={id} className="exam-item"><summary><b>{k + 1}. {p.title}</b> <Health h={m.share === 1 ? 'ok' : m.share ? 'warn' : 'err'}>{pct(m.share)}점</Health> <span className="small muted">{DOMAINS[p.domain][0]}</span></summary><Task p={p} /><Result p={p} m={m} missing={[]} /><Solution p={p} /><a className="btn sm" href={`#/cka/p/${id}`}>이 문제만 다시 풀기</a></details>; })}
+    {failed && <p role="alert">풀이 열람 기록을 저장하지 못했습니다. 정규 수업에서는 복습으로 진행하세요.</p>}
+    {ex.ids.map((id, k) => { const p = problemOf(id)!, m = ex.marks![id]; return <details key={id} className="exam-item" onToggle={e => { if (e.currentTarget.open && !revealSolution(id)) setFailed(true); }}><summary><b>{k + 1}. {p.title}</b> <Health h={m.share === 1 ? 'ok' : m.share ? 'warn' : 'err'}>{pct(m.share)}점</Health> <span className="small muted">{DOMAINS[p.domain][0]}</span></summary><Task p={p} /><Result p={p} m={m} missing={[]} /><Solution p={p} /><a className="btn sm" href={`#/cka/p/${id}`}>이 문제만 다시 풀기</a></details>; })}
   </div>;
 }

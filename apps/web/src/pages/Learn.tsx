@@ -34,6 +34,9 @@ function Hub() {
           <p>Kubernetes가 <b>왜</b> 그렇게 움직이는지 직접 눌러 보며 익힙니다. 샌드박스는 브라우저 안의 <b>개념 시뮬레이터</b>라 실제 클러스터에 아무 영향이 없고, 흐름 재생은 연결된 클러스터의 <b>실제 Event·조건</b>을 증거로 붙여 보여 줍니다.</p>
         </div>
       </div>
+      <a className="lesson-card" style={{ marginTop: 14 }} href="#/learn/academy">
+        <div className="row"><span className="badge outline">Cube 정규 수업 · 10~15분</span><b>Pod가 Running인데 왜 Service로 접속할 수 없을까?</b><span>수업 시작 →</span></div>
+      </a>
       <h2 className="sec-title"><Boxes />실습 — 직접 조작하는 레슨 <Src s="concept" /></h2>
       {next && <a className="btn primary next-lesson" href={`#/learn/${next.id}`}><Play />{Object.keys(done).length ? '이어서 배우기' : '첫 레슨 시작하기'}: {next.title}</a>}
       <div className="track-bar" aria-label="단계별 진행">{PATH.map((c, i) => { const n = c.ids.filter((id) => done[id]).length;
