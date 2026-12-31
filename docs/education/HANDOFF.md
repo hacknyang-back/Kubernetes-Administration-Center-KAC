@@ -1,53 +1,44 @@
 # KAC Cube Academy · 다음 PC에서 시작하기
 
-**열 곳** 로그인한 KAC의 `/#/learn/academy` 또는 배움터 → Cube 정규 수업. 먼저 예상 하나를 고르고 **근거 보기**에서 같은 행의 두 app 값을 읽는다. ‘Pod 준비 실패’를 고르면 어떤 값을 다시 볼지 안내한다.
+**1분 확인** 로그인한 KAC에서 배움터 → Cube 정규 수업 → **Service 경로와 재평가**(`/#/learn/course/routing`)를 연다. ‘새 조건으로 독립 재평가’를 누른다. ‘Pod 라벨’과 ‘대상 포트’를 눌러 선택 수, 준비 주소, 수신 번호를 대조한다. 해설을 열면 복습이 되고, ‘이 판을 버리고 새 조건 받기’를 누르면 이름과 고장 조건이 바뀐다.
 
-| 항목 | 내용 |
+| 항목 | 확인 기준 |
 |---|---|
-| 제품 | HackNyang KAC · Kubernetes Administration Center · Cube 배움터 |
-| 기준 | 로컬 main `6cb8c175eddbce3bf2fbdc2ac0000035ecde9769` · 0.8.0 |
-| 브랜치 | `edu/kac-cube-academy` · 로컬 전용 |
-| 첫 구현 | `bf6b5a4` · 수업과 독립 적용 경로 |
-| 마지막 구현·시험 | `31ed54a3bf4e62f35fdd16fb3fa3e9fef39583e7` · 근거, 반례, 저장, 수업 경로와 연결표 |
-| 진행 | SCHOOL A 기준 수업의 K01~K10 자동 재현 완료. 학생 대상 수업은 미실시. B는 시작하지 않음 |
+| 제품과 환경 | HackNyang KAC 0.8.0 · Ubuntu 22.04.5 VMware · 2026-12-31 KST |
+| 브랜치와 기준 | `edu/kac-cube-academy` · 로컬 main `6cb8c175eddbce3bf2fbdc2ac0000035ecde9769` |
+| 승인된 SCHOOL A | `bcce0b1afb5d40c2fdafa7fef0cb6c18c70f03c0` · 기존 이동본 별도 보존 |
+| 마지막 구현 | `cb754b358f6046352b70df998fbdd0bc97ce1b12` · B2 전후 근거와 YAML 편집 재평가 |
+| 마지막 회귀시험 기록 | `14632a419234d2fc7e2430fa813b6b57865b5b6b` · 최종 HEAD는 이동 폴더의 `HEAD.txt`로 대조 |
+| 진행 | 학원에서 B1~B6까지 구현 및 자동 재현 완료. 학생 수업과 실제 환경 검증은 미실시 |
 
-## 첫 실행
+## 처음 열기
 
-개인 이동 폴더의 `HOME.txt`에 적힌 검증·복제 절차를 먼저 따른다. 브랜치의 최종 해시는 이동 폴더의 `HEAD.txt`와 비교한다. 아래는 새 복제본의 최상위에서 실행한다. Node.js 22.18 이상이 필요하다.
+개인 이동 폴더의 `HOME.txt`로 해시를 확인하고 새 경로에 복제한다. 기존 개발 폴더는 덮지 않는다. Node.js 22.18 이상과 npm이 필요하다. 새 복제본의 최상위에서 아래를 차례로 실행한다.
 
 ```bash
 git status --short --branch
 git log -3 --oneline
-git diff --stat 6cb8c17 HEAD
-git merge-base --is-ancestor 31ed54a HEAD
+git merge-base --is-ancestor 14632a4 HEAD
 npm ci --no-audit --no-fund
-node_modules/.bin/vitest run tests/unit/academy.test.ts
+node_modules/.bin/vitest run tests/unit/academy-{basics,routing}.test.ts
 npm run typecheck
 npm run build
 node tests/e2e/academy.ts
 ```
 
-각 단계가 실패하면 해당 오류부터 확인한다. 마지막 명령은 Playwright가 쓸 Chromium과 Linux의 `ss`가 있어야 한다. 기존 브라우저를 쓸 때는 `KAC_CHROMIUM`에 그 실행 파일을 지정한다. 브라우저 시험이 임시 샘플 서버를 열고 끝나면 닫는다.
+마지막 명령은 Linux의 `ss`와 Playwright Chromium을 사용한다. 필요하면 기존 Chromium 실행 파일을 `KAC_CHROMIUM`으로 지정한다. 임시 샘플을 자동으로 열고 종료한다. 직접 둘러볼 때는 [Ubuntu 시작 명령](README.md#ubuntu에서-열기)으로 빈 포트와 임시 폴더를 사용한다. 로그인 주소를 공유하지 않는다. 모든 학생 명령은 수업의 모의 터미널에만 입력한다.
 
-수동 시연용으로는 빌드 뒤 다음을 실행한다. 포트가 사용 중이면 해당 프로세스는 그대로 두고 [빈 포트 자동 선택](README.md)을 따른다.
+## 수업과 변경 근거
 
-```bash
-data=$(mktemp -d) && KAC_HOST=127.0.0.1 KAC_PORT=8023 KAC_DATA_DIR="$data" node scripts/sample.ts
-```
-
-터미널의 로그인 주소는 이 PC에서만 연다. 배움터 → 예상 → 원본 필드 → 같은 판에서 수리 → 정상 5초 → 응답 재검사 → 전후 비교 → 별도 CKA 문제 → 채점 → 30초 설명과 인쇄 순이다. 풀이 열람 전후 시험은 각각 별도 브라우저 프로필에서 한다.
-
-## 바뀐 곳과 판단 근거
-
-- `apps/web/src/App.tsx`, `pages/Learn.tsx`에서 수업을 별도 파일로 열어 기존 경로를 유지했다. 화면은 `pages/Academy.tsx`, `ServiceEvidence.tsx`, `academy.css`에 모았다. `components/Bench.tsx`는 지도가 없는 화면에서 지도 안내를 감춘다.
-- `packages/core/academy-unit.ts`와 `academy.ts`가 출처·연결, 관찰과 재검사를 맡는다. `repair.ts`의 같은 시각 중복 회복을 수정했고 `cka.ts`의 채점 사본을 기존 CKA 화면과 공유한다. 보존 조건·배점·모의시험 시간은 그대로다.
-- `apps/web/src/lib/academy-record.ts`와 `pages/Cka.tsx`에서 풀이 열람을 구분한다. 개인 성취는 기존 저장 공간 정리와 분리했다. 나가면 연습판과 입력은 사라진다. 앞선 완료나 최고 점수로 단계를 생략하지 않는다.
-- [단위시험](../../tests/unit/academy.test.ts) · [브라우저 시험](../../tests/e2e/academy.ts) · [검증과 명령](VERIFICATION.md) · [연결표와 출처](CURRICULUM.md) · [강사 지도안](INSTRUCTOR_GUIDE.md) · [현황](../../PROJECT_STATUS.md) · [개발 기록](../DEVELOPMENT_LOG.md)
+- 배움터의 기존 7장 위에 Pod와 소유 관계 → Service 첫 진단 → 요청 경로와 독립 재평가 → 배포와 복구 → 자원과 저장소 → 운영과 권한 → 종합 프로젝트 순으로 배치했다. 도입 질문, CLI, 같은 판의 관찰과 검증, 구두 설명을 연결했다. 첫 Service 수업과 마지막 프로젝트에는 인쇄용 관찰지가 있다.
+- [수업 목록](../../apps/web/src/lib/study.ts), [화면](../../apps/web/src/pages/academy/), [연습판과 판정](../../packages/core/academy/)이 B 과정의 중심이다. `App.tsx`에서 필요할 때 단원을 불러온다. 기존 `Academy.tsx`와 `ServiceEvidence.tsx`에서 새 경로와 관찰값을 연결했다. B에서는 기존 CKA 채점, 저장 방식과 수리소 엔진을 바꾸지 않았다.
+- 기존 `broken-svc` 풀이를 본 경우 해당 문제는 복습이다. B2의 새 판에서 두 원인을 진단하고 실제 연습 상태를 복구해야 독립 통과가 된다. 브라우저별 최고 단계와 출제 번호만 별도 키로 남긴다. 판을 나가면 입력과 답변은 사라진다. 기존 모의시험의 시간은 계속 흐른다.
+- [회귀시험과 제한](VERIFICATION.md) · [전체 과정과 출처](CURRICULUM.md) · [강사 지도안과 부분점](INSTRUCTOR_GUIDE.md) · [프로젝트 현황](../../PROJECT_STATUS.md) · [개발 기록](../DEVELOPMENT_LOG.md)
 
 ## 남은 한계와 다음 세 작업
 
-1. 새 PC에서 위 최소 회귀부터 재현한다. 학원에서 통과한 핵심 100개와 전체 766개, 저장 답안 330개 대조의 차이와 비교하고 새 실패를 우선 해결한다. 실제 운영 연결이나 새 kind 실행은 하지 않는다.
-2. 처음 배우는 사람에게 한 판을 시연해 소요 시간, 용어와 오답 안내를 확인한다. 다른 포트·기기·프로필에서는 기존 열람 표시를 읽을 수 없어 본인 확인이 필요하다. HOME에서 125% 확대, 모션 감소와 디자인별 화면을 추가 점검한다.
-3. 이미 풀이를 본 경우 같은 문제를 고쳐도 독립 확인은 대기한다. A의 오판·기록 손상이 없음을 확인한 뒤 B1의 Pod와 Deployment 비교부터 진행한다. 독립 재시험은 이후 실제 조건이 달라지는 문제로 검증한다.
+1. 새 PC에서 위의 B1·B2 12개부터 재현한다. 이어 핵심 131개, 전체 797개 통과와 환경별 제외 1개, 저장 답안 대조의 성공 여부 차이 0건을 기준으로 새 실패를 조사한다. 과거 kind와의 상태 차이 5건, 문구 차이 44건이 남아 있다.
+2. 해설을 본 학생과 처음 온 학생에게 서로 다른 브라우저 프로필로 시연한다. B1의 소유자 구분과 B2의 두 원인 진단, B6 발표를 실제로 평가하고 시간과 오답 안내를 보정한다. 다른 주소·포트·프로필의 열람 여부는 알 수 없다. 출제 번호를 읽지 못하면 그 판은 복습으로 제한한다.
+3. 실제 모바일 기기, 브라우저 확대 메뉴와 종이 인쇄를 확인한다. 이번에는 Chromium 모의 화면과 CSS 확대, A4 PDF만 확인했다. 실제 클러스터 대조는 별도 승인이 있는 격리 환경에서만 후속 검토한다.
 
-이번 작업은 로컬 개발과 개인 이동본에 한정했다. 운영 서버, 실제 클러스터, 계정, VM 설정, 공용 HSF, 원격 브랜치는 변경하지 않았다. 병합, push, PR, 태그, Release, 배포와 외부 전송은 수행하지 않았다.
+운영 서버, 실제 클러스터, 사용자 계정, VM 설정과 공용 HSF는 변경하지 않았다. 원격 전송, 병합, push, PR, 태그, Release와 외부 배포는 하지 않았다.

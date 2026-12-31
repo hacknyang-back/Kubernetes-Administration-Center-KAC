@@ -4,7 +4,7 @@
 
 ## 교육 브랜치에서 이어받기
 
-`edu/kac-cube-academy`에서 배움터의 **Cube 정규 수업**을 열 수 있다. 기존 7장과는 별도로 Service 요청을 관찰하고 수리한 뒤 독립 문제로 확인한다. [다음 PC에서 시작하기](docs/education/HANDOFF.md) · [강사와 학생용 시작 안내](docs/education/README.md) · [이번 검증](docs/education/VERIFICATION.md). 로컬 개발 단계다. 아래 버전의 발행 기록과 구분한다.
+`edu/kac-cube-academy`에서 배움터의 **Cube 정규 수업**을 열 수 있다. 기존 7장을 유지하고 Pod 기초부터 종합 프로젝트까지 수업 일곱 개를 연결했다. 기존 Service 풀이를 본 학생은 새 조건의 두 장애로 독립 재평가를 받을 수 있다. [다음 PC에서 시작하기](docs/education/HANDOFF.md) · [강사와 학생용 시작 안내](docs/education/README.md) · [이번 검증](docs/education/VERIFICATION.md). 로컬 개발 단계다. 아래 버전의 발행 기록과 구분한다.
 
 ## 이어받기 (다른 컴퓨터에서 이어 할 때)
 
