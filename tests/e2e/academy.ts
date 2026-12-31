@@ -1,6 +1,6 @@
 // Local sample only. Start our own process and never print the login URL or the server's output.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium, type Page } from '@playwright/test';
+import { links } from '../../packages/core/academy-unit.ts';
+import { recordKey } from '../../apps/web/src/lib/academy-record.ts';
 import { problemOf } from '../../packages/core/cka.ts';
 import { roundOf } from '../../packages/core/repair.ts';
 
@@ -71,11 +73,13 @@ async function legacy(p: Page) {
   console.log('PASS legacy lesson + quiz, repair + HOLD, CKA + mark');
 }
 
-async function course(p: Page, review: boolean) {
+async function course(p: Page, mode: 'first' | 'seen' | 'live') {
+  const review = mode !== 'first';
+  if (mode === 'seen') await p.setViewportSize({ width: 390, height: 844 });
   const errors: string[] = [], writes: string[] = [];
   p.on('pageerror', e => errors.push(e.message));
   const snap = async (name: string) => {
-    if (process.env.E2E_OUT) await p.screenshot({ path: join(process.env.E2E_OUT, name + '.png') });
+    if (process.env.E2E_OUT) await p.screenshot({ path: join(process.env.E2E_OUT, mode + '-' + name + '.png') });
     const overflow = await p.evaluate(() => {
       const main = document.querySelector('#hn-main')!;
       return Math.max(main.scrollWidth - main.clientWidth, document.body.scrollWidth - innerWidth);
@@ -86,10 +90,21 @@ async function course(p: Page, review: boolean) {
   const click = (name: string) => button(p, name).click();
   const text = (s: string) => p.getByText(s, { exact: false }).first().waitFor();
   const store = () => p.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([k]) => k.startsWith('kac.learn.'))));
-  if (review) {
+  if (mode === 'seen') {
     await go('#/cka/p/broken-svc');
     await click('풀이 보기');
     await p.locator('.look-back').waitFor();
+  }
+  if (mode === 'first') {
+    await go('#/map');
+    await text('지금 고칠 것');
+    await p.locator('.banner.sample').waitFor();
+    await go('#/overview');
+    await text('준비 상태 점검');
+    await go('#/r/core/v1/nodes');
+    await text('worker-1');
+    assert.equal(await p.locator('.banner.admin').count(), 0);
+    console.log('PASS sample map, overview and nodes');
   }
   await go('#/learn');
   await p.locator('a[href="#/learn/academy"]').waitFor();
@@ -98,7 +113,9 @@ async function course(p: Page, review: boolean) {
   await p.locator('a[href="#/learn/academy"]').focus();
   await p.keyboard.press('Enter');
   await text('Running만 확인했다');
-  await snap(review ? 'review' : 'intro');
+  await snap('intro');
+  await p.keyboard.press('Tab');
+  assert(await p.locator('.ac-choice').first().evaluate(e => e === document.activeElement && e.matches(':focus-visible')));
   await p.locator('.ac-choice').first().click();
   await text('증거가 사라질');
   await click('근거 보기');
@@ -108,6 +125,12 @@ async function course(p: Page, review: boolean) {
   const [ns, app] = (await p.locator('.ac-caption b').innerText()).split(' / ');
   await p.locator('.ac-read summary').click();
   await text('spec.selector');
+  for (const field of ['metadata.labels', 'endpoints', 'listening', 'from']) {
+    await click('다음 구간');
+    await p.locator('.ac-read summary').click();
+    assert((await p.locator('.ac-read pre').innerText()).includes(field));
+    assert.equal(await p.locator('.ac-path [aria-pressed=true]').count(), 1);
+  }
   await click('Pod 준비 실패');
   await text('Ready 값과');
   await click('선택 조건 불일치');
@@ -134,9 +157,18 @@ async function course(p: Page, review: boolean) {
   await text('앱 수신 번호를 비교하세요');
   await click('준비 실패 사례');
   await text('준비된 주소가 없습니다');
-  await click(review ? '풀이를 본 적 있음 · 복습' : '풀이를 본 적 없음 · 독립 적용');
+  await click(mode === 'seen' ? '풀이를 본 적 있음 · 복습' : '풀이를 본 적 없음 · 독립 적용');
   await text(problem.title);
   assert.equal(await p.locator('.look-back').count(), 0);
+  if (mode === 'live') {
+    await click('풀이 보기 · 복습으로 전환');
+    await p.locator('.look-back').waitFor();
+    await p.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await p.locator('.look-back button[aria-label="명령 복사"]').first().click();
+    await p.waitForFunction(line => navigator.clipboard.readText().then(t => t === line), problem.solve[0]);
+    await click('문제 초기화');
+    assert.equal(await p.locator('.look-back').count(), 0);
+  }
   await click('채점하기');
   await text('미충족');
   await command(p, problem.solve[1]);
@@ -156,34 +188,125 @@ async function course(p: Page, review: boolean) {
   await snap('report');
   const pdf = await p.pdf({ format: 'A4', path: process.env.E2E_OUT ? join(process.env.E2E_OUT, 'sheet.pdf') : undefined });
   assert.equal((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length, 1);
-  assert.deepEqual(await store(), old);
+  const kept = await store();
+  assert.equal(Object.keys(kept).length, Object.keys(old).length);
+  for (const key of Object.keys(old)) assert(kept[key] === old[key], 'legacy key changed: ' + key);
   assert.deepEqual(writes, []);
   assert.deepEqual(errors, []);
   await p.reload();
   await text('Running만 확인했다');
   await text('개인 기록 · ' + (review ? '연습 복구' : '독립 확인 통과'));
   assert.equal(await p.locator('.ac-result').count(), 0);
-  console.log('PASS K10', expected, 'A4 1 page, no legacy writes');
+  if (mode === 'first') {
+    await p.locator('.ac-choice').first().click();
+    await click('근거 보기');
+    await click('Pod 준비 실패');
+    await text('개인 기록 · 독립 확인 통과');
+  }
+  console.log('PASS K10', mode, expected, 'A4 1 page, no legacy writes');
 }
+
+async function histories(p: Page) {
+  await legacy(p);
+  await p.goto(base + '/#/repair/port');
+  await command(p, 'kubectl get svc');
+  await p.goto(base + '/#/cka');
+  await p.getByRole('button', { name: /짧은 모의시험/ }).click();
+  await p.getByRole('timer').waitFor();
+  await command(p, 'echo saved > exam.txt');
+  await button(p, '다시 볼 문제').click();
+  const end = await p.evaluate(() => JSON.parse(localStorage.getItem('kac.learn.cka.exam')!).end);
+  await course(p, 'live');
+  await p.goto(base + '/#/cka/exam');
+  await p.getByRole('timer').waitFor();
+  assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('kac.learn.cka.exam')!).end), end);
+  await command(p, 'cat exam.txt');
+  await p.locator('.bterm pre.out', { hasText: /^saved$/ }).waitFor();
+  console.log('PASS K08 ongoing exam and prior work');
+}
+
+async function resilience(p: Page) {
+  const back = () => p.locator('a[href="#/learn/academy"]').click();
+  const evidence = async () => {
+    await p.locator('.ac-choice').first().click();
+    await button(p, '근거 보기').click();
+    await p.locator('.ac-caption').waitFor();
+  };
+  await p.goto(base + '/#/learn');
+  await p.evaluate(k => localStorage.setItem(k, '{incomplete'), recordKey);
+  await back();
+  await p.getByText(/저장 기록을 읽지/).waitFor();
+  await evidence();
+  await button(p, '발표용 가리기').click();
+  assert(!await p.locator('.ac-evidence').isVisible());
+  await button(p, '수업 다시 보이기').click();
+  const first = await p.locator('.ac-caption b').innerText();
+  p.once('dialog', dialog => dialog.accept());
+  await button(p, '다른 판').click();
+  await p.waitForFunction(was => document.querySelector('.ac-caption b')?.textContent !== was, first);
+  await p.goBack();
+  await p.locator('.learn-hero').waitFor();
+  await p.goForward();
+  await p.locator('.ac-choice').first().waitFor();
+  assert.equal(await p.locator('.ac-caption').count(), 0);
+  await evidence();
+  await p.evaluate(k => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === k) throw new DOMException('full', 'QuotaExceededError');
+      return write.call(this, key, value);
+    };
+  }, recordKey);
+  await button(p, '선택 조건 불일치').click();
+  await button(p, '같은 판에서 수리하기').click();
+  await p.getByText(/저장 실패/).waitFor();
+  await command(p, 'kubectl get svc');
+  await p.reload();
+  await p.getByText(/저장 기록을 읽지/).waitFor();
+  await p.locator('.ac-top summary').click();
+  p.once('dialog', dialog => dialog.accept());
+  await button(p, '수업 성취 초기화').click();
+  await p.waitForFunction(k => localStorage.getItem(k) === null, recordKey);
+  await p.locator('.ac-more summary').click();
+  for (const href of Object.values(links)) {
+    const popup = p.waitForEvent('popup');
+    await p.locator('.ac-more a[href="' + href + '"]').click();
+    const other = await popup;
+    await other.locator(href.startsWith('#/learn') ? '.steps' : href.startsWith('#/repair') ? '.guess' : '.cka-task').waitFor();
+    assert.equal(new URL(other.url()).hash, href);
+    await other.close();
+    assert.equal(new URL(p.url()).hash, '#/learn/academy');
+  }
+  assert.equal(await p.evaluate(k => localStorage.getItem(k), recordKey), null);
+  console.log('PASS K07 damaged record, restart, history, full storage, reset and K09 five links');
+}
+
 
 try {
   for (let i = 0; !started && server.exitCode === null && i < 200; i++) await sleep(100);
   assert(started, 'sample did not start');
+  if (process.platform === 'linux') {
+    const sockets = execFileSync('ss', ['-Hltn', 'sport = :' + port], { encoding: 'utf8' }).trim().split('\n');
+    const local = sockets.map(s => s.split(/\s+/)[3]);
+    assert(local.includes(host + ':' + port) && local.every(a => [host + ':' + port, '[::1]:' + port].includes(a)));
+    console.log('PASS sample loopback only', local.length);
+  }
   const browser = await chromium.launch({ executablePath: process.env.KAC_CHROMIUM || undefined });
   try {
     console.log('Chromium', browser.version(), 'sample', base);
-    const page = async () => {
+    const page = async (theme = 'light') => {
       const p = await browser.newPage({ viewport: { width: 1366, height: 768 }, locale: 'ko-KR' });
       p.setDefaultTimeout(10000);
-      await p.addInitScript(() => localStorage.setItem('kac.guide', 'done'));
+      await p.addInitScript(t => { localStorage.setItem('kac.guide', 'done'); localStorage.setItem('kac.theme', t); }, theme);
       const token = readFileSync(join(data, 'token'), 'utf8').trim();
       await p.goto(base + '/auth?token=' + token).catch(() => { throw Error('sample login failed'); });
       await p.waitForSelector('.hn-topbar');
       return p;
     };
-    await course(await page(), false);
-    await course(await page(), true);
-    await legacy(await page());
+    await course(await page(), 'first');
+    await course(await page(), 'seen');
+    await histories(await page('dark'));
+    await resilience(await page());
   } finally { await browser.close(); }
 } finally {
   server.kill();

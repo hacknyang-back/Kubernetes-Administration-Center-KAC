@@ -36,8 +36,9 @@
 .ac-labels { display: grid; grid-template-columns: 2fr 2fr 1fr; padding: 10px 14px; background: var(--surface-3); border-radius: var(--r); font-size: 13px; gap: 2px 10px; }
 .ac-label-row { display: contents; }
 .ac-label-row small { grid-column: 1/-1; color: var(--text-2); margin-top: 5px; }
-.ac-label-row .no { color: var(--err); }
-.ac-label-row .ok { color: var(--ok); }
+.ac-label-row strong { justify-self: start; padding-inline: 5px; border-radius: var(--r-sm); }
+.ac-label-row .no { color: var(--err); background: var(--err-bg); }
+.ac-label-row .ok { color: var(--ok); background: var(--ok-bg); }
 .ac-tools { margin: 0; font-size: 13px; }
 .academy details, .ac-read, .ac-work > *, .ac-box section { min-width: 0; max-width: 100%; }
 .academy details pre { white-space: pre-wrap; background: var(--surface-2); padding: 12px; max-height: 260px; overflow: auto; }

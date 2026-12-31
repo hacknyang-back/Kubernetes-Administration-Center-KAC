@@ -2,10 +2,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, ClipboardCheck, Printer, RotateCcw } from 'lucide-react';
-import { advance, finding, observe, openRound, passed, queries, recheck, type Evidence } from '../../../../packages/core/academy.ts';
+import { advance, finding, observe, openRound, passed, queries, recheck, validLinks, type Evidence } from '../../../../packages/core/academy.ts';
 import { links, variant } from '../../../../packages/core/academy-unit.ts';
 import { judge, problemOf, SETTLE, startProblem, type Mark } from '../../../../packages/core/cka.ts';
-import { HOLD, type Repair } from '../../../../packages/core/repair.ts';
+import { HOLD } from '../../../../packages/core/repair.ts';
 import { benchAct, benchTick, type BenchAct } from '../../../../packages/core/kube/bench.ts';
 import { Bench } from '../components/Bench.tsx';
 import { CubeMascot } from '../components/Cube.tsx';
@@ -19,8 +19,10 @@ const title = 'Pod가 Running인데 왜 Service로 접속할 수 없을까?';
 const stages = ['예상', '근거', '수리', '전후 비교', '독립 적용', '30초 설명'];
 const savedLabels = { start: '아직 없음', concept: '개념 확인', repair: '연습 복구', independent: '독립 확인 통과' };
 const problem = problemOf(variant)!;
-const seedOf = (old: number) => old + 1 + Math.floor(Math.random() * 2400) * 4;
-const newBoard = (old = 0) => openRound('selector', seedOf(old), crypto.randomUUID());
+// Never repeat the same shop on "다른 판". Only this tab holds live observations.
+let generation = 0;
+const seedOf = (old: number) => old ? old + 1 + Math.floor(Math.random() * 2400) * 4 : 1 + Math.floor(Math.random() * 9999);
+const newBoard = (old = 0) => openRound('selector', seedOf(old), String(++generation));
 type Board = ReturnType<typeof newBoard>;
 type Outcome = { mark: Mark; independent: boolean };
 
@@ -28,6 +30,7 @@ export function Academy() {
   const [record, setRecord] = useState(readCourse);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => { document.title = 'Service 진단 수업 · Cube 배움터 · KAC'; }, []);
+  if (!problem || !validLinks()) return <div className="page"><p role="alert">필수 수업 자료를 확인할 수 없습니다. 판정을 보류합니다.</p><a href="#/learn">배움터로 돌아가기</a></div>;
   const reset = () => {
     if (!confirm('수업 성취와 이번 판만 지울까요? 풀이 열람 표시와 기존 배움터 기록은 남습니다.')) return;
     setRecord(resetCourse());
@@ -46,6 +49,7 @@ export function Academy() {
     <Run key={attempt} save={level => setRecord(remember(record.earned, level))} />
     <details className="ac-more"><summary>기존 레슨과 자유 연습 · 다른 연습 환경</summary>
       <p>새 탭에서 기존 저장본을 엽니다. 수업을 이어 하려면 이 탭으로 돌아오세요. 진행 중인 모의시험의 시간은 계속 흐릅니다.</p>
+      <p>여기서는 일반적인 selector 기반 Service의 단일 숫자 포트를 다룹니다. selector가 없거나 종료 중인 주소, publishNotReadyAddresses가 있으면 이 수업의 자동 판정을 보류합니다.</p>
       <div className="row">{Object.entries(links).map(([key, href]) =>
         <a key={key} href={href} target="_blank" rel="noopener" className="btn sm">
           {{ lesson: 'Service 레슨', repair: '수리소 · 선택 조건', port: '수리소 · 포트', readiness: '수리소 · 준비 검사', problem: 'CKA · 닿지 않는 Service' }[key]} ↗
@@ -60,6 +64,7 @@ function Run({ save }: { save: (level: Earned) => void }) {
   const [before, setBefore] = useState<Evidence | null>(null), [after, setAfter] = useState<Evidence | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [review, setReview] = useState(false);
+  const [exposureError, setExposureError] = useState(false);
   const [hidden, setHidden] = useState(false);
   const start = () => {
     const fresh = newBoard(board?.st.seed);
@@ -90,7 +95,11 @@ function Run({ save }: { save: (level: Earned) => void }) {
       {stage === 1 && before && <Inspect key={before.round} e={before} next={() => { save('concept'); setStage(2); }} />}
       {stage === 1 && !before && <p role="alert">관찰 자료를 읽을 수 없습니다. 다른 판을 열어 주세요.</p>}
       {stage === 2 && board && before && <Workshop board={board} before={before} next={e => { setAfter(e); save('repair'); setStage(3); }} />}
-      {stage === 3 && before && after && <Review before={before} after={after} next={seen => { setReview(seen); setStage(4); }} />}
+      {stage === 3 && before && after && <Review before={before} after={after} next={seen => {
+        if (seen) setExposureError(!revealSolution(variant));
+        setReview(seen); setStage(4);
+      }} />}
+      {exposureError && <p role="alert">풀이 열람 표시를 저장하지 못했습니다. 다음에도 복습을 선택하세요.</p>}
       {stage === 4 && after && <Challenge review={review} next={result => { setOutcome(result); setStage(5); }}
         earn={() => save('independent')} />}
       {stage === 5 && before && after && outcome && <Sheet before={before} after={after} outcome={outcome} />}
@@ -141,7 +150,7 @@ function Inspect({ e, next }: { e: Evidence; next: () => void }) {
 }
 
 function Workshop({ board, before, next }: { board: Board; before: Evidence; next: (e: Evidence) => void }) {
-  const [st, setSt] = useState<Repair>(board.st), [playing, play] = useState(true);
+  const [st, setSt] = useState(board.st), [playing, play] = useState(true);
   const [message, setMessage] = useState('');
   const tick = () => setSt(s => advance(s));
   useEffect(() => {
@@ -155,12 +164,16 @@ function Workshop({ board, before, next }: { board: Board; before: Evidence; nex
     if (after) return next(after);
     const now = observe(st.w, board.target);
     setMessage(now?.uid !== before.uid || now.deployment !== before.deployment ? '대상 객체가 없어졌거나 교체됐습니다. 다른 판에서 다시 관찰하세요.' :
-      st.calm > 0 && st.calm < HOLD ? '응답이 돌아왔습니다. 회복 시간이 다 차면 다시 검사하세요.' : explain(now));
+      st.calm > 0 && st.calm < HOLD ? '응답이 돌아왔습니다. 회복 시간이 다 차면 다시 검사하세요.' :
+      now.response?.ok ? '요청은 성공했지만 전체 복구를 확인하지 못했습니다. 원래 Pod가 응답했는지와 다른 앱의 준비 상태도 확인하세요.' : explain(now));
   };
   return <div className="ac-work">
     <section className="ac-box">
       <h2>{before.ns} / {before.app} · 연습 터미널</h2>
-      <p>명령을 골라 Enter로 조회하세요. SELECTOR와 LABELS에서 같은 키의 값을 찾고 Service만 고쳐 보세요.</p>
+      <p>명령을 고른 뒤 Enter로 조회하세요. SELECTOR와 LABELS의 같은 키를 대조하고 Service를 고쳐 보세요.</p>
+      <details><summary>출력에서 찾을 값</summary>
+        <p>Service의 SELECTOR → 같은 공간 Pod의 LABELS → EndpointSlice의 addresses와 conditions.ready → Service의 TargetPort와 앱 로그의 listening 순으로 읽으세요. 바꾼 뒤에도 같은 명령으로 비교할 수 있습니다.</p>
+      </details>
       <details><summary>처음 관찰한 근거</summary><ServiceEvidence e={before} /></details>
       <details><summary>수정 문법 힌트</summary><p>꺾쇠 부분에 관찰한 값을 직접 넣으세요.</p>
         <code>kubectl set selector svc/&lt;이름&gt; -n &lt;공간&gt; &lt;키&gt;=&lt;값&gt;</code></details>
@@ -177,7 +190,7 @@ function Review({ before, after, next }: { before: Evidence; after: Evidence; ne
   const seen = solutionSeen();
   const [extra, setExtra] = useState<Evidence | null>(null);
   const compare = (id: 'port' | 'readiness') => {
-    const r = openRound(id, 4, crypto.randomUUID());
+    const r = openRound(id, 4, String(++generation));
     setExtra(observe(r.st.w, r.target));
   };
   return <>
@@ -192,7 +205,7 @@ function Review({ before, after, next }: { before: Evidence; after: Evidence; ne
         <p>모의시험은 시작하지 않습니다. 예전 버전과 다른 기기에서 본 풀이는 알 수 없습니다.</p>
         {seen ? <p>풀이를 열었거나 기록 확인이 어려워 복습만 가능합니다. 새 문제로 독립 확인 대기 중입니다.</p> :
           <button className="btn primary" onClick={() => next(solutionSeen())}>풀이를 본 적 없음 · 독립 적용</button>}
-        <button className="btn" onClick={() => { revealSolution(variant); next(true); }}>풀이를 본 적 있음 · 복습</button>
+        <button className="btn" onClick={() => next(true)}>풀이를 본 적 있음 · 복습</button>
       </section>
     </div>
     {extra && <section className="ac-box"><h2>별도의 비교 사례</h2><p>{explain(extra)}</p><ServiceEvidence key={extra.round} e={extra} initial={finding(extra) === 'port' ? 3 : 2} /></section>}
@@ -206,6 +219,7 @@ function Results({ outcome }: { outcome: Outcome }) {
     <h3>{independent ? success ? '독립 확인 통과' : '독립 확인 미완료' : '복습 · 독립 확인 대기'} · 연습 엔진 {Math.round(mark.share * 100)}점</h3>
     {mark.rows.map(row => <p key={row.text}>
       <Health h={row.ok ? 'ok' : 'err'}>{row.ok ? '충족' : row.keep ? '보존 실패' : '미충족'}</Health> {row.text}
+      {!row.ok && row.seen && <span className="small"> · 현재 {row.seen}</span>}
       {!row.ok && <span> · {row.keep ? '새 판에서 보존할 대상을 먼저 확인하세요.' : '선택된 주소가 생겼는지 확인한 뒤 대상 포트와 앱의 수신 번호를 대조하세요.'}</span>}
     </p>)}
   </section>;
@@ -216,7 +230,7 @@ function Challenge({ review, earn, next }: { review: boolean; earn: () => void; 
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [shown, show] = useState(false), [failed, setFailed] = useState(false);
   const [playing, play] = useState(false);
-  const [seen, setSeen] = useState(review || solutionSeen());
+  const [seen, setSeen] = useState(() => review || solutionSeen());
   const tick = () => { setOutcome(null); setSt(benchTick); };
   useEffect(() => {
     if (!playing) return;
@@ -234,6 +248,7 @@ function Challenge({ review, earn, next }: { review: boolean; earn: () => void; 
   const reveal = () => {
     if (!shown) {
       setFailed(!revealSolution(variant));
+      setOutcome(null);
       setSeen(true);
     }
     show(!shown);
@@ -242,7 +257,7 @@ function Challenge({ review, earn, next }: { review: boolean; earn: () => void; 
     <section className="ac-box">
       <h2>{seen ? '복습' : '독립 적용'} · {problem.title}</h2>
       <Task p={problem} />
-      <p>다른 연습 환경입니다. 주소, 준비 상태, 앱 수신 번호를 대조하세요. 사본을 {SETTLE}초 진행해 채점합니다.</p>
+      <p>다른 연습 환경입니다. 조건이 여러 개면 일부만 맞아도 될까요? 주소, 준비 상태, 앱 수신 번호를 대조하세요. 사본을 {SETTLE}초 진행해 채점합니다.</p>
       <div className="row">
         <button className="btn primary" onClick={grade}>채점하기</button>
         <button className="btn sm" onClick={() => { setSt(startProblem(variant)); setOutcome(null); play(false); show(false); }}>문제 초기화</button>
@@ -256,7 +271,7 @@ function Challenge({ review, earn, next }: { review: boolean; earn: () => void; 
     </section>
     <Bench st={st} onAct={act} onTick={tick} playing={playing} onPlay={value => { setOutcome(null); play(value); }}
       selected={null} onSelect={() => {}} map={false} tell={false}
-      chips={queries({ app: 'mail', ns: problem.ns, client: 'client', round: variant })} />
+      chips={queries({ app: 'mail', ns: problem.ns })} />
   </div>;
 }
 

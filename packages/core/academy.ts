@@ -4,12 +4,22 @@ import { ctxOf, listening, portOf } from './kube/apps.ts';
 import { benchAct, benchTick, type BenchAct } from './kube/bench.ts';
 import { http, slicesOf } from './kube/net.ts';
 import { cond, copy, get, list, type World } from './kube/world.ts';
-import { HOLD, look, namesOf, startRepair, works, type Repair } from './repair.ts';
+import { CASES, HOLD, look, namesOf, startRepair, works, type Repair } from './repair.ts';
 import { matchMap } from './selector.ts';
-import type { Mark, Problem } from './cka.ts';
+import { PROBLEMS, type Mark, type Problem } from './cka.ts';
+import { links, variant } from './academy-unit.ts';
+import { LESSONS } from './lessons.ts';
 
-import { variant } from './academy-unit.ts';
+/** Each required resource must resolve exactly once. A broken catalog cannot issue results. */
+export function validLinks(required: string[] = Object.values(links)) {
+  const catalog = [
+    ...LESSONS.map(l => '#/learn/' + l.id), ...CASES.map(c => '#/repair/' + c.id), ...PROBLEMS.map(p => '#/cka/p/' + p.id),
+  ];
+  return required.length === 5 && new Set(required).size === 5 &&
+    required.every(url => catalog.filter(path => path === url).length === 1);
+}
 
+export type CourseRepair = Repair & { round: string };
 export type Target = { round: string; ns: string; app: string; client: string };
 
 function request(w: World, { ns, client, app }: Target) {
@@ -71,9 +81,10 @@ export function observe(original: World, target: Target) {
 }
 export type Evidence = NonNullable<ReturnType<typeof observe>>;
 export function finding(e: Evidence | null) {
-  if (!e?.supported || !e.pods.length || !e.slices || !e.response) return 'unknown';
+  if (!e?.supported || !e.pods.length || !e.slices?.names.length || !e.response) return 'unknown';
   if (!e.selected) return 'selection';
-  if (!e.slices.ready.length) return 'readiness';
+  if (!e.slices.ready.length)
+    return e.slices.entries && e.pods.some(p => p.matches && p.ready === 'False') ? 'readiness' : 'unknown';
   if (e.pods.some(p => p.matches && p.ports.length && !p.ports.includes(Number(e.targetPort)))) return 'port';
   return e.response.ok ? 'responded' : 'unknown';
 }
@@ -84,16 +95,16 @@ export function openRound(id: 'selector' | 'port' | 'readiness', seed: number, r
   const targets = [{ app: front, client: back }, { app: back, client: front }].map(pair => ({ ...pair, round, ns }));
   const failed = targets.filter(t => request(copy(st.w), t)?.ok === false);
   if (failed.length !== 1) throw Error('요청이 실패한 구간을 하나로 좁힐 수 없습니다.');
-  return { st, target: failed[0] };
+  return { st: { ...st, round }, target: failed[0] };
 }
-export function queries({ app, ns }: Target) {
+export function queries({ app, ns }: Pick<Target, 'app' | 'ns'>) {
   return [`kubectl get svc ${app} -n ${ns} -o wide`, `kubectl get pods -n ${ns} --show-labels`,
     `kubectl get endpointslices -n ${ns} -l kubernetes.io/service-name=${app} -o yaml`,
     `kubectl describe svc ${app} -n ${ns}`, `kubectl logs deploy/${app} -n ${ns}`];
 }
 
 /** Course checks are live. A previously earned repair-shop grade stays in the repair shop. */
-export function advance(st: Repair, action?: BenchAct): Repair {
+export function advance(st: CourseRepair, action?: BenchAct): CourseRepair {
   if (action?.type === 'pass') {
     for (let i = 0; i < action.n; i++) st = advance(st);
     return st;
@@ -101,12 +112,12 @@ export function advance(st: Repair, action?: BenchAct): Repair {
   const next = { ...st, ...(action ? benchAct(st, action) : benchTick(st)) };
   if (next.healed !== null && next.w.t > st.w.t && !works(copy(next.w), next.id, next.seed))
     return { ...next, healed: null, calm: 0, checkedAt: next.w.t };
-  return look(next, st.w);
+  return { ...look(next, st.w), round: st.round };
 }
-export function recheck(before: Evidence, target: Target, st: Repair) {
-  if (st.healed === null || st.calm < HOLD || finding(before) !== 'selection' || before.response?.ok !== false) return null;
+export function recheck(before: Evidence, target: Target, st: CourseRepair) {
+  if (st.round !== target.round || st.healed === null || st.calm < HOLD || finding(before) !== 'selection' || before.response?.ok !== false) return null;
   const after = observe(st.w, target);
-  if (!after || after.tick <= before.tick || after.round !== before.round || after.ns !== before.ns ||
+  if (!after || !works(copy(st.w), st.id, st.seed) || after.tick <= before.tick || after.round !== before.round || after.ns !== before.ns ||
       after.app !== before.app || after.client !== before.client || after.uid !== before.uid || after.deployment !== before.deployment ||
       finding(after) !== 'responded' || !after.response?.ok || !after.slices?.ready.length ||
       !after.pods.some(p => p.matches && p.ready === 'True' && p.name === after.response?.to && p.ip &&

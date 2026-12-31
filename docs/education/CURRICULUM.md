@@ -1,0 +1,72 @@
+# Cube 정규 수업의 범위
+
+**Pod가 Running인데 왜 Service로 접속할 수 없을까?**
+
+학생은 앱이 실행 중이라는 사실에서 출발한다. Pod(컨테이너 실행 단위), Service(여러 Pod에 요청을 보내는 고정 접점), 키와 값으로 붙인 라벨을 처음 접하면 강사가 이 세 용어를 먼저 설명한다. 레슨 완료 기록은 입장 조건이 아니다.
+
+## 열리는 수업 한 개
+
+1. 예상한 다음, 고장 난 가게의 양방향 요청 중 어느 쪽이 실패했는지 관찰한다. 브라우저 연습 엔진이 계산한 값이다.
+2. Service의 selector, 같은 네임스페이스의 Pod 라벨, EndpointSlice, 포트, 응답 순으로 읽는다. 각 구간에 최초 관찰 시점의 필드를 붙였다. 선택 조건 전체를 대조해서 틀린 구간을 찾으면 개념 확인을 기록한다.
+3. 같은 판의 연습 터미널에서 수정한다. 수리소의 전체 가게 회복 조건이 5초 연속 성립한 뒤 재검사한다. 연습판, 공간, Service와 Deployment의 UID, 더 늦은 시각, 대상 Pod와 준비 주소, 수신 포트, 요청 결과를 확인한다. 판을 바꾸거나 나가면 비교값을 폐기한다.
+4. 연습 복구 뒤 별도 판의 포트·준비 실패를 비교할 수 있다. CKA의 다른 환경으로 옮겨 닿지 않는 Service 한 문제를 독립 적용한다. 기존 문제의 20초 뒤 사본에서 요청 성공과 보존 조건을 모두 확인한다. 열람한 풀이로 맞힌 문제는 복습으로 남긴다.
+5. 관찰한 값과 남은 의문을 다섯 칸에 적고 30초 동안 설명한다. 강사가 별도로 듣는다. 실제 환경 확인과 강사 확인은 자동 기록하지 않는다.
+
+| 항목 | 구분 방법 |
+|---|---|
+| 단원 · 변형 · 출처 · 규칙 | `service-path` · `broken-svc` · `kube/bench` · 1. [단원 정의](../../packages/core/academy-unit.ts) |
+| 성취 | `kac.academy.service.v1`에 도달한 최고 단계만 남긴다. 판이나 정답을 복원하지 않는다. 직접 편집할 수 있는 개인 메모다. |
+| 풀이 열람 | `kac.academy.solution.broken-svc`를 수업·기존 한 문제·시험 결과의 풀이에서 공유한다. 별도 출처나 과거 버전은 본인 확인에 의존한다. |
+| 다른 자료 | 원래 service 레슨은 버튼으로 조작하는 개념 모델이다. 관리 화면의 샘플 API는 예시 데이터다. 과거 kind 결과는 비교 기록이다. 이 수업의 요청은 모두 브라우저 내부 계산이다. |
+
+## 출처와 한계
+
+2026-12-31에 Kubernetes 공식 문서의 v1.38 기본판 본문과 discovery.k8s.io/v1 API를 열람했다. 연습 엔진 [world.ts](../../packages/core/kube/world.ts)의 기준은 v1.38.0이다.
+
+| 근거 | 수업에 쓰는 판단과 검증 |
+|---|---|
+| [Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/) · [Service](https://kubernetes.io/docs/concepts/services-networking/service/) | selector의 모든 조건과 같은 공간의 라벨을 대조한다. port와 targetPort의 목적을 구분한다. K01, K02, K04, K06에서 실제 연습 명령과 응답을 대조했다. |
+| [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) · [Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/) | Running에는 컨테이너의 시작·재시작 중인 경우도 포함된다. 준비 검사 실패 시 Ready가 false가 될 수 있다. K03에서 연습 엔진은 해당 주소를 목록에 남기고 준비되지 않았다고 표시했다. |
+| [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/) · [EndpointSlice API](https://kubernetes.io/docs/reference/kubernetes-api/discovery/endpoint-slice-v1/) | 모든 Slice를 모아 엔드포인트 수와 중복을 뺀 준비 주소 수를 따로 센다. ready 생략은 true로 해석한다. 읽기 실패는 미확인, 빈 목록과 엔드포인트가 빈 Slice는 별개다. K03/K04에서 시험했다. |
+
+일반적인 단일 숫자 포트의 selector 기반 Service를 가르친다. 종료 중이어도 모든 후보가 종료 중이고 여전히 serving이면 프록시가 보낼 수 있다. publishNotReadyAddresses를 켜면 Pod의 Ready와 무관하게 엔드포인트의 ready가 참일 수 있다. selector가 없는 Service는 자동 선택을 전제할 수 없다. 이런 경우는 이 수업의 자동 복구 판정에서 뺀다.
+
+[연습 엔진](../../packages/core/kube/control.ts)은 1초씩 진행하며 포트별로 Slice를 만든다. [네트워크 계산](../../packages/core/kube/net.ts)은 모형의 앱과 요청을 사용한다. 수신 번호는 모형이 아는 프로세스에서 읽는다. 운영 패킷이나 노드의 소켓은 관찰하지 않는다. [과거 330개 대조](../REAL_CLUSTER.md)와 [이번 재현](VERIFICATION.md)을 구분한다.
+
+## 기존 자료 74개 연결표
+
+아래는 KAC를 연 뒤 주소 끝에 붙일 경로다. 각 줄에서 공통 앞부분 뒤에 ID 하나를 붙인다. 레슨은 기존 7장의 순서, 사건은 연결 레슨, CKA는 기존 영역으로 묶었다. CKA 자료에는 문제별 레슨 필드가 없어 영역별 복습을 쓴다. 이 수업의 다섯 연결만 별도로 선정했다. 다른 자료는 해당 주제의 자유 연습으로 남는다. 중복 ID와 끊어진 연결은 각 경로 안에서 검사한다.
+
+| 구분 | 공통 앞부분 | ID |
+|---|---|---|
+| 1. 첫걸음 | `#/learn/` | `self-healing` `service` `rolling-update` `configmap` `secret` |
+| 2. 튼튼한 앱 | `#/learn/` | `probes` `qos` `init-sidecar` `logs` `hpa` |
+| 3. 알맞은 일꾼 | `#/learn/` | `job` `daemonset` `storage` `statefulset` `snapshot` |
+| 4. 자리 정하기 | `#/learn/` | `scheduling` `taints-affinity` `spread` `priority` |
+| 5. 길 찾기 | `#/learn/` | `dns` `ingress` `gateway` `netpol` |
+| 6. 지키기 | `#/learn/` | `rbac` `serviceaccount` `pod-security` `quota` |
+| 7. 운영하기 | `#/learn/` | `node-failure` `drain` `pdb` `kustomize` `helm` |
+| 사건 → rolling-update | `#/repair/` | `image` |
+| 사건 → service | `#/repair/` | `selector` `port` `double` |
+| 사건 → logs | `#/repair/` | `env` `chain` |
+| 사건 → qos | `#/repair/` | `oom` |
+| 사건 → probes | `#/repair/` | `readiness` `liveness` |
+| 사건 → storage | `#/repair/` | `pvc` |
+| 사건 → serviceaccount | `#/repair/` | `rbac` |
+| 사건 → scheduling | `#/repair/` | `requests` `scheduler` |
+| 사건 → drain | `#/repair/` | `cordon` |
+| 사건 → taints-affinity | `#/repair/` | `taint` |
+| 사건 → secret | `#/repair/` | `password` |
+| 사건 → quota | `#/repair/` | `quota` |
+| 사건 → netpol | `#/repair/` | `netpol` |
+| 사건 → dns | `#/repair/` | `dns` |
+| 사건 → node-failure | `#/repair/` | `kubelet` |
+| CKA · 스토리지 | `#/cka/p/` | `pv` `class` |
+| CKA · 워크로드와 스케줄링 | `#/cka/p/` | `rollback` `hpa` `place` |
+| CKA · 클러스터 구성 | `#/cka/p/` | `rbac` `upgrade` `join` `helm` `kustomize` `crd` |
+| CKA · 서비스와 네트워크 | `#/cka/p/` | `netpol` `ingress` `gateway` `nodeport` |
+| CKA · 문제 해결 | `#/cka/p/` | `node` `control` `broken-svc` `logs` `top` `config` `dns` |
+
+## 이후 검토할 범위
+
+다른 구조로 독립 재시험하기, Pod와 배포의 관계, 이름 해석·정책, 배포 복구, 자원·저장소, 운영·권한과 종합 실습은 후속 검토 대상이다. 이번 수업에는 이 단원의 추가 판정, 계정, 중앙 성적, 실클러스터 연동을 넣지 않았다.
