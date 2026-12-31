@@ -13,7 +13,15 @@
 
 ## 처음 열기
 
-개인 이동 폴더의 `HOME.txt`로 해시를 확인하고 새 경로에 복제한다. 기존 개발 폴더는 덮지 않는다. Node.js 22.18 이상과 npm이 필요하다. 새 복제본의 최상위에서 아래를 차례로 실행한다.
+[상태](../../STATUS.md)와 [다음 개발 순서](../../ROADMAP.md)를 확인한다. GitHub 원격 해시가 최종 보고와 같으면 다음 명령으로 새 경로에 복제한다. Ubuntu Bash에서 실행하며 기존 폴더는 덮지 않는다.
+
+```bash
+git clone --single-branch --branch edu/kac-cube-academy https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC.git "$HOME/workspace/KAC-Academy-Home"
+```
+
+해당 교육 브랜치를 이미 추적하는 깨끗한 복제본에서는 현재 브랜치와 origin 주소를 먼저 확인하고 `git pull --ff-only origin edu/kac-cube-academy`를 사용한다. main에서 실행하지 않는다. 원격을 쓸 수 없거나 보고된 해시가 다르면 개인 이동 폴더의 `HOME.txt`에서 번들 복원 절차를 따른다. 개인 자료는 원격 저장소에 포함하지 않는다.
+
+Node.js 22.18 이상과 npm이 필요하다. 복제본의 최상위에서 아래를 차례로 실행한다.
 
 ```bash
 git status --short --branch
@@ -41,4 +49,4 @@ node tests/e2e/academy.ts
 2. 해설을 본 학생과 처음 온 학생에게 서로 다른 브라우저 프로필로 시연한다. B1의 소유자 구분과 B2의 두 원인 진단, B6 발표를 실제로 평가하고 시간과 오답 안내를 보정한다. 다른 주소·포트·프로필의 열람 여부는 알 수 없다. 출제 번호를 읽지 못하면 그 판은 복습으로 제한한다.
 3. 실제 모바일 기기, 브라우저 확대 메뉴와 종이 인쇄를 확인한다. 이번에는 Chromium 모의 화면과 CSS 확대, A4 PDF만 확인했다. 실제 클러스터 대조는 별도 승인이 있는 격리 환경에서만 후속 검토한다.
 
-운영 서버, 실제 클러스터, 사용자 계정, VM 설정과 공용 HSF는 변경하지 않았다. 원격 전송, 병합, push, PR, 태그, Release와 외부 배포는 하지 않았다.
+이번 업로드 대상은 KAC의 교육 전용 브랜치 하나다. 운영 서버, 실제 클러스터, 사용자 계정, VM 설정과 공용 HSF는 변경하지 않았다. main 병합, PR, 태그, Release와 배포는 하지 않았다.
