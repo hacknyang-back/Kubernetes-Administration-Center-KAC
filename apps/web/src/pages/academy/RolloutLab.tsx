@@ -84,7 +84,7 @@ function Case({ id, seed, step, next, finish }: { id: Stuck; seed: number; step:
       <section className="ac-box">
         <Findings lab={lab} selected={selected} choose={choose} />
         <p>정상 이력 {lab.prior.rev}의 템플릿으로 복원하세요. 이전 Pod와 새 Pod를 비교하고, 되돌린 뒤 15초 진행해 rollout status를 확인하세요. 미완료 시 연습 시간이 최대 60초 진행됩니다.</p>
-        <details><summary>롤백 문법</summary><code>kubectl rollout undo deploy/{app} --to-revision={lab.prior.rev}</code></details>
+        <details className="route-answer"><summary>롤백 문법</summary><code>kubectl rollout undo deploy/{app} --to-revision={lab.prior.rev}</code></details>
         <button className="btn primary" disabled={selected !== failure(lab)} onClick={verify}>배포와 요청 재검사</button>
         <p role="status">{error}</p>
       </section>

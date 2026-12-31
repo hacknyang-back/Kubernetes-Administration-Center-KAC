@@ -1,3 +1,4 @@
+import { Example } from './Teaching.tsx';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { diagnosed, options, projectQueries, resolved, reviewProject, rubric, startIncident, startProject, type Outage } from '../../../../../packages/core/academy/project.ts';
@@ -91,13 +92,13 @@ function Lab({ finish }: { finish: Finish }) {
             <p>초기에는 두 요청자 모두 접근 가능합니다. 정상 상태를 확인하면 연습판에 두 장애가 발생합니다.</p>
             <details className="route-answer"><summary>배포와 기록 예시</summary>
               {['kubectl apply -f catalog.yaml', 'kubectl scale deploy/catalog --replicas=2',
-                ...['data', 'scratch'].map(d => `kubectl exec deploy/scribe -- sh -c 'echo expo > /${d}/note'`)].map(l => <pre key={l}>{l}</pre>)}</details>
+                ...['data', 'scratch'].map(d => `kubectl exec deploy/scribe -- sh -c 'echo expo > /${d}/note'`)].map(l => <Example key={l} line={l} />)}</details>
           </> : step === 1 && outage ? <>
             <h2>신고 · scribe가 목록을 읽지 못합니다</h2>
             <p>장애 직후의 두 원인을 고르고 Service와 readers 정책을 복구하세요. 정책은 scribe의 TCP 8080만 허용해야 합니다. Deployment와 기록 Pod는 유지하세요.</p>
             <div className="row">{options.map((x, i) => <button className="btn sm" key={x} aria-pressed={picks.includes(i)}
               onClick={() => select(picks.includes(i) ? picks.filter(p => p !== i) : [...picks, i])}>{x}</button>)}</div>
-            <details className="route-answer"><summary>연습용 수정 예시</summary>{outage.examples.map(x => <pre key={x}>{x}</pre>)}</details>
+            <details className="route-answer"><summary>연습용 수정 예시</summary>{outage.examples.map(x => <Example key={x} line={x} />)}</details>
           </> : <>
             <h2>scribe Pod만 교체</h2>
             <p>기록 Pod만 지우고 다시 준비되면 두 파일과 접근 정책을 확인하세요. PVC와 PV를 유지하세요. PVC까지 삭제해도 자료가 보존될까요?</p>

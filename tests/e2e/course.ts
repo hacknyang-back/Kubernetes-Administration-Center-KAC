@@ -1,7 +1,3 @@
-
-
-
-
 import { examples, faults, routeLab } from '../../packages/core/academy/service-lab.ts';
 import assert from 'node:assert/strict';
 import type { Page } from '@playwright/test';
@@ -52,10 +48,19 @@ export async function units(p: Page, base: string) {
   await p.reload();
   await has('개인 최고 단계 · 연습 성공');
   assert.equal(await p.locator('.ac-table').count(), 0);
-  console.log('PASS B1 independent pod, replacement, desired replicas and restore');
+  console.log('PASS B1 독립 Pod와 관리 Pod, 선언 변경 및 복원');
 
   await p.evaluate(() => localStorage.setItem('kac.academy.solution.broken-svc', '1'));
   await p.goto(base + '/#/learn/course/routing');
+  await click('확실하다');
+  await has('앱이 듣는 번호가 같은지도');
+  await click('아직 모른다');
+  await p.evaluate(() => {
+    // Capture exactly what the copy button requests without writing the host clipboard.
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async (text: string) => { document.body.dataset.copied = text; },
+    } });
+  });
   await click('세 판 연습 시작');
   const seed = async () => Number((await p.locator('.ac-tools h2').innerText()).match(/lab-(\d+)/)![1]);
   const submit = () => click('원인과 복구 상태 검증');
@@ -65,6 +70,9 @@ export async function units(p: Page, base: string) {
     const n = await seed();
     await click('수정 예시 보기');
     const fix = await p.locator('.route-answer pre').innerText();
+    await click('연습 명령 복사');
+    assert.equal(await p.evaluate(() => document.body.dataset.copied), fix);
+    assert.equal(await p.getByLabel('명령 입력').inputValue(), '');
     const fault = faults.find(f => examples(routeLab(n, f))[0] === fix)!;
     cases.add(fault);
     await click(fault);
@@ -81,6 +89,10 @@ export async function units(p: Page, base: string) {
   await click('새 조건으로 독립 재평가');
   const seen = routeLab(await seed());
   await click('해설 열기 · 이 판은 복습');
+  await has('이번 판은 복습');
+  await click('명령 예시 가리기');
+  assert.equal(await p.locator('.route-answer pre:visible').count(), 0);
+  await click('명령 예시 표시');
   await has('이번 판은 복습');
   for (const f of seen.causes) await click(f);
   for (const fix of examples(seen)) await command(fix);
@@ -112,6 +124,14 @@ export async function units(p: Page, base: string) {
   await click('새 조건으로 독립 재평가');
   assert.notEqual(await seed(), fresh.seed);
   assert.equal(await p.evaluate(() => localStorage.getItem('kac.academy.solution.broken-svc')), '1');
+  await p.goto(base + '/#/learn');
+  await p.locator('a[href="#/learn/course/routing"]').getByText('이 브라우저의 최고 단계 · 독립 확인 통과').waitFor();
+  await p.goBack();
+  await has('개인 최고 단계 · 독립 확인 통과');
+  assert.equal(await p.locator('.service-flow').count(), 0);
+  await p.evaluate(() => localStorage.setItem('kac.academy.routing.attempt.v1', 'bad'));
+  await click('새 조건으로 독립 재평가');
+  await has('이번 판은 복습');
   console.log('PASS B2 세 원인, 해설 후 복습, 다른 조건 재평가, 부분 복구 거부, 최고 단계 복원');
 
   await p.goto(base + '/#/learn/course/rollout');

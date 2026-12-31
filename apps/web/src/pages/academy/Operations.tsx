@@ -1,3 +1,4 @@
+import { Example } from './Teaching.tsx';
 import { useState } from 'react';
 import { exercise, restored, topics, topicsInOrder, type Topic } from '../../../../../packages/core/academy/operations.ts';
 import { Study, Terminal, Speak, runAction, type Finish } from './Study.tsx';
@@ -77,7 +78,7 @@ function Challenge({ id, next, save }: { id: Topic; next?: () => void; save: () 
         {choice && <p role="status">{choice === lab.reason ? '근거와 맞습니다. 필요한 범위만 고치고 다시 검사하세요.' : '첫 상태의 성공과 실패를 함께 설명할 수 있는지 확인하세요.'}</p>}
         <details className="route-answer"><summary>연습 전용 수정 예시</summary>
           <p>이 화면 아래의 모의 터미널에서만 실행하세요. 여러 줄은 한 번에 붙여넣습니다.</p>
-          {lab.fix.map(line => <pre key={line}>{line}</pre>)}
+          {lab.fix.map(line => <Example key={line} line={line} />)}
         </details>
         <button className="btn primary" disabled={choice !== lab.reason} onClick={verify}>복구와 보존 조건 검사</button>
         <p role="status">{message}</p>

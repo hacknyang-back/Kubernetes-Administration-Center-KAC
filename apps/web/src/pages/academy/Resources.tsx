@@ -1,3 +1,4 @@
+import { Example } from './Teaching.tsx';
 import { useState } from 'react';
 import { failure, incident, rollout, type Stuck } from '../../../../../packages/core/academy/rollout.ts';
 import { capacity, disk, diskCommands, startDisk, survived, written, type Disk } from '../../../../../packages/core/academy/resources.ts';
@@ -32,7 +33,7 @@ function Sizing({ id, next }: { id: 'requests' | 'oom'; next: () => void }) {
       <section className="ac-box">
         <Findings lab={lab} selected={selected} choose={choose} />
         <p>실습 기준 · {cpu ? 'CPU 요청을 50m로' : '메모리 요청을 128Mi, 한도를 256Mi로'} 조정하고 같은 이미지와 복제 수를 유지하세요. 15초씩 진행하세요.</p>
-        <details><summary>명령 문법</summary><code>kubectl set resources deploy/{app} --requests={cpu ? 'cpu=50m' : 'memory=128Mi --limits=memory=256Mi'}</code></details>
+        <details className="route-answer"><summary>명령 문법</summary><code>kubectl set resources deploy/{app} --requests={cpu ? 'cpu=50m' : 'memory=128Mi --limits=memory=256Mi'}</code></details>
         <button className="btn primary" disabled={selected !== failure(lab)} onClick={() => {
           if (capacity(lab, b.w)) complete(true);
           else say('선언한 자원, 최신 이력의 Ready 수와 앱 응답을 다시 확인하세요.');
@@ -101,11 +102,11 @@ function Volumes({ finish }: { finish: Finish }) {
           {['같은 이름이면 반드시 보존된다', '회수 정책과 백업을 먼저 확인한다'].map((x, i) =>
             <button className="btn" key={x} aria-pressed={answer === i} onClick={() => choose(i)}>{x}</button>)}
           {answer === 0 && <p>PV의 persistentVolumeReclaimPolicy와 연결된 볼륨의 UID를 읽어 보세요.</p>}
-          <details><summary>삭제 문법</summary><code>kubectl delete pod {saved.pod}</code></details>
+          <details className="route-answer"><summary>삭제 문법</summary><code>kubectl delete pod {saved.pod}</code></details>
         </> : <>
           <p>/data/note와 /scratch/note에 같은 연습 문구를 쓰세요. 개인정보는 입력하지 마세요.</p>
-          <details><summary>쓰기 문법</summary>{['data', 'scratch'].map(dir =>
-            <pre key={dir}>kubectl exec {now.pod} -- sh -c 'echo cube &gt; /{dir}/note'</pre>)}</details>
+          <details className="route-answer"><summary>쓰기 문법</summary>{['data', 'scratch'].map(dir =>
+            <Example key={dir} line={`kubectl exec ${now.pod} -- sh -c 'echo cube > /${dir}/note'`} />)}</details>
         </>}
         <button className="btn primary" disabled={!!saved && answer !== 1} onClick={verify}>{saved ? '교체 후 검증' : '파일 기록 확인'}</button>
         <p role="status">{message}</p>

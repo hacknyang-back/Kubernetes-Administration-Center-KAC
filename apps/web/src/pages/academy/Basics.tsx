@@ -69,7 +69,7 @@ function Lab({ finish }: { finish: Finish }) {
         {step > 0 && <p>✓ {reasons[step - 1]}</p>}
         <b>{tasks[step]}</b>
         <p>조회 명령을 고른 뒤 Enter를 누르세요. 필요하면 15초를 진행해 준비될 때까지 기다리세요.</p>
-        <details key={step}><summary>명령 문법 힌트</summary><code>{hints[Math.min(step, 2)]}</code></details>
+        <details key={step} className="route-answer"><summary>명령 문법 힌트</summary><code>{hints[Math.min(step, 2)]}</code></details>
         <button className="btn primary" onClick={verify}>현재 상태 확인</button>
         <p role="status">{message}</p>
       </section>

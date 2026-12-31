@@ -11,7 +11,7 @@ import { Bench } from '../components/Bench.tsx';
 import { CubeMascot } from '../components/Cube.tsx';
 import { Health } from '../components/ui.tsx';
 import { readCourse, remember, resetCourse, revealSolution, solutionSeen, type Earned } from '../lib/academy-record.ts';
-import { routeFor } from '../lib/study.ts';
+import { routeFor, studyStatus } from '../lib/study.ts';
 import { Solution, Task } from './Cka.tsx';
 import { Comparison, explain, response, ServiceEvidence } from './ServiceEvidence.tsx';
 import './academy.css';
@@ -266,6 +266,7 @@ function Challenge({ review, earn, next }: { review: boolean; earn: () => void; 
       {outcome && <><Results outcome={outcome} />
         <button className="btn primary" onClick={() => next(outcome)}>결과표와 30초 설명 <ArrowRight /></button></>}
       <p className="small">풀이를 먼저 보면 이 문제는 이후에도 복습입니다. 새 조건의 재평가는 다음 수업에서 진행합니다.</p>
+      {seen && <a href={routeFor('routing')}>새 조건으로 독립 재평가 받기</a>}
       <button className="btn sm" aria-expanded={shown} onClick={reveal}>{shown ? '풀이 접기' : '풀이 보기 · 복습으로 전환'}</button>
       {failed && <p role="alert">열람 기록 저장 실패 · 다음에도 복습을 선택하세요.</p>}
       {shown && <Solution p={problem} />}
@@ -292,6 +293,7 @@ function Sheet({ before, after, outcome }: { before: Evidence; after: Evidence; 
         <p>주소가 생겼는데도 연결이 거절된다면, 어떤 두 번호를 확인하겠어요?</p>
         <p>설명지를 먼저 인쇄한 뒤 다음 수업에서 두 장애를 함께 진단하세요.</p>
         <a href={routeFor('routing')}>Service 경로 · 새 조건으로 독립 재평가 받기</a>
+        {studyStatus('routing') && <p>별도 재평가 수업의 개인 기록 · {studyStatus('routing')}</p>}
         <button className="btn primary" onClick={() => window.print()}><Printer />한 장 인쇄</button>
       </section>
       <section className="ac-box">

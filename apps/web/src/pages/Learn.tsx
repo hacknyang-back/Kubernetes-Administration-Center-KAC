@@ -13,7 +13,7 @@ import { Sandbox } from '../components/Sandbox.tsx';
 import { Card, Cmd, Refs, Src, Health, fmtTime } from '../components/ui.tsx';
 import { CubeMascot } from '../components/Cube.tsx';
 import { useApp, useFetch } from '../lib/state.tsx';
-import { study, order, routeFor } from '../lib/study.ts';
+import { study, order, routeFor, studyStatus } from '../lib/study.ts';
 import { api } from '../lib/api.ts';
 
 export function Learn({ path }: { path: string[] }) {
@@ -37,10 +37,11 @@ function Hub() {
       </div>
       <h2 className="sec-title"><GraduationCap />Cube 정규 수업 · 처음 배우는 순서</h2>
       <div className="lesson-grid">{order.map((id, i) => {
-        const unit = study[id];
+        const unit = study[id], status = studyStatus(id);
         return <a key={id} className="lesson-card" href={routeFor(id)}>
           <div className="row"><span className="badge outline">{i + 1} · {unit.label}</span><span className="small muted">약 {unit.minutes}분</span></div>
           <h3>{unit.question}</h3><p className="small">먼저 알면 좋은 것 · {unit.prior}</p>
+          {status && <span className="small muted">이 브라우저의 최고 단계 · {status}</span>}
         </a>;
       })}</div>
       <h2 className="sec-title"><Boxes />실습 — 직접 조작하는 레슨 <Src s="concept" /></h2>

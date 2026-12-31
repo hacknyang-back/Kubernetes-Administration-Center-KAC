@@ -48,3 +48,9 @@
   .ac-paper.project-paper .ac-table b { color: black; }
   .ac-paper.project-paper .ac-table :is(th,td) { padding-block: 3px; }
 }
+.study-predict { margin-block: 12px; padding: 10px 14px; border-left: 3px solid var(--suite); background: var(--surface); border-radius: var(--r); font-size: 14px; }
+.study-predict p { margin: 6px 0 0; }
+.study-code { margin-bottom: 12px; }
+.study-code small { display: block; margin-top: 4px; }
+.academy.study-page[data-hide-examples=true] :is(.route-answer,.example-toggle) { display: none; }
+.study-page .ac-box details[open] { display: block; }

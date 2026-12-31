@@ -9,6 +9,7 @@ import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium, type Page } from '@playwright/test';
 import { units } from './course.ts';
+import { layouts } from './study-views.ts';
 import { links } from '../../packages/core/academy-unit.ts';
 import { recordKey } from '../../apps/web/src/lib/academy-record.ts';
 import { problemOf } from '../../packages/core/cka.ts';
@@ -187,6 +188,7 @@ async function course(p: Page, mode: 'first' | 'seen' | 'live') {
   assert.equal(await notes.count(), 5);
   for (const note of await notes.all()) await note.fill('관찰한 값과 다시 확인한 결과를 정리합니다. '.repeat(5).slice(0, 100));
   await snap('report');
+  assert.equal(await p.locator('a[href="#/learn/course/routing"]').count(), 1);
   const pdf = await p.pdf({ format: 'A4', path: process.env.E2E_OUT ? join(process.env.E2E_OUT, 'sheet.pdf') : undefined });
   assert.equal((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length, 1);
   const kept = await store();
@@ -218,6 +220,15 @@ async function histories(p: Page) {
   await button(p, '다시 볼 문제').click();
   const end = await p.evaluate(() => JSON.parse(localStorage.getItem('kac.learn.cka.exam')!).end);
   await course(p, 'live');
+  const snapshot = () => p.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([k]) => k.startsWith('kac.learn.')).sort()));
+  const baseline = await snapshot();
+  await p.goto(base + '/#/learn/course/routing');
+  await button(p, '새 조건으로 독립 재평가').click();
+  await command(p, 'kubectl get svc');
+  await button(p, '해설 열기 · 이 판은 복습').click();
+  await button(p, '이 판을 버리고 새 조건 받기').click();
+  await command(p, 'kubectl get pods');
+  assert.equal(await snapshot() === baseline, true, '재평가 중 기존 저장값 변경');
   await p.goto(base + '/#/cka/exam');
   await p.getByRole('timer').waitFor();
   assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('kac.learn.cka.exam')!).end), end);
@@ -298,14 +309,15 @@ try {
     const page = async (theme = 'light') => {
       const p = await browser.newPage({ viewport: { width: 1366, height: 768 }, locale: 'ko-KR' });
       p.setDefaultTimeout(10000);
-      await p.addInitScript(t => { localStorage.setItem('kac.guide', 'done'); localStorage.setItem('kac.theme', t); }, theme);
+      await p.addInitScript(t => { localStorage.setItem('kac.guide', 'done'); localStorage.setItem('kac.theme', localStorage.getItem('kac.theme') || t); }, theme);
       const token = readFileSync(join(data, 'token'), 'utf8').trim();
       await p.goto(base + '/auth?token=' + token).catch(() => { throw Error('sample login failed'); });
       await p.waitForSelector('.hn-topbar');
       return p;
     };
-    await units(await page(), base);
-    if (!process.env.KAC_COURSE_ONLY) {
+    if (!process.env.KAC_VIEWS_ONLY) await units(await page(), base);
+    if (!process.env.KAC_COURSE_ONLY) await layouts(await page(), base);
+    if (!process.env.KAC_COURSE_ONLY && !process.env.KAC_VIEWS_ONLY) {
       await course(await page(), 'first');
       await course(await page(), 'seen');
       await histories(await page('dark'));

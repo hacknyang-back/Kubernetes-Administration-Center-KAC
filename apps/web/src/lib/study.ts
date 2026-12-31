@@ -1,4 +1,6 @@
 // Keep the catalog light. Each lesson's engine and its scenes load only on entry.
+import { readCourse } from './academy-record.ts';
+
 export const study = {
   pods: { label: 'Pod와 소유 관계', question: '삭제한 Pod가 다시 생기는 이유는 무엇일까?', minutes: 10,
     prior: '컨테이너 실행 경험', review: ['self-healing', 'init-sidecar'] },
@@ -14,19 +16,35 @@ export const study = {
 export type Unit = keyof typeof study;
 export const order = Object.keys(study) as Unit[];
 export const routeFor = (id: Unit) => id === 'academy' ? '#/learn/academy' : '#/learn/course/' + id;
+export function validReview(id: Unit, catalog: readonly { id: string }[], required = study[id]?.review) {
+  return !!required?.length && new Set(required).size === required.length &&
+    required.every(k => catalog.filter(l => l.id === k).length === 1);
+}
 export const studyKey = (id: Unit) => 'kac.academy.course.v1.' + id;
 export type Credit = 'practice' | 'independent';
 export function previous(id: Unit): Credit | null {
   const raw = localStorage.getItem(studyKey(id));
   if (raw === null) return null;
   const r = JSON.parse(raw);
-  if (r?.unit === id && r.rule === 1 && r.source === 'kube/bench' && (r.credit === 'practice' || r.credit === 'independent')) return r.credit;
+  if (r?.unit === id && r.rule === 1 && r.source === 'kube/bench' && (r.credit === 'practice' || (id === 'routing' && r.credit === 'independent'))) return r.credit;
   throw Error('invalid record');
 }
 export function saveCredit(id: Unit, credit: Credit) {
+  if (credit === 'independent' && id !== 'routing') throw Error('practice only');
   let old: Credit | null = null;
   try { old = previous(id); } catch { /* replace damaged record only with a new, verified outcome */ }
   const earned = old === 'independent' ? old : credit;
   localStorage.setItem(studyKey(id), JSON.stringify({ unit: id, source: 'kube/bench', rule: 1, credit: earned }));
   return earned;
+}
+
+export function studyStatus(id: Unit) {
+  if (id === 'academy') {
+    const { earned, error } = readCourse();
+    return error ? '기록 확인 불가' : { start: '', concept: '개념 확인', repair: '연습 복구', independent: '독립 확인 통과' }[earned];
+  }
+  try {
+    const c = previous(id);
+    return c === 'independent' ? '독립 확인 통과' : c ? '연습 성공' : '';
+  } catch { return '기록 확인 불가'; }
 }

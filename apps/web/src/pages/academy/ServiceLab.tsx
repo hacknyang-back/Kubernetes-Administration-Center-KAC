@@ -1,3 +1,4 @@
+import { Example } from './Teaching.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { observe, type Evidence } from '../../../../../packages/core/academy.ts';
@@ -115,12 +116,12 @@ function Case({ lab, rest, review, advance, assess, finish }: { lab: RouteLab; r
           {!diagnosis(lab, picks) && <p>선택한 원인과 첫 관찰이 다릅니다. 구간별 원본 필드를 다시 읽어 보세요.</p>}
           {criteria.map((c, i) => <p key={c}>{mark.rows[i] ? '✓' : '미충족'} · {c}</p>)}
         </div>}
-        <button className="btn sm" aria-expanded={shown} disabled={shown} onClick={() => {
+        <button className="btn sm example-toggle" aria-expanded={shown} disabled={shown} onClick={() => {
           if (!practice) retire(lab.seed);
           show(true);
         }}>{practice ? '수정 예시 보기' : '해설 열기 · 이 판은 복습'}</button>
         {shown && <div className="route-answer">{lab.causes.map((c, i) =>
-          <div key={c}><p>{why[c]}</p><pre>{examples(lab)[i]}</pre></div>)}</div>}
+          <div key={c}><p>{why[c]}</p><Example line={examples(lab)[i]} /></div>)}</div>}
       </section>
       <Terminal b={b} act={a => { result(undefined); set(s => runAction(s, a)); }} chips={routeQueries(target)} />
     </div>
