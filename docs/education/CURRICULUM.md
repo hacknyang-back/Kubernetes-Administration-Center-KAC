@@ -69,7 +69,7 @@
 
 ## 이후 검토할 범위
 
-이름 해석·정책, 배포 복구, 자원·저장소, 운영·권한과 종합 실습은 후속 검토 대상이다. 이번 수업에는 이 단원의 추가 판정, 계정, 중앙 성적, 실클러스터 연동을 넣지 않았다.
+이름 해석·정책, 자원·저장소, 운영·권한과 종합 실습은 후속 검토 대상이다. 이번 수업에는 이 단원의 추가 판정, 계정, 중앙 성적, 실클러스터 연동을 넣지 않았다.
 
 ## B1 · Pod와 소유 관계
 
@@ -86,3 +86,9 @@
 재평가는 기존 CKA와 분리했다. 매번 이름, 공간, 수신 번호와 조건이 바뀐다. 준비 검사 경로 또는 포트와 함께 selector 또는 targetPort가 잘못된다. 최초 두 원인, 원본 객체, 지정한 두 라벨, 복제 수, 앱 이미지·PORT, 지정 경로, 모든 준비 주소와 대상까지의 응답을 확인한다. 현재 시점과 사본에서 다음 5초를 모두 통과해야 한다. 이 표본만으로 운영 가용성을 보장할 수 없다.
 
 `kac.academy.routing.attempt.v1`에 마지막 출제 번호만 저장한다. 음수는 해설을 열어 복습 전용이 된 판이다. 이전 판을 다시 불러오지 않는다. 다른 탭의 새 출제, 읽기 실패, 저장 실패 시 해당 판은 복습으로 쓸 수 있다. 기기 이동이나 저장소를 직접 편집한 경우까지 추적하지 않는다. 기존 CKA 문제의 열람 표시와 판정은 유지한다.
+
+## B3 · 멈춘 배포와 롤백
+
+`#/learn/course/rollout`에서 배포 변경 후 요청에는 성공하지만 업데이트가 정체된 세 사례를 비교한다. [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)에서 롤링 업데이트와 롤백 시 이력 증가를, [Images](https://kubernetes.io/docs/concepts/containers/images/)와 [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)에서 이미지 대기와 배치 대기의 차이를 확인했다. [Logging](https://kubernetes.io/docs/concepts/cluster-administration/logging/)의 이전 컨테이너 로그로 앱의 필수 환경 변수 누락을 찾는다.
+
+수리소에서 사용하는 세 환경을 재사용한다. 수리소의 이미지 과제는 새 버전 배포를 요구한다. 이 수업은 직전 템플릿 복구를 요구하므로 직전 ReplicaSet의 UID, 증가한 이력, 모든 복제본 갱신과 가게 요청을 따로 확인한다. 설정 파일이나 데이터까지 롤백하는 과제가 아니다.

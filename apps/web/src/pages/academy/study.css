@@ -35,3 +35,8 @@
   .service-flow > div { display: flex; align-items: center; gap: 10px; }
   .service-flow svg { transform: rotate(90deg); }
 }
+.revision-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(335px,100%),1fr)); width: 100%; gap: 14px; }
+.revision-grid article { background: var(--surface-2); border-radius: var(--r-lg); padding: 12px; font-size: 13px; border-top: 3px solid var(--border-strong); }
+.revision-grid .active { border-color: var(--suite); }
+.revision-pod { margin-top: 8px; border-radius: var(--r); padding: 8px; background: var(--surface); }
+.revision-grid article p { margin: 4px 0; }

@@ -6,6 +6,7 @@ export const study = {
     prior: 'Pod와 라벨', review: ['service', 'probes'] },
   routing: { label: 'Service 경로와 재평가', question: '같은 연결 거절이라도 막힌 곳이 다를까요?', minutes: 20,
     prior: 'Service 첫 진단', review: ['service', 'probes', 'logs'] },
+  rollout: { label: '배포와 복구', question: '요청은 성공하는데 새 배포가 왜 멈췄을까?', minutes: 15, prior: 'ReplicaSet과 Ready', review: ['rolling-update', 'configmap', 'logs', 'scheduling'] },
 };
 export type Unit = keyof typeof study;
 export const order = Object.keys(study) as Unit[];

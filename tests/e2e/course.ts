@@ -1,3 +1,4 @@
+
 import { examples, faults, routeLab } from '../../packages/core/academy/service-lab.ts';
 import assert from 'node:assert/strict';
 import type { Page } from '@playwright/test';
@@ -109,6 +110,27 @@ export async function units(p: Page, base: string) {
   assert.notEqual(await seed(), fresh.seed);
   assert.equal(await p.evaluate(() => localStorage.getItem('kac.academy.solution.broken-svc')), '1');
   console.log('PASS B2 세 원인, 해설 후 복습, 다른 조건 재평가, 부분 복구 거부, 최고 단계 복원');
+
+  await p.goto(base + '/#/learn/course/rollout');
+  await click('배포 이력 열기');
+  for (let n = 1; n <= 3; n++) {
+    const title = await p.getByRole('heading', { name: '사건 ' + n + ' / 3' }).innerText();
+    const app = title.split(' / ').at(-1);
+    const state = await p.locator('.revision-grid .active').first().innerText();
+    await click('메모리 한도 초과');
+    assert(await button('배포와 요청 재검사').isDisabled());
+    await click(state.includes('배치 전') ? '배치할 CPU 부족' : state.includes('ImagePull') ? '이미지 가져오기 실패' : '앱에 필요한 설정 누락');
+    await click('배포와 요청 재검사');
+    await has('이전 ReplicaSet이 새 이력');
+    if (n === 1) await snap('rollout');
+    await command('kubectl rollout undo deploy/' + app);
+    await click('15초');
+    await click('배포와 요청 재검사');
+    await has('정상 템플릿 복원');
+    if (n < 3) await click('다음 배포 조사');
+  }
+  await has('세 배포 복구 성공');
+  console.log('PASS B3 HTTP 성공 중 배포 실패, 원인 세 가지, 롤백과 이력 검증');
   assert.equal(await legacy(), old);
   assert.deepEqual(errors, []);
 }
