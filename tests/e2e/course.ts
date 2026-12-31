@@ -1,4 +1,5 @@
 
+
 import { examples, faults, routeLab } from '../../packages/core/academy/service-lab.ts';
 import assert from 'node:assert/strict';
 import type { Page } from '@playwright/test';
@@ -131,6 +132,30 @@ export async function units(p: Page, base: string) {
   }
   await has('세 배포 복구 성공');
   console.log('PASS B3 HTTP 성공 중 배포 실패, 원인 세 가지, 롤백과 이력 검증');
+
+  await p.goto(base + '/#/learn/course/resources');
+  for (const [n, sizing] of ['--requests=cpu=50m', '--requests=memory=128Mi --limits=memory=256Mi'].entries()) {
+    const title = await p.getByRole('heading', { name: '자원 실습 ' + (n + 1) }).innerText();
+    const app = title.split(' / ').at(-1);
+    await click(n ? '메모리 한도 초과' : '배치할 CPU 부족');
+    await command('kubectl set resources deploy/' + app + ' ' + sizing);
+    await click('15초');
+    await click('15초');
+    await click('자원과 배포 검증');
+    await click(n ? '저장소 실험으로' : '다음 자원 장애');
+  }
+  const writer = await p.locator('[data-writer]').getAttribute('data-writer');
+  for (const dir of ['data', 'scratch']) await command("k exec " + writer + " -- sh -c 'echo cube > /" + dir + "/note'");
+  await click('파일 기록 확인');
+  await click('같은 이름이면 반드시 보존된다');
+  assert(await button('교체 후 검증').isDisabled());
+  await click('회수 정책과 백업을 먼저 확인한다');
+  await command('k delete pod ' + writer);
+  await click('15초');
+  await click('교체 후 검증');
+  await has('교체 후 파일 검증 완료');
+  await snap('volumes');
+  console.log('PASS B4 CPU 배치와 OOM, PVC와 emptyDir 교체 비교');
   assert.equal(await legacy(), old);
   assert.deepEqual(errors, []);
 }

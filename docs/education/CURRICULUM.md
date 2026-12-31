@@ -69,7 +69,7 @@
 
 ## 이후 검토할 범위
 
-이름 해석·정책, 자원·저장소, 운영·권한과 종합 실습은 후속 검토 대상이다. 이번 수업에는 이 단원의 추가 판정, 계정, 중앙 성적, 실클러스터 연동을 넣지 않았다.
+이름 해석·정책, 운영·권한과 종합 실습은 후속 검토 대상이다. 이번 수업에는 이 단원의 추가 판정, 계정, 중앙 성적, 실클러스터 연동을 넣지 않았다.
 
 ## B1 · Pod와 소유 관계
 
@@ -92,3 +92,9 @@
 `#/learn/course/rollout`에서 배포 변경 후 요청에는 성공하지만 업데이트가 정체된 세 사례를 비교한다. [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)에서 롤링 업데이트와 롤백 시 이력 증가를, [Images](https://kubernetes.io/docs/concepts/containers/images/)와 [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)에서 이미지 대기와 배치 대기의 차이를 확인했다. [Logging](https://kubernetes.io/docs/concepts/cluster-administration/logging/)의 이전 컨테이너 로그로 앱의 필수 환경 변수 누락을 찾는다.
 
 수리소에서 사용하는 세 환경을 재사용한다. 수리소의 이미지 과제는 새 버전 배포를 요구한다. 이 수업은 직전 템플릿 복구를 요구하므로 직전 ReplicaSet의 UID, 증가한 이력, 모든 복제본 갱신과 가게 요청을 따로 확인한다. 설정 파일이나 데이터까지 롤백하는 과제가 아니다.
+
+## B4 · 자원과 저장소
+
+`#/learn/course/resources`은 앞 수업의 이력 관찰을 재사용한다. [자원 요청과 한도](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)에 따라 배치 시 CPU 요청량과 실행 중 메모리 종료 사유를 비교한다. 제시한 자원 값은 연습 조건이다. 운영 용량 권장값이 아니다.
+
+[Volumes](https://kubernetes.io/docs/concepts/storage/volumes/)와 [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/)를 참고해 emptyDir와 마운트한 PVC에 같은 내용을 쓴다. 교체 전후의 Pod·PVC·PV 고유 번호, Bound, 실제 모형의 파일과 정책을 검사한다. 이번 판의 Delete 정책은 PVC 해제 후 원본을 잃을 수도 있다는 뜻이다. Retain은 수동 회수와 재연결이 필요하다. 스토리지 장치와 백업 복구는 검증하지 않았다.

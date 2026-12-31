@@ -65,3 +65,9 @@
 2. 첫 질문은 “Pod가 배치된 노드 이름이 있나요?”이다. 다음은 “이미지 다운로드 전인가요, 종료 로그를 남겼나요?”이다. Pending만으로 자원 부족을 단정하지 않는다. describe의 Events, 재시작 수와 `kubectl logs <Pod> --previous`를 대조한다.
 3. `kubectl rollout history deploy/<이름>`에서 목표 이력을 찾고 `kubectl rollout undo deploy/<이름> --to-revision=1`로 복원한다. status와 기존 ReplicaSet의 새 이력, 요청 대상을 확인한다. 연습 엔진의 status는 정체 중 최대 60초를 진행한다.
 4. “HTTP가 성공했는데 왜 롤백했나요?”라는 면접 질문에는 이전 Pod의 응답, 새 Pod 실패 원인, 복원 후 이력과 준비 수를 들어야 한다.
+
+## B4 · 자원과 저장소
+
+1. “한가한 노드인데 왜 Pending일까요?”라고 묻는다. 먼저 Node 칸을 보고, 이어 FailedScheduling과 CPU 요청량을 대조한다. 50m로 복구한다. 두 번째는 “137이면 반드시 OOM일까요?”라고 묻고 직전 종료 사유, 재시작과 메모리 한도를 함께 읽는다. 이 판의 요청 128Mi, 한도 256Mi로 고친다.
+2. 저장소에서는 `kubectl get pvc`와 `kubectl get pv`의 연결과 회수 정책을 찾는다. /data와 /scratch 양쪽에 같은 note를 쓰고 기록 확인을 누른다. Pod 하나만 교체하고 새 이름으로 cat을 실행한다.
+3. “두 경로 중 무엇이 남았고, PVC까지 지우면 어떻게 되나요?”라고 묻는다. 새 Pod UID, 같은 PVC와 PV, emptyDir 초기화와 Delete 정책의 위험을 구별해야 한다. 실습 밖에서 삭제를 시연하지 않는다.
