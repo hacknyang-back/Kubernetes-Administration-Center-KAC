@@ -100,7 +100,7 @@
 `#/learn/course/operations`에서 서로 독립된 여섯 연습판을 고를 수 있다. 앞 네 판은 수리소를 재사용하고, 마지막 두 판은 같은 전시 서비스에 서로 다른 진입 경로를 구성했다. 동일 시간대의 사본에서 비교하고 5초 동안 재검사한다.
 
 - [Nodes](https://kubernetes.io/docs/concepts/architecture/nodes/)의 배치 중단과 Ready를 구별한다. 수업에서는 점검을 마친 두 워커를 복귀시킨다. 퇴거와 PDB는 연결된 기존 레슨에서 별도로 연습한다.
-- [Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/)와 [RBAC 권장 사항](https://kubernetes.io/docs/concepts/security/rbac-good-practices/)에 따라 주체, 권한 범위와 동사를 점검한다. watcher의 목록·감시와 삭제·Secret 조회 거부를 함께 확인한다.
+- [Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/)와 [RBAC 권장 사항](https://kubernetes.io/docs/concepts/security/rbac-good-practices/)에 따라 주체, 권한 범위와 동사를 점검한다. watcher의 Role과 RoleBinding만 조정한다. 원래 Deployment의 준비 수, Pod 조회·목록·감시 허용과 Pod 삭제·Secret 조회 거부를 함께 확인한다.
 - [DNS](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/) 이름과 IP 요청을 대조한다. [NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/)에서는 한 방향의 허용 규칙을 더한 뒤 허용·차단 출발지를 모두 확인한다. 네트워크 플러그인 구현별 차이는 재현하지 않는다.
 - [Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/)와 [Gateway API](https://kubernetes.io/docs/concepts/services-networking/gateway/)에서 클래스, 서비스 포트, 리스너, HTTPRoute 부모 연결을 구별한다. 모형의 컨트롤러가 처리한 대상과 다른 호스트의 404를 대조한다. 실제 외부 DNS, 인증서와 부하분산기는 확인하지 않는다.
 
