@@ -4,7 +4,7 @@
 
 학생은 앱이 실행 중이라는 사실에서 출발한다. Pod(컨테이너 실행 단위), Service(여러 Pod에 요청을 보내는 고정 접점), 키와 값으로 붙인 라벨을 처음 접하면 강사가 이 세 용어를 먼저 설명한다. 레슨 완료 기록은 입장 조건이 아니다.
 
-## 열리는 수업 한 개
+## Service 첫 진단
 
 1. 예상한 다음, 고장 난 가게의 양방향 요청 중 어느 쪽이 실패했는지 관찰한다. 브라우저 연습 엔진이 계산한 값이다.
 2. Service의 selector, 같은 네임스페이스의 Pod 라벨, EndpointSlice, 포트, 응답 순으로 읽는다. 각 구간에 최초 관찰 시점의 필드를 붙였다. 선택 조건 전체를 대조해서 틀린 구간을 찾으면 개념 확인을 기록한다.
@@ -69,4 +69,12 @@
 
 ## 이후 검토할 범위
 
-다른 구조로 독립 재시험하기, Pod와 배포의 관계, 이름 해석·정책, 배포 복구, 자원·저장소, 운영·권한과 종합 실습은 후속 검토 대상이다. 이번 수업에는 이 단원의 추가 판정, 계정, 중앙 성적, 실클러스터 연동을 넣지 않았다.
+다른 구조로 독립 재시험하기, 이름 해석·정책, 배포 복구, 자원·저장소, 운영·권한과 종합 실습은 후속 검토 대상이다. 이번 수업에는 이 단원의 추가 판정, 계정, 중앙 성적, 실클러스터 연동을 넣지 않았다.
+
+## B1 · Pod와 소유 관계
+
+배움터의 첫 카드 `#/learn/course/pods`에서 시작한다. [순서와 복습 레슨](../../apps/web/src/lib/study.ts)은 기존 7장과 분리했다. Docker로 앱을 실행해 본 학생이 독립 Pod 삭제, 관리 Pod 교체, 선언 수 축소, 다시 확장까지 네 번 직접 조작한다. 한 Pod의 두 컨테이너가 IP와 포트 공간을 공유하는 점, 관리되는 Pod가 UID가 다른 객체로 돌아오는 점을 구별한다.
+
+- [Pods](https://kubernetes.io/docs/concepts/workloads/pods/) · [Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/) · [Labels](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/)에서 컨테이너 묶음, 공간별 이름과 선택 조건을 확인했다.
+- [Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) · [ReplicaSet](https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/)에 따라 선언 수와 소유 관계를 나눴다. 화면의 관리 수는 소유 UID를 따라가 종료 중인 Pod를 뺀 수다. 라벨 일치 수와 API status 필드는 다른 시점의 값을 가질 수 있다. 고아 Pod 인수나 삭제 전파 방식 전부를 모사하지 않는다.
+- B 과정은 `kac.academy.course.v1.<단원>`에 단원과 판정 규칙, 출처, 최고 도달 단계만 적는다. 새 판의 합격은 현재 상태로만 결정한다.

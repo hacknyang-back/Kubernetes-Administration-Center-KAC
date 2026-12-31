@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium, type Page } from '@playwright/test';
+import { units } from './course.ts';
 import { links } from '../../packages/core/academy-unit.ts';
 import { recordKey } from '../../apps/web/src/lib/academy-record.ts';
 import { problemOf } from '../../packages/core/cka.ts';
@@ -303,10 +304,13 @@ try {
       await p.waitForSelector('.hn-topbar');
       return p;
     };
-    await course(await page(), 'first');
-    await course(await page(), 'seen');
-    await histories(await page('dark'));
-    await resilience(await page());
+    await units(await page(), base);
+    if (!process.env.KAC_COURSE_ONLY) {
+      await course(await page(), 'first');
+      await course(await page(), 'seen');
+      await histories(await page('dark'));
+      await resilience(await page());
+    }
   } finally { await browser.close(); }
 } finally {
   server.kill();

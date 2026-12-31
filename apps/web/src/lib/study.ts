@@ -1,0 +1,26 @@
+// Keep the catalog light. Each lesson's engine and its scenes load only on entry.
+export const study = {
+  pods: { label: 'Pod와 소유 관계', question: '삭제한 Pod가 다시 생기는 이유는 무엇일까?', minutes: 10,
+    prior: '컨테이너 실행 경험', review: ['self-healing', 'init-sidecar'] },
+  academy: { label: 'Service 첫 진단', question: 'Pod가 Running인데 왜 Service로 접속할 수 없을까?', minutes: 15,
+    prior: 'Pod와 라벨', review: ['service', 'probes'] },
+};
+export type Unit = keyof typeof study;
+export const order = Object.keys(study) as Unit[];
+export const routeFor = (id: Unit) => id === 'academy' ? '#/learn/academy' : '#/learn/course/' + id;
+export const studyKey = (id: Unit) => 'kac.academy.course.v1.' + id;
+export type Credit = 'practice' | 'independent';
+export function previous(id: Unit): Credit | null {
+  const raw = localStorage.getItem(studyKey(id));
+  if (raw === null) return null;
+  const r = JSON.parse(raw);
+  if (r?.unit === id && r.rule === 1 && r.source === 'kube/bench' && (r.credit === 'practice' || r.credit === 'independent')) return r.credit;
+  throw Error('invalid record');
+}
+export function saveCredit(id: Unit, credit: Credit) {
+  let old: Credit | null = null;
+  try { old = previous(id); } catch { /* replace damaged record only with a new, verified outcome */ }
+  const earned = old === 'independent' ? old : credit;
+  localStorage.setItem(studyKey(id), JSON.stringify({ unit: id, source: 'kube/bench', rule: 1, credit: earned }));
+  return earned;
+}
