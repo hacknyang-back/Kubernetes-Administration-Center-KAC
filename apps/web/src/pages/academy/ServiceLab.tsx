@@ -40,6 +40,10 @@ function Rounds({ finish }: { finish: Finish }) {
     advance={() => start(plan.lab.seed + 1, plan.rest)} />;
 }
 
+function probeText(p: ReturnType<typeof probeOf>) {
+  if (!p.port) return 'HTTP 검사 설정 없음';
+  return ':' + p.port + (p.path ?? '/') + ' · ' + (p.status ? 'HTTP ' + p.status : p.pod ? '응답 없음' : '미확인');
+}
 function Flow({ e, probe }: { e: Evidence; probe: ReturnType<typeof probeOf> }) {
   const cells = [
     ['요청 Pod', e.response?.from ?? '미확인'], ['Service', e.app + ':' + (e.port ?? '?')],
@@ -49,7 +53,7 @@ function Flow({ e, probe }: { e: Evidence; probe: ReturnType<typeof probeOf> }) 
   ];
   return <div className="service-flow" aria-label="현재 Service 접근 경로">
     {cells.map(([k, v], i) => <div key={k}><small>{k}</small><b>{v}</b>{i < 4 && <ArrowRight size={16} />}</div>)}
-    <p>별도 준비 검사 · {probe.pod ?? '새 Pod 대기'} · <code>:{probe.port ?? '?'}{probe.path}</code> · {probe.status ? 'HTTP ' + probe.status : probe.pod ? '응답 없음' : '미확인'}</p>
+    <p>별도 준비 검사 · {probe.pod ?? '새 Pod 대기'} · <code>{probeText(probe)}</code></p>
   </div>;
 }
 const why = {
@@ -82,6 +86,7 @@ function Case({ lab, rest, review, advance, assess, finish }: { lab: RouteLab; r
     <section className="ac-box" role="status">
       <h2>✓ {passed}</h2>
       {lab.causes.map(c => <p key={c}><b>{c}</b> · {why[c]}</p>)}
+      <p>준비 검사 전후 · <code>{probeText(lab.probe)}</code> → <code>{probeText(probeOf(b.w, target))}</code></p>
       <p>원래 앱과 요청자를 유지하고 모든 준비 주소와 HTTP 요청을 확인했습니다. 사본의 이후 5초도 통과했습니다.</p>
       {rest.length ? <button className="btn primary" onClick={advance}>다음 장애 진단</button> :
         <button className="btn primary" onClick={assess}>새 조건으로 독립 재평가</button>}
@@ -107,10 +112,14 @@ function Case({ lab, rest, review, advance, assess, finish }: { lab: RouteLab; r
           pick(picks.includes(c) ? picks.filter(x => x !== c) : [...picks, c]);
         }}>{c}</button>)}</div>
         <details><summary>수정 전의 근거 다시 보기</summary>
-          <p>준비 검사 · :{lab.probe.port}{lab.probe.path} · {lab.probe.status ?? '응답 없음'}</p>
+          <p>준비 검사 · {probeText(lab.probe)}</p>
           <ServiceEvidence e={before} />
         </details>
         <p>터미널에서 직접 수정하고 15초씩 진행하세요. 준비 검사를 바꾸면 Pod가 교체됩니다. 현재와 사본의 이후 5초를 검사합니다.</p>
+        <details><summary>해설 없이 편집할 필드 찾기</summary>
+          <p>Service의 spec.selector와 spec.ports[0].targetPort를 확인하세요. Deployment에서 spec.template.spec.containers[0].readinessProbe.httpGet의 path와 port를 대조하세요.</p>
+          <p>편집기를 열려면 <code>kubectl edit svc {target.app}</code> 또는 <code>kubectl edit deploy {target.app}</code>를 입력하세요.</p>
+        </details>
         <button className="btn primary" disabled={picks.length !== count} onClick={verify}>원인과 복구 상태 검증</button>
         {mark && <div role="status">
           {!diagnosis(lab, picks) && <p>선택한 원인과 첫 관찰이 다릅니다. 구간별 원본 필드를 다시 읽어 보세요.</p>}

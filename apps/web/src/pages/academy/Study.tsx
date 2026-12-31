@@ -21,7 +21,8 @@ export function Study({ id, children }: { id: Unit; children: (finish: Finish) =
   useEffect(() => { document.title = item.label + ' · Cube 배움터 · KAC'; }, [id]);
   const finish: Finish = credit => {
     try { setStatus({ credit: saveCredit(id, credit), error: '' }); }
-    catch { setStatus({ credit, error: '저장 실패 · 이번 화면에서만 결과를 확인할 수 있습니다.' }); }
+    catch { setStatus(old => ({ credit: old.credit === 'independent' ? old.credit : credit,
+      error: '저장 실패 · 이번 화면에서만 새 결과를 확인할 수 있습니다.' })); }
   };
   if (!validReview(id, LESSONS) || item.review.some(l => !LESSON_TITLES[l]))
     return <div className="page"><p role="alert">필수 수업 자료를 확인할 수 없어 판정을 보류합니다.</p><a href="#/learn">배움터</a></div>;

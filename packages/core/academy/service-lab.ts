@@ -3,6 +3,7 @@ import { createBench } from '../kube/bench.ts';
 import { pass } from '../kube/boot.ts';
 import { copy, get, ownedBy, type World } from '../kube/world.ts';
 import { respond } from '../kube/apps.ts';
+import { HOLD } from '../repair.ts';
 
 export const faults = ['selector', 'readiness', 'targetPort'] as const;
 export type Fault = typeof faults[number];
@@ -55,7 +56,7 @@ export function probeOf(original: World, { ns, app }: Target) {
   const pod = d && ownedBy(w, 'replicasets', d).flatMap(rs => ownedBy(w, 'pods', rs))
     .find(p => !p.metadata.deletionTimestamp && p.spec.containers[0]?.readinessProbe?.httpGet?.path === probe?.path &&
       p.spec.containers[0]?.readinessProbe?.httpGet?.port === probe?.port);
-  const status = pod && probe ? respond(w, pod, probe.port, probe.path ?? '/')?.code : undefined;
+  const status = pod && probe && typeof (probe.path ?? '/') === 'string' ? respond(w, pod, probe.port, probe.path ?? '/')?.code : undefined;
   return { path: probe?.path as string | undefined, port: probe?.port as number | undefined,
     pod: pod?.metadata.name as string | undefined, status };
 }
@@ -103,7 +104,7 @@ export function checkRoute(lab: RouteLab, original: World) {
   const w = copy(original), after = observe(w, lab.target);
   const rows = checks(lab, w, after);
   // A momentary success on the last old Pod is insufficient. Probe only a private copy.
-  for (let t = 0; t < 5 && rows.every(Boolean); t++) {
+  for (let t = 0; t < HOLD && rows.every(Boolean); t++) {
     pass(w, 1);
     const next = checks(lab, w, observe(w, lab.target));
     next.forEach((v, i) => { if (!v) rows[i] = false; });

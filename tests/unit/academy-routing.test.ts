@@ -72,3 +72,21 @@ it('B2 retired, simultaneous and missing records fail closed without consuming l
   expect(current(third.seed)).toBe(false);
   expect(issue().review).toBe(true);
 });
+
+it.each([83412, 83413, 83414, 83415])('B2 %i accepts direct YAML edits, saving only one object is insufficient', seed => {
+  const lab = routeLab(seed);
+  let b = lab.bench;
+  for (const kind of ['svc', 'deploy']) {
+    b = cmd(b, 'kubectl edit ' + kind + ' ' + lab.target.app);
+    const { path, text } = b.edit!;
+    const updated = kind === 'svc' ? text.replace(/(track|lane): old/, (_, key) => key + ': ' + lab.labels[key])
+      .replace(/targetPort: \d+/, 'targetPort: ' + lab.port) :
+      text.replace(/path: \/\w+/, 'path: ' + lab.path).replace(/port: \d+/, 'port: ' + lab.port);
+    expect(updated).not.toBe(text);
+    b = wait(benchAct(b, { type: 'save', path, text: updated }));
+    expect(b.edit).toBeNull();
+    expect(checkRoute(lab, b.w).ok).toBe(kind === 'deploy');
+  }
+  const brokenAgain = cmd(b, `kubectl set selector svc/${lab.target.app} app=other`);
+  expect(checkRoute(lab, brokenAgain.w).ok).toBe(false);
+});

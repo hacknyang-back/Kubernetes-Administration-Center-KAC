@@ -110,15 +110,34 @@ export async function units(p: Page, base: string) {
   await p.waitForTimeout(450);
   await snap('routing-mobile');
   await p.setViewportSize({ width: 1366, height: 768 });
-  for (const f of fresh.causes) await click(f);
-  for (const [i, fix] of examples(fresh).entries()) {
-    await command(fix);
+  // Solve the unseen case from the displayed evidence alone, using both YAML editors.
+  const app = (await p.locator('.ac-caption b:visible').innerText()).split(' / ')[1];
+  const port = Number((await p.locator('.service-flow b').nth(3).innerText()).split(' → ')[1]);
+  const path = (await p.getByText(/두 라벨을 모두 선택하고/).locator('code').innerText()).trim();
+  await p.locator('.ac-evidence:visible .ac-path button').first().click();
+  const badLabel = p.locator('.ac-evidence:visible .ac-label-row').filter({ hasText: '불일치' }).first();
+  const selector = !!await badLabel.count();
+  const pair = selector ? (await badLabel.locator('code').nth(1).innerText()).split('=') : [];
+  await click(selector ? 'selector' : 'targetPort');
+  await click('readiness');
+  for (const [i, kind] of ['svc', 'deploy'].entries()) {
+    await command('kubectl edit ' + kind + ' ' + app);
+    const editor = p.locator('.bench-ed');
+    const text = await editor.inputValue();
+    const changed = i === 0 ?
+      (selector ? text.replace(pair[0] + ': old', pair[0] + ': ' + pair[1]) : text.replace(/targetPort: \d+/, 'targetPort: ' + port)) :
+      text.replace(/path: \/\w+/, 'path: ' + path).replace(/port: \d+/, 'port: ' + port);
+    assert.notEqual(changed, text);
+    await editor.fill(changed);
+    await editor.press('Control+s');
+    await editor.waitFor({ state: 'detached' });
     await click('15초');
     await click('15초');
     await submit();
     if (!i) await has('미충족');
   }
   await has('새 조건 독립 확인 통과');
+  await has('준비 검사 전후');
   await p.reload();
   await has('개인 최고 단계 · 독립 확인 통과');
   await click('새 조건으로 독립 재평가');

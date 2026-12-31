@@ -75,7 +75,8 @@ export function ServiceEvidence({ e, initial = 0 }: { e: Evidence; initial?: num
 export function Comparison({ before, after }: { before: Evidence; after: Evidence }) {
   const [show, setShow] = useState<'before' | 'after' | null>(null);
   const rows = (e: Evidence) => [
-    pairs(e.selector), e.pods.map(p => `app=${p.labels.app}`).join(' · '), e.selected, `${e.readyPods} / ${e.desired}`,
+    pairs(e.selector), e.pods.map(p => pairs(Object.fromEntries(Object.entries(p.labels)
+      .filter(([k]) => k !== 'pod-template-hash' || k in e.selector)))).join(' · '), e.selected, `${e.readyPods} / ${e.desired}`,
     e.slices?.entries, e.slices?.ready.length, `${e.port} → ${e.targetPort} / ${listeners(e)}`, response(e),
   ];
   const a = rows(before), b = rows(after);
