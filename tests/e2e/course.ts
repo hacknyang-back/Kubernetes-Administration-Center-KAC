@@ -5,6 +5,10 @@ import type { Page } from '@playwright/test';
 export async function units(p: Page, base: string) {
   const errors: string[] = [];
   p.on('pageerror', e => errors.push(e.message));
+  const writes: string[] = [];
+  p.on('request', r => {
+    if (new URL(r.url()).pathname.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(r.method())) writes.push(r.method());
+  });
   const button = (name: string) => p.getByRole('button', { name, exact: true });
   const click = (name: string) => button(name).click();
   const has = (text: string) => p.getByText(text, { exact: false }).first().waitFor();
@@ -249,5 +253,6 @@ export async function units(p: Page, base: string) {
   assert.equal((report.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length, 1);
   console.log('PASS B6 배포, 혼합 장애, 접근 통제, 기록 보존, 최대 길이 관찰지 A4 한 장');
   assert.equal(await legacy(), old);
+  assert.deepEqual(writes, [], '연습 중 관리 API 변경 요청');
   assert.deepEqual(errors, []);
 }
