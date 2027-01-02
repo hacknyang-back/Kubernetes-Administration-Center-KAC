@@ -4,6 +4,7 @@ import { api } from '../lib/api.ts';
 import { useApp } from '../lib/state.tsx';
 import { HN } from '../lib/hn-react.tsx';
 import { NAV, FAMILIES } from '../lib/nav.ts';
+import { order, routeFor, study } from '../lib/study.ts';
 import { KINDS } from '../../../../packages/core/kinds.ts';
 
 type Entry = { group: string; label: string; note?: string; words: string; run: () => void };
@@ -30,6 +31,7 @@ export function Palette({ onClose, onGuide }: { onClose: () => void; onGuide: ()
   const fixed = useMemo<Entry[]>(() => [
     ...NAV.flatMap((s) => s.items!.map((i) => ({ group: '화면', label: i.label, note: s.label, words: `${i.id} ${s.label}`, run: to(i.href!) }))),
     ...Object.values(FAMILIES).flat().filter(([h]) => h.startsWith('r/')).map(([h, label]) => { const kd = KINDS.find((k) => h.endsWith(`/${k.version}/${k.resource}`)); return { group: '리소스 종류', label, note: '목록', words: `${kd?.kind ?? ''} ${h} 목록`, run: to(`#/${h}`) }; }),
+    ...order.map((id) => ({ group: '정규 수업', label: study[id].label, note: `${study[id].minutes}분`, words: `${id} ${study[id].question} 배우기 배움터 수업 course`, run: to(routeFor(id)) })),
     { group: '바꾸기', label: '3분 길잡이 다시 보기', words: 'guide tour 처음 도움말', run: onGuide },
     { group: '바꾸기', label: '밝은 화면 / 어두운 화면 바꾸기', words: 'theme dark light 테마', run: () => HN.toggleTheme() },
     ...HN.getDesigns().map((d) => ({ group: '바꾸기', label: `디자인: ${LOOK[d] ?? d}`, words: `design look ${d} 화면 모양`, run: () => { HN.setDesign(d); } })),

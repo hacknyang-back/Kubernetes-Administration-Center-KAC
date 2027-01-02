@@ -34,6 +34,12 @@ export function resetCourse() {
   try { localStorage.removeItem(recordKey); return { earned: 'start' as Earned, error: '' }; }
   catch { return { ...readCourse(), error: '기록을 지우지 못했습니다.' }; }
 }
+/** Everything the regular course keeps in this browser: results, the case number and which solutions were opened. */
+export const courseKeys = () => { try { return Object.keys(localStorage).filter(k => k.startsWith('kac.academy.')); } catch { return []; } };
+export function forgetCourses() {
+  for (const k of courseKeys()) localStorage.removeItem(k);
+  seenHere = false;
+}
 export function solutionSeen() {
   try { return seenHere || localStorage.getItem(seenKey) !== null; }
   catch { return true; } // uncertain exposure: allow practice only

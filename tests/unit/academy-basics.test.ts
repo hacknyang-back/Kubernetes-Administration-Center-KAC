@@ -39,3 +39,14 @@ it('B1 wrong namespace, no change, scaling down then up, and replacement of the 
   const deleted = run(step1, 'k delete deployment site');
   expect(inspectStep(first, prev, inventory(deleted.w), 1)).toMatch(/보존/);
 });
+it('B1 says to start again when both managed Pods were deleted together', () => {
+  let b = startBasics();
+  const first = inventory(b.w);
+  b = settle(run(b, 'kubectl delete pod solo -n studio'));
+  const prev = inventory(b.w);
+  const both = inventory(settle(run(b, `kubectl delete pod ${prev.managed.map(p => p.name).join(' ')} -n studio`)).w);
+  expect(both.ready).toBe(2);
+  expect(inspectStep(first, prev, both, 1)).toMatch(/‘처음부터’/);
+  const one = inventory(settle(run(b, `kubectl delete pod ${prev.managed[0].name} -n studio`)).w);
+  expect(inspectStep(first, prev, one, 1)).toBeNull();
+});

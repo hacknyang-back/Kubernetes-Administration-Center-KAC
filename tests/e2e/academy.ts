@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium, type Page } from '@playwright/test';
-import { units } from './course.ts';
+import { shared, units } from './course.ts';
 import { layouts } from './study-views.ts';
 import { links } from '../../packages/core/academy-unit.ts';
 import { recordKey } from '../../apps/web/src/lib/academy-record.ts';
@@ -316,6 +316,7 @@ try {
       return p;
     };
     if (!process.env.KAC_VIEWS_ONLY) await units(await page(), base);
+    if (!process.env.KAC_VIEWS_ONLY) await shared(await page(), base);
     if (!process.env.KAC_COURSE_ONLY) await layouts(await page(), base);
     if (!process.env.KAC_COURSE_ONLY && !process.env.KAC_VIEWS_ONLY) {
       await course(await page(), 'first');

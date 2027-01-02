@@ -42,7 +42,7 @@ export function Academy() {
       <span>Cube 정규 수업 · 10~15분</span>
       <details><summary>개인 기록 · {savedLabels[record.earned]}</summary>
         <p>이 브라우저에 최고 도달 단계와 풀이 열람 여부만 저장합니다. 재입장하면 단계 표시만 복원하고 새 판에서 시작합니다. 터미널과 작성한 설명은 나가면 사라집니다.</p>
-        <p>기존 배움터의 내보내기와 초기화에서 제외됩니다. 인쇄에는 관찰 요약과 다섯 칸만 담깁니다. 개인 연습용이며 공식 성적이 아닙니다.</p>
+        <p>배움터의 ‘모두 초기화’로 함께 지우고, 내보내기에도 최고 단계가 들어갑니다. 인쇄에는 관찰 요약과 다섯 칸만 담깁니다. 개인 연습용이며 공식 성적이 아닙니다.</p>
         <button className="btn sm" onClick={reset}>수업 성취 초기화</button>
       </details>
     </div>

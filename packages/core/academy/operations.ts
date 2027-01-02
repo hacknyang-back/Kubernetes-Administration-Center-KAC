@@ -1,7 +1,7 @@
 import { createBench } from '../kube/bench.ts';
 import { enter } from '../kube/desk.ts';
 import { http, lookup } from '../kube/net.ts';
-import { cond, copy, get, list, type World } from '../kube/world.ts';
+import { cond, copy, get, list, owner, type World } from '../kube/world.ts';
 import { namesOf, roundOf, spare, startRepair, works } from '../repair.ts';
 import { docs } from './resources.ts';
 import { stable } from './rollout.ts';
@@ -25,6 +25,8 @@ export type Exercise = {
 const answer = (q: ReturnType<typeof http> | null) => q?.code ? 'HTTP ' + q.code + (q.pod ? ' → ' + q.pod.metadata.name : '') : q?.err ?? '미확인';
 const ready = (w: World, ns: string, app: string) => list(w, 'pods', ns).find(p =>
   p.metadata.labels?.app === app && !p.metadata.deletionTimestamp && cond(p, 'Ready')?.status === 'True');
+// Said in the table: a repair that looks right but is refused must name its reason.
+const scope = (extra: string[]): Row => ['변경 범위', extra.length ? `${extra.join(', ')} · 과제 밖의 변경입니다. 다른 주제를 열었다가 이 주제를 다시 시작하세요` : '허용 범위 안'];
 const exactly = (arr: string[] | undefined, want: string[]) => arr?.length === want.length && want.every(v => arr.includes(v));
 
 export function exercise(id: Topic, seed: number): Exercise {
@@ -103,7 +105,9 @@ export function exercise(id: Topic, seed: number): Exercise {
         !rule.from[0].namespaceSelector && rule.ports?.length === 1 && rule.ports[0].port === 8080 &&
         !rule.ports[0].endPort && (rule.ports[0].protocol ?? 'TCP') === 'TCP';
     }
-    return { rows, valid: narrow && !spare({ ...bench, w }).length && works(copy(w), id, seed) };
+    const extra = spare({ ...bench, w });
+    if (id !== 'rbac') rows.unshift(scope(extra)); // rbac has a stricter row of its own
+    return { rows, valid: narrow && !extra.length && works(copy(w), id, seed) };
   };
   return { id, ns, seed, goal: round.goal, bench, read: [...round.find, ...additional[id]], fix: round.fix,
     reason: round.cause, other: round.others[seed % round.others.length], explain: round.why, inspect };
@@ -154,9 +158,19 @@ function edge(id: 'ingress' | 'gateway', seed: number): Exercise {
     rows.push(['호스트 조건', hosts.join(', ') || (gw && o ? '제한 없음' : '없음')], ['Service → Pod', `${svc?.port} → ${svc?.targetPort}`],
       [host + '/', answer(q)], [otherHost + '/', answer(other)]);
     const before = get(bench.w, resource, ns, 'art');
+    // A Pod that the student made to look around is fine, and so is removing it. Everything else but the route is not, and neither is
+    // a Pod of the student's that answers for the Service: that would be a way around the repair.
+    const was = new Set(list(bench.w, 'pods').map(p => p.metadata.namespace + '/' + p.metadata.name)), mine = new Set<string>(), extra = new Set<string>();
+    for (const d of w.did) {
+      const id = d.ns + '/' + d.name;
+      if (d.kind === 'Pod' && !was.has(id) && ['create', 'run', 'apply'].includes(d.verb)) mine.add(id);
+      if (!(d.kind === 'Pod' && mine.has(id)) && !(d.ns === ns && d.kind === before.kind && d.name === 'art')) extra.add(d.kind + ' ' + d.name);
+    }
+    for (const p of list(w, 'pods', ns)) if (p.metadata.labels?.app === 'gallery' && !owner(p)) extra.add('gallery Service에 들어간 Pod ' + p.metadata.name);
+    rows.unshift(scope([...extra]));
     const valid = config && hosts.length > 0 && hosts.every(h => h === host) &&
       !!q?.ok && q.pod?.metadata.labels?.app === 'gallery' && other?.code === 404 &&
-      o?.metadata.uid === before.metadata.uid && w.did.every(d => d.ns === ns && d.name === 'art' && d.kind === before.kind);
+      o?.metadata.uid === before.metadata.uid && !extra.size;
     return { rows, valid };
   };
   return { id, ns, seed, goal: `${kind} art만 고쳐 ${host}/ 요청을 gallery에 연결하세요. 다른 호스트는 열지 마세요.`,

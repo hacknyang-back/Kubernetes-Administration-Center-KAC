@@ -1,6 +1,8 @@
 import { examples, faults, routeLab } from '../../packages/core/academy/service-lab.ts';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
+import { order, routeFor, study } from '../../apps/web/src/lib/study.ts';
 
 export async function units(p: Page, base: string) {
   const errors: string[] = [];
@@ -299,4 +301,45 @@ export async function units(p: Page, base: string) {
   assert.equal(await legacy(), old);
   assert.deepEqual(writes, [], '연습 중 관리 API 변경 요청');
   assert.deepEqual(errors, []);
+}
+
+/** One PC, many students: find every lesson, take the record along, then leave nothing for the next one. */
+export async function shared(p: Page, base: string) {
+  const card = p.locator('a[href="#/learn/course/pods"]'), reset = p.getByRole('button', { name: '모두 초기화' });
+  for (const id of order) {
+    await p.goto(base + '/#/map');
+    await p.keyboard.press('Control+k');
+    await p.getByRole('combobox', { name: '어디로 갈까요?' }).fill(study[id].label);
+    await p.getByRole('option').filter({ hasText: '정규 수업' }).filter({ hasText: study[id].label }).first().click();
+    await p.waitForFunction(hash => location.hash === hash, routeFor(id));
+  }
+  await p.goto(base + '/#/learn');
+  await p.evaluate(() => { for (const k of Object.keys(localStorage)) if (/^kac\.(learn|academy)\./.test(k)) localStorage.removeItem(k); });
+  await p.reload();
+  await card.waitFor();
+  assert(await reset.isDisabled());
+  await p.evaluate(() => {
+    localStorage.setItem('kac.academy.course.v1.pods', JSON.stringify({ unit: 'pods', source: 'kube/bench', rule: 1, credit: 'practice' }));
+    localStorage.setItem('kac.academy.solution.broken-svc', '1');
+  });
+  await p.reload();
+  await card.getByText('연습 성공').waitFor(); // only a new lesson was done: the record can be taken along and cleared all the same
+  const file = async (name: string) => {
+    const [d] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name }).click()]);
+    return readFileSync(await d.path(), 'utf8');
+  };
+  assert.deepEqual(JSON.parse(await file('기록 내보내기 (JSON)')).courses.map((c: any) => c.status), ['연습 성공', '', '', '', '', '', '']);
+  const table = await file('표로 내보내기 (CSV)');
+  assert(table.includes('"Pod와 소유 관계","정규 수업","연습 성공"') && order.every(id => table.includes(`"${study[id].label}","정규 수업"`)));
+  let asked = '';
+  p.once('dialog', d => { asked = d.message(); void d.dismiss(); });
+  await reset.click();
+  assert(/정규 수업 일곱 개/.test(asked) && /풀이를 열어 본 표시/.test(asked), asked);
+  assert(await p.evaluate(() => localStorage.getItem('kac.academy.course.v1.pods')));
+  p.once('dialog', d => void d.accept());
+  await reset.click();
+  await card.getByText('연습 성공').waitFor({ state: 'detached' });
+  assert.deepEqual(await p.evaluate(() => Object.keys(localStorage).filter(k => /^kac\.(learn|academy)\./.test(k))), []);
+  assert(await reset.isDisabled());
+  console.log('PASS 바로가기 7개, 내보내기, 모두 초기화');
 }

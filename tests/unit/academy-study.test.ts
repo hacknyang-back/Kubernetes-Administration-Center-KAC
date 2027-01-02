@@ -2,6 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { LESSONS } from '../../packages/core/lessons.ts';
 import { LESSON_TITLES } from '../../packages/core/lesson-links.ts';
 import { readCourse, recordKey, remember } from '../../apps/web/src/lib/academy-record.ts';
+import { revealSolution, solutionSeen } from '../../apps/web/src/lib/academy-record.ts';
+import { courses, exportAll, markDone, readDone, resetAll } from '../../apps/web/src/lib/progress.ts';
 import { order, previous, routeFor, saveCredit, study, studyKey, studyStatus, validReview } from '../../apps/web/src/lib/study.ts';
 afterEach(() => vi.unstubAllGlobals());
 
@@ -48,4 +50,27 @@ it('personal progress cannot promote a different course or replace an unrelated 
   saveCredit('project', 'practice');
   expect(previous('project')).toBe('practice');
   expect(db.get('kac.learn.save.v4.cka.exam')).toBe('untouched');
+});
+
+it('the reset clears the old and the new lessons and the opened solutions, and leaves the settings', () => {
+  const store: Record<string, string> = { 'kac.ns': 'shop', 'hn.design': 'arena' };
+  const method = (name: string, value: unknown) => Object.defineProperty(store, name, { value }); // not listed by Object.keys, as in a browser
+  method('getItem', (k: string) => store[k] ?? null);
+  method('setItem', (k: string, v: string) => { store[k] = v; });
+  method('removeItem', (k: string) => { delete store[k]; });
+  vi.stubGlobal('localStorage', store);
+  markDone('service');
+  remember('start', 'repair');
+  saveCredit('routing', 'independent');
+  store['kac.academy.routing.attempt.v1'] = '-12345';
+  expect(revealSolution('broken-svc')).toBe(true);
+  expect(solutionSeen()).toBe(true);
+  const saved = Object.fromEntries(exportAll().courses.map(c => [c.id, c.status]));
+  expect(Object.keys(saved)).toEqual(order);
+  expect(saved).toMatchObject({ academy: '연습 복구', routing: '독립 확인 통과', pods: '' });
+  resetAll();
+  expect(Object.keys(store).sort()).toEqual(['hn.design', 'kac.ns']);
+  expect(readDone()).toEqual({});
+  expect(solutionSeen()).toBe(false);
+  expect(courses().every(c => !c.status)).toBe(true);
 });

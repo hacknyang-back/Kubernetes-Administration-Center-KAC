@@ -68,6 +68,7 @@ export function inspectStep(first: Inventory, prev: Inventory, now: Inventory, s
     return '선택된 수, 소유한 수와 Ready 수가 아직 목표에 맞지 않습니다. 시간을 진행한 뒤 Pod 상태를 확인하세요.';
   const replaced = prev.managed.filter(old => !now.managed.some(p => p.uid === old.uid)).length;
   if (step === 0 && replaced) return '처음 두 관리 Pod가 바뀌었습니다. 처음부터 독립 Pod만 삭제해 보세요.';
+  if (step === 1 && replaced > 1) return '관리 Pod가 두 개 모두 바뀌었습니다. 이 판에서는 하나만 바뀐 모습을 볼 수 없습니다. 위의 ‘처음부터’를 눌러 다시 시작하세요.';
   if (step === 1 && (replaced !== 1 || !now.deletions.some(d => d.tick >= prev.tick &&
       prev.managed.some(p => p.name === d.name && !now.managed.some(q => q.uid === p.uid))))) return '기존 Pod 중 정확히 하나의 UID가 바뀌어야 합니다. ReplicaSet이 소유한 Pod를 확인하세요.';
   return null;

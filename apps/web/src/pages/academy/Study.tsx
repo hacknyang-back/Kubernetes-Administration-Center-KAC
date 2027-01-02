@@ -32,7 +32,7 @@ export function Study({ id, children }: { id: Unit; children: (finish: Finish) =
       <span>정규 수업 {order.indexOf(id) + 1} / {order.length} · {item.label}</span>
       <button className="btn sm" aria-pressed={hide} onClick={() => toggle(!hide)}>{hide ? '명령 예시 표시' : '명령 예시 가리기'}</button>
       <details><summary>개인 최고 단계 · {status.credit === 'independent' ? '독립 확인 통과' : status.credit ? '연습 성공' : '아직 없음'}</summary>
-        <p>이 브라우저에서만 최고 단계가 복원됩니다. 나가면 입력과 판은 사라집니다. 기존 배움터 초기화·내보내기와 별개이며 공식 성적이 아닙니다.</p>
+        <p>이 브라우저에서만 최고 단계가 복원됩니다. 나가면 입력과 판은 사라집니다. 배움터의 ‘모두 초기화’로 함께 지우고, 내보내기에도 들어갑니다. 공식 성적이 아닙니다.</p>
         <button className="btn sm" onClick={() => {
           if (!confirm('이 단원 최고 단계만 지울까요? 풀이 열람 표시는 유지합니다.')) return;
           try { localStorage.removeItem(studyKey(id)); setStatus({ credit: null, error: '' }); restart(n => n + 1); }

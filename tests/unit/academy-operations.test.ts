@@ -80,3 +80,40 @@ it('B5 rejects broad permissions, absent isolation, wide ports and only one enab
   const c = exercise('cordon', 1);
   expect(restored(c, wait(cmd(c.bench, 'k uncordon worker-1')).w)).toBe(false);
 });
+
+const scopeOf = (lab: Exercise, b: Bench) => Object.fromEntries(lab.inspect(b.w).rows)['변경 범위'];
+it.each(['ingress', 'gateway'] as const)('B5 %s accepts the right repair after a Pod was made to look around, kept or removed', id => {
+  for (const seed of [2, 7, 1234]) {
+    const lab = exercise(id, seed), look = cmd(lab.bench, 'kubectl run t --image=busybox:1.37 --restart=Never -- sleep 5');
+    expect(look.log.at(-1)?.text).toMatch(/created/);
+    const kept = wait(lab.fix.reduce(cmd, look));
+    expect(scopeOf(lab, kept)).toBe('허용 범위 안');
+    expect(restored(lab, kept.w)).toBe(true);
+    const gone = wait(lab.fix.reduce(cmd, wait(cmd(look, 'kubectl delete pod t'))));
+    expect(gone.log.some(l => /deleted/.test(l.text))).toBe(true);
+    expect(restored(lab, gone.w)).toBe(true);
+  }
+});
+it.each(['ingress', 'gateway'] as const)('B5 %s still refuses a way around the route and says why in the table', id => {
+  const lab = exercise(id, 2), fixed = fix(lab), pod = list(lab.bench.w, 'pods', lab.ns)[0].metadata.name;
+  expect(scopeOf(lab, lab.bench)).toBe('허용 범위 안');
+  for (const [line, why] of [
+    [`kubectl patch svc gallery --type=json -p '[{"op":"replace","path":"/spec/ports/0/port","value":8080}]'`, /Service gallery/],
+    ['kubectl scale deploy gallery --replicas=2', /Deployment gallery/],
+    ['kubectl delete pod ' + pod, new RegExp('Pod ' + pod)],
+    ['kubectl expose deploy gallery --name=other --port=8080', /Service other/],
+    ['kubectl run t --image=registry.kac.local/shop-web:1.1 --labels=app=gallery', /들어간 Pod t/],
+  ] as const) for (const start of [fixed, lab.bench]) {
+    const b = wait(cmd(start, line));
+    expect(b.log.find(l => /patched|scaled|deleted|exposed|created/.test(l.text)), line).toBeTruthy();
+    expect(scopeOf(lab, b), line).toMatch(why);
+    expect(scopeOf(lab, b), line).toMatch(/다시 시작하세요/);
+    expect(restored(lab, b.w), line).toBe(false);
+  }
+});
+it.each(['cordon', 'dns', 'netpol'] as const)('B5 %s names a change outside the task too', id => {
+  const lab = exercise(id, 2), b = wait(cmd(fix(lab), 'kubectl create configmap extra --from-literal=a=b'));
+  expect(scopeOf(lab, fix(lab))).toBe('허용 범위 안');
+  expect(scopeOf(lab, b)).toMatch(/ConfigMap extra/);
+  expect(restored(lab, b.w)).toBe(false);
+});

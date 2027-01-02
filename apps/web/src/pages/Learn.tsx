@@ -4,7 +4,8 @@ import { SIMPLIFICATIONS } from '../../../../packages/core/sim.ts';
 import { LESSONS, PATH, QUIZ, type Lesson, type Quiz } from '../../../../packages/core/lessons.ts';
 import { blockers } from '../../../../packages/core/blockers.ts';
 import { ENGINES } from '../../../../packages/core/engines.ts';
-import { savedIds, readDone, markDone, logEv, loadState, saveState, clearState, summary, exportAll, resetAll, readLog } from '../lib/progress.ts';
+import { savedIds, readDone, markDone, logEv, loadState, saveState, clearState, summary, exportAll, resetAll, readLog, courses } from '../lib/progress.ts';
+import { courseKeys } from '../lib/academy-record.ts';
 import { NetpolLabView, RbacLabView, StorageLabView } from '../components/Labs.tsx';
 import { FLOWS, type Flow } from '../lib/flows.ts';
 import { Bench, ToTerminal } from '../components/Bench.tsx';
@@ -77,18 +78,18 @@ function Hub() {
 const ENGINE_LABEL = { cluster: '클러스터 샌드박스', netpol: '정책 실험실', rbac: '권한 실험실', storage: '스토리지 실험실', kube: '터미널 연습장' } as const;
 
 function Record({ onChange }: { onChange: () => void }) {
-  const log = readLog(); const rows = LESSONS.map((l) => ({ l, s: summary(l.id) })).filter((x) => x.s.last);
+  const log = readLog(), course = courseKeys().length > 0, none = !log.length && !course; const rows = LESSONS.map((l) => ({ l, s: summary(l.id) })).filter((x) => x.s.last);
   // the mark in front tells spreadsheet programs that the text is UTF-8
   const save = (text: string, type: string, ext: string) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([ext === 'csv' ? '\ufeff' + text : text], { type })); a.download = `kac-learning-${new Date().toISOString().slice(0, 10)}.${ext}`; a.click(); URL.revokeObjectURL(a.href); };
   const download = () => save(JSON.stringify(exportAll(), null, 2), 'application/json', 'json');
-  const table = () => save([['레슨', '단계', '상태', '이해 확인', '마지막 활동'], ...LESSONS.map((l) => { const s = summary(l.id); return [l.title, PATH.find((c) => c.ids.includes(l.id))!.title, s.done ? '완료' : s.saved ? `${Math.min(s.saved.stepIdx, l.steps.length)}/${l.steps.length}` : '아직', s.quiz ?? '', s.last ? fmtTime(s.last) : '']; })].map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(',')).join('\r\n'), 'text/csv', 'csv');
+  const table = () => save([['레슨', '단계', '상태', '이해 확인', '마지막 활동'], ...LESSONS.map((l) => { const s = summary(l.id); return [l.title, PATH.find((c) => c.ids.includes(l.id))!.title, s.done ? '완료' : s.saved ? `${Math.min(s.saved.stepIdx, l.steps.length)}/${l.steps.length}` : '아직', s.quiz ?? '', s.last ? fmtTime(s.last) : '']; }), ...courses().map((c) => [c.title, '정규 수업', c.status || '아직', '', ''])].map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(',')).join('\r\n'), 'text/csv', 'csv');
   return (
     <section className="card" style={{ marginTop: 14 }} aria-label="학습 기록"><div className="card-h"><h3 className="row"><History size={16} />내 학습 기록</h3>
-      <div className="row"><button className="btn sm" onClick={download} disabled={!log.length}><Download />기록 내보내기 (JSON)</button><button className="btn sm" onClick={table} disabled={!log.length}><Download />표로 내보내기 (CSV)</button><button className="btn sm danger" disabled={!log.length} onClick={() => { if (confirm('이 브라우저에 저장된 학습 진행·기록·이어 하기 상태를 모두 지울까요?')) { resetAll(); onChange(); } }}>모두 초기화</button></div></div>
+      <div className="row"><button className="btn sm" onClick={download} disabled={none}><Download />기록 내보내기 (JSON)</button><button className="btn sm" onClick={table} disabled={none}><Download />표로 내보내기 (CSV)</button><button className="btn sm danger" disabled={none} onClick={() => { if (confirm('이 브라우저에 저장된 학습 기록을 모두 지울까요?\n\n지워지는 것\n· 실습 레슨, 고장 수리소, CKA 연습장의 진행·기록·이어 하기 상태\n· Cube 정규 수업 일곱 개의 최고 단계\n· 풀이를 열어 본 표시\n\n되돌릴 수 없습니다. 남기려면 먼저 내보내세요.')) { resetAll(); onChange(); } }}>모두 초기화</button></div></div>
       <div className="card-b">
         {rows.length ? <table className="t compact"><thead><tr><th>레슨</th><th>상태</th><th>이해 확인</th><th>마지막 활동</th></tr></thead><tbody>
           {rows.map(({ l, s }) => <tr key={l.id}><td><a href={`#/learn/${l.id}`}>{l.title}</a></td><td>{s.done ? <Health h="ok">완료 {s.completedAt ? fmtTime(s.completedAt) : ''}</Health> : s.saved ? <Health h="info">{Math.min(s.saved.stepIdx + 1, l.steps.length)}/{l.steps.length}단계 진행 중</Health> : <Health h="idle">시작함</Health>}</td><td className="mono small">{s.quiz ?? '—'}</td><td className="small">{s.last ? fmtTime(s.last) : '—'}</td></tr>)}
-        </tbody></table> : <div className="small muted">아직 기록이 없습니다. 레슨을 시작하면 진행 상태가 이 브라우저에 저장되어, 다음에 열 때 이어서 할 수 있습니다.</div>}
+        </tbody></table> : <div className="small muted">{course ? '실습 레슨의 기록은 아직 없습니다. Cube 정규 수업의 기록은 맨 위 카드에 보입니다.' : '아직 기록이 없습니다.'} 레슨을 시작하면 진행 상태가 이 브라우저에 저장되어, 다음에 열 때 이어서 할 수 있습니다.</div>}
         <div className="small muted" style={{ marginTop: 6 }}>기록은 이 브라우저(localStorage)에만 저장되며 서버나 클러스터로 보내지 않습니다.</div>
       </div>
     </section>
