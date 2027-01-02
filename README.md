@@ -4,7 +4,7 @@
 
 [⬇️ v0.9.0 받기](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/tag/v0.9.0) · [🚀 설치하고 열기](#-설치하고-열기) · [🧭 로드맵](PROJECT_STATUS.md#로드맵) · [📓 개발 기록](docs/DEVELOPMENT_LOG.md) · [English](README.en.md)
 
-<p align="center"><img src="docs/screenshots/learn-hub.png" width="760" alt="KAC v0.9.0의 배움터 화면. 위에는 정규 수업 카드 일곱 개, 아래에는 일곱 장으로 나뉜 레슨이 있다"></p>
+<p align="center"><img src="docs/screenshots/learn-hub.png" width="640" alt="KAC v0.9.0의 배움터 화면. 위에는 정규 수업 카드 일곱 개, 아래에는 일곱 장으로 나뉜 레슨이 있다"></p>
 
 <p align="center"><sub>v0.9.0의 배움터 화면입니다. 왼쪽 메뉴의 첫 번째 아이콘을 누르면 나옵니다.</sub></p>
 
@@ -34,7 +34,7 @@ npm run sample  # 샘플 데이터로 켜기
 접속 주소 (토큰 포함): http://127.0.0.1:8003/auth?token=여기에-긴-글자가-나옵니다
 ```
 
-**3. 클러스터 지도가 보이면 성공입니다.** **3분 길잡이**를 따라간 뒤, 왼쪽 첫 번째 아이콘(배움터)에서 정규 수업 1번 **“삭제한 Pod가 다시 생기는 이유는 무엇일까?”**를 열어 보세요. 끌 때는 터미널에서 `Ctrl+C`를 누릅니다.
+**3. 클러스터 지도가 보이면 성공입니다.** **3분 길잡이**를 따라간 뒤, 왼쪽 첫 번째 아이콘(배움터)에서 정규 수업 1번 “삭제한 Pod가 다시 생기는 이유는 무엇일까?”를 열어 보세요. 끌 때는 터미널에서 `Ctrl+C`를 누릅니다.
 
 > v0.9.0은 Ubuntu 22.04, Node.js 26.15, Chromium에서 확인했습니다. Windows, macOS, Firefox, Safari에서 확인한 기록은 아직 없습니다.
 

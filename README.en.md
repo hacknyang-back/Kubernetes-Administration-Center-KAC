@@ -4,7 +4,7 @@
 
 [⬇️ Get v0.9.0](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/tag/v0.9.0) · [🚀 Install and open](#-install-and-open) · [🧭 Roadmap (Korean)](PROJECT_STATUS.md#로드맵) · [📓 Development log (Korean)](docs/DEVELOPMENT_LOG.md) · [한국어](README.md)
 
-<p align="center"><img src="docs/screenshots/learn-hub.png" width="760" alt="The learning page of KAC v0.9.0: seven cards of the regular course at the top, and lessons in seven chapters below"></p>
+<p align="center"><img src="docs/screenshots/learn-hub.png" width="640" alt="The learning page of KAC v0.9.0: seven cards of the regular course at the top, and lessons in seven chapters below"></p>
 
 <p align="center"><sub>The learning page in v0.9.0. Open it with the first icon in the left menu.</sub></p>
 
