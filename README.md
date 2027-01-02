@@ -1,78 +1,87 @@
-# HackNyang KAC · Cube · 큐브
+# HackNyang KAC · Cube(큐브)
 
-**연습 클러스터에서 Kubernetes 장애를 진단하고 답을 검증합니다.**
+**쿠버네티스를 처음 배우는 사람이, 브라우저 안의 연습용 클러스터를 망가뜨리고 고치며 배우는 프로그램입니다.**
 
-[다운로드 v0.9.0](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/tag/v0.9.0)　·　Node.js ≥22.18 · Web　·　[English](README.en.md)
+[⬇️ v0.9.0 받기](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/tag/v0.9.0) · [🚀 설치하고 열기](#-설치하고-열기) · [🧭 로드맵](PROJECT_STATUS.md#로드맵) · [📓 개발 기록](docs/DEVELOPMENT_LOG.md) · [English](README.en.md)
 
-**빠른 시작**　압축을 풀고 npm ci, npm run build, npm run sample 순서로 시작합니다.
+<p align="center"><img src="docs/screenshots/learn-hub.png" width="760" alt="KAC v0.9.0의 배움터 화면. 위에는 정규 수업 카드 일곱 개, 아래에는 일곱 장으로 나뉜 레슨이 있다"></p>
 
-샘플에서 Pod 상태와 서비스 경로를 따라가며 예상한 최종 상태와 채점 결과를 비교하세요.
+<p align="center"><sub>v0.9.0의 배움터 화면입니다. 왼쪽 메뉴의 첫 번째 아이콘을 누르면 나옵니다.</sub></p>
 
-<p align="center"><img src="docs/screenshots/learn-hub.png" width="620" alt="HackNyang KAC · Cube · 큐브 — 연습 클러스터에서 Kubernetes 장애를 진단하고 답을 검증합니다."></p>
+쿠버네티스는 여러 컴퓨터에 앱을 나눠 띄우고, 하나가 죽으면 다시 살려 주는 프로그램입니다. KAC에서는 **진짜 클러스터 없이** 그 일을 눈으로 보고 직접 해 봅니다. 고양이 **큐브**가 옆에서 안내합니다.
+
+> **아직 확인하지 않은 것:** 배우는 화면은 바로 쓸 수 있습니다. 진짜 클러스터에 연결하는 **관리 화면**은 샘플 데이터로만 확인했습니다. [자세히](#-검증-범위)
+
+## 🚀 설치하고 열기
+
+Git, 웹 브라우저, [Node.js](https://nodejs.org) **22.18 이상**(npm이 함께 깔립니다)만 있으면 됩니다. 클러스터, kubectl, AI 도구는 필요 없습니다. `node -v`로 버전을 확인하고, 없거나 낮으면 LTS를 받으세요.
+
+**1. 터미널에 한 줄씩 넣습니다.**
+
+```bash
+git clone --branch v0.9.0 https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC.git
+cd Kubernetes-Administration-Center-KAC
+npm ci          # 필요한 라이브러리 설치
+npm run build   # 웹 화면 만들기
+npm run sample  # 샘플 데이터로 켜기
+```
+
+`detached HEAD`라는 안내가 나와도 괜찮습니다. 0.9.0 그대로를 받았다는 뜻입니다.
+
+**2. 터미널에 나온 주소를 통째로 복사해 같은 컴퓨터의 브라우저에 붙여 넣습니다.** 터미널은 켜 둡니다.
+
+```text
+접속 주소 (토큰 포함): http://127.0.0.1:8003/auth?token=여기에-긴-글자가-나옵니다
+```
+
+**3. 클러스터 지도가 보이면 성공입니다.** **3분 길잡이**를 따라간 뒤, 왼쪽 첫 번째 아이콘(배움터)에서 정규 수업 1번 **“삭제한 Pod가 다시 생기는 이유는 무엇일까?”**를 열어 보세요. 끌 때는 터미널에서 `Ctrl+C`를 누릅니다.
+
+> v0.9.0은 Ubuntu 22.04, Node.js 26.15, Chromium에서 확인했습니다. Windows, macOS, Firefox, Safari에서 확인한 기록은 아직 없습니다.
 
 <details>
-<summary><strong>설치 파일과 SHA-256</strong></summary>
+<summary>💡 자주 막히는 곳</summary>
 
-#### [v0.9.0](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/tag/v0.9.0) · 2027-01-02 UTC
-
-- [kac-v0.9.0-source.tar.gz](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/download/v0.9.0/kac-v0.9.0-source.tar.gz)  
-  SHA-256: 아래 `SHA256SUMS` 파일에 있습니다.
-
-[kac-v0.9.0-files.sha256](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/download/v0.9.0/kac-v0.9.0-files.sha256) · [SHA256SUMS](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/download/v0.9.0/SHA256SUMS)
-
-실행 전 받은 파일의 SHA-256을 위 값과 대조하세요.
+- **8003 포트를 이미 사용 중이에요** → `KAC_PORT=8014 npm run sample`처럼 다른 포트로 실행하세요. (Linux와 macOS의 셸에서 쓰는 방법입니다)
+- **"접속 토큰이 필요합니다"가 떠요** → 주소창에 `127.0.0.1:8003`만 입력하면 안 됩니다. 터미널에 나온 토큰 포함 주소 전체를 여세요. 접속 주소는 **켤 때마다 새로** 만들어지고 예전 로그인과 예전 주소는 끝나므로, 다시 켰으면 새로 나온 주소를 여세요. `localhost`로 열어도 `127.0.0.1`로 옮겨집니다.
+- **다른 주소에서 듣게 하고 싶어요** → `KAC_HOST=::1 npm start`처럼 지정하고 터미널에 나온 주소를 여세요. 루프백이 아닌 주소(`192.168.…`, `0.0.0.0`)를 쓰면 같은 네트워크의 다른 사람도 KAC에 닿고, 암호화되지 않은 HTTP로 토큰이 오갑니다.
+- **종료하려면?** → 터미널에서 `Ctrl+C`를 누르세요.
 
 </details>
 
 <details>
-<summary><strong>검증 결과와 한계 · 개발 기록</strong></summary>
+<summary>📦 Git 없이 압축 파일로 받기 · SHA-256 확인</summary>
 
-Kubernetes 1.38 대조에서 명령 성공 판정 차이는 20→0, 최종 상태 차이는 72→5였습니다. 화면 속도 개선은 확인되지 않았습니다.
+[v0.9.0 릴리스](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/tag/v0.9.0)(2027-01-03)에는 파일이 세 개 있습니다.
 
-[설치·사용](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/blob/6cb8c175eddbce3bf2fbdc2ac0000035ecde9769/README.md) · [검증](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/blob/6cb8c175eddbce3bf2fbdc2ac0000035ecde9769/docs/VERIFICATION.md) · [개발 기록](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/blob/6cb8c175eddbce3bf2fbdc2ac0000035ecde9769/CHANGELOG.md) · [계획·남은 검증](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/blob/6cb8c175eddbce3bf2fbdc2ac0000035ecde9769/docs/TO_VERIFY.md)
+| 파일 | 무엇인가요? | SHA-256 |
+| --- | --- | --- |
+| [kac-v0.9.0-source.tar.gz](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/download/v0.9.0/kac-v0.9.0-source.tar.gz) | 프로그램 소스 | `fce7aeb2e98a28c8fca289dcfc47ac3dec167adca46c2209c326ea4317714dcd` |
+| [kac-v0.9.0-files.sha256](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/download/v0.9.0/kac-v0.9.0-files.sha256) | 압축 안에 든 파일마다의 SHA-256 | `eb9be7cbafecfec36ad67d93e9f5e0458670380c2f3851288141797482d25214` |
+| [SHA256SUMS](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/download/v0.9.0/SHA256SUMS) | 위 두 파일의 SHA-256 | |
+
+소스와 `SHA256SUMS`를 같은 폴더에 받은 뒤 확인하고 풉니다(Linux 명령). `OK`가 나와야 합니다.
+
+```bash
+sha256sum -c --ignore-missing SHA256SUMS
+tar xzf kac-v0.9.0-source.tar.gz
+cd kac-v0.9.0
+```
+
+그다음은 위의 `npm ci`부터 같습니다. SHA-256은 파일이 깨지거나 바뀌지 않았는지 보는 값이며 서명이 아닙니다.
 
 </details>
 
----
+## 🆕 0.9.0에서 좋아진 점
 
-> **상세 사용법과 개발 기록**
+- **차례로 배우는 정규 수업 일곱 개**가 생겼습니다. Pod부터 종합 프로젝트까지, 먼저 짐작하고 고친 뒤 다시 재어 봅니다.
+- **틀리면 까닭을 알려 줍니다.** 운영과 권한 수업에서는 어느 값이 다른지 표에 나옵니다. 확인하려고 Pod를 하나 더 만들어도 맞는 답은 통과합니다.
+- **막히면 “처음부터”를 안내합니다.** 첫 수업과 종합 프로젝트에서 더 나아갈 수 없게 되면 무엇이 바뀌었는지 말해 줍니다.
+- **모두 초기화**가 정규 수업 기록까지 지웁니다. 학원 PC를 여럿이 써도 다음 학생이 처음부터 시작합니다.
+- 약점이 알려진 라이브러리 두 개(`ws`, `minimatch`)를 고친 판으로 올렸습니다.
 
-<div align="center">
-
-![HackNyang KAC와 고양이 Cube](docs/images/kac.svg)
-
-# HackNyang KAC · 쿠버네티스 관리센터
-
-**“이 Service로 보낸 요청은 어느 Pod에 도착할까?”**<br>
-살아 있는 클러스터 지도에서 답을 보고, 레슨에서 직접 바꿔 보고,<br>
-망가진 클러스터를 고치고, CKA처럼 시간을 재며 풀어 봅니다. 고양이 **Cube**가 함께합니다.
-
-![mode](https://img.shields.io/badge/mode-샘플%20데이터-7B45E6)
-![lessons](https://img.shields.io/badge/레슨-32개-6B35D6)
-![course](https://img.shields.io/badge/정규%20수업-7개-6B35D6)
-![repair](https://img.shields.io/badge/고장%20수리소-사건%2020개-6B35D6)
-![cka](https://img.shields.io/badge/CKA%20연습장-문제%2022개-6B35D6)
-![node](https://img.shields.io/badge/Node.js-%E2%89%A522.18-5FA04E)
-![practice](https://img.shields.io/badge/연습용%20클러스터-kind%20v1.38과%20대조-5FA04E)
-![cluster](https://img.shields.io/badge/관리%20화면%20실클러스터%20검증-예정-lightgrey)
-
-[빠르게 시작하기](#-빠르게-시작하기) · [배움터](#-배움터) · [고장 수리소](#-고장-수리소) · [CKA 연습장](#-cka-연습장) · [클러스터 지도](#️-클러스터-지도와-요청-따라가기) · [관리 화면](#-샘플-데이터로-보는-관리-화면) · [검증 범위](#-검증-범위)
-
-</div>
-
-쿠버네티스는 여러 컴퓨터에 앱을 나눠 띄우고, 하나가 죽으면 다시 살려 주는 프로그램입니다. KAC는 그 안에서 무슨 일이 일어나는지 **보고 만지며 배우는 도구**입니다. 쿠버네티스를 처음 배우는 학생과 가르치는 사람을 위해 만들었습니다. 클러스터가 없어도 됩니다.
-
-> [!IMPORTANT]
-> **배우는 곳은 진짜 쿠버네티스와 견주었고, 관리 화면은 아직입니다.**
-> - **연습용 클러스터**(터미널 레슨, 고장 수리소, CKA 연습장): 같은 질문 330개를 [kind](https://kind.sigs.k8s.io)로 띄운 Kubernetes v1.38.0에 넣어 견주고 다른 것을 고쳤습니다. 일부러 단순하게 둔 것은 화면에 적혀 있습니다. [어떻게 견주었나](docs/REAL_CLUSTER.md)
-> - **관리 화면을 진짜 클러스터에 연결하는 것**은 아직 확인하지 않았습니다. 이 README의 화면은 모두 샘플 모드(KAC에 들어 있는 가짜 API 서버)나 연습용 클러스터입니다. 1.0에서 확인합니다.
-> - kind는 진짜 쿠버네티스지만, **회사의 운영 클러스터나 클라우드는 아닙니다.**
-
----
+레슨, 고장 수리소, CKA 연습장과 하던 진행은 그대로입니다. [바뀐 점 모두 보기](CHANGELOG.md)
 
 ## ✨ 한눈에 보기
-
-![노드, Pod, Service가 한눈에 보이는 첫 화면의 클러스터 지도](docs/screenshots/map.png)
 
 | | 무엇을 할 수 있나요? |
 | --- | --- |
@@ -85,55 +94,40 @@ Kubernetes 1.38 대조에서 명령 성공 판정 차이는 20→0, 최종 상�
 
 > 처음이라면 이 순서를 권합니다: 첫 화면의 **3분 길잡이** → 정규 수업의 첫 수업(Pod와 소유 관계) → 배움터 1장 → 고장 수리소의 쉬운 사건.
 
----
+> [!IMPORTANT]
+> **배우는 곳은 진짜 쿠버네티스와 견주었고, 관리 화면은 아직입니다.**
+> - **연습용 클러스터**(터미널 레슨, 고장 수리소, CKA 연습장): 같은 질문 330개를 [kind](https://kind.sigs.k8s.io)로 띄운 Kubernetes v1.38.0에 넣어 견주고 다른 것을 고쳤습니다. 일부러 단순하게 둔 것은 화면에 적혀 있습니다. [어떻게 견주었나](docs/REAL_CLUSTER.md)
+> - **관리 화면을 진짜 클러스터에 연결하는 것**은 아직 확인하지 않았습니다. 이 README의 화면은 모두 샘플 모드(KAC에 들어 있는 가짜 API 서버)나 연습용 클러스터입니다. 1.0에서 확인합니다.
+> - kind는 진짜 쿠버네티스지만, **회사의 운영 클러스터나 클라우드는 아닙니다.**
 
-## 🚀 빠르게 시작하기
-
-> 샘플 모드에는 **Kubernetes 클러스터, kubectl, AI 도구가 필요 없습니다.** Git, Node.js, 웹 브라우저만 있으면 됩니다.
-
-**1. 준비물** — Git, Node.js **22.18 이상**과 npm. `node -v`로 확인하고, 없거나 낮으면 [nodejs.org](https://nodejs.org)에서 LTS를 받으세요. (Node.js 26.15 · npm 11에서 확인)
-
-**2. 설치하고 실행하기**
-
-```bash
-git clone https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC.git
-cd Kubernetes-Administration-Center-KAC
-npm ci          # 의존성 설치
-npm run build   # 웹 화면 빌드
-npm run sample  # 샘플 모드 실행
-```
-
-터미널에 이런 줄이 나옵니다. 이 터미널은 **켜 둔 채로** 두세요.
-
-```text
-접속 주소 (토큰 포함): http://127.0.0.1:8003/auth?token=여기에-긴-글자가-나옵니다
-```
-
-**3. 브라우저로 열기** — 그 **주소 전체**를 같은 컴퓨터의 브라우저에 붙여 넣으세요. 기본 포트는 `8003`입니다.
-
-**4. 둘러보기** — 클러스터 지도가 보이면 성공! **3분 길잡이**를 따라간 뒤 **배움터**(왼쪽 맨 위 아이콘)에서 첫 레슨을 시작해 보세요.
-
-<details>
-<summary>💡 자주 막히는 곳</summary>
-
-- **8003 포트를 이미 사용 중이에요** → `KAC_PORT=8014 npm run sample`처럼 다른 포트로 실행하세요.
-- **"접속 토큰이 필요합니다"가 떠요** → 주소창에 `127.0.0.1:8003`만 입력하면 안 됩니다. 터미널에 나온 토큰 포함 주소 전체를 여세요. 접속 주소는 **켤 때마다 새로** 만들어지고 예전 로그인과 예전 주소는 끝나므로, 다시 켰으면 새로 나온 주소를 여세요. `localhost`로 열어도 `127.0.0.1`로 옮겨집니다.
-- **다른 주소에서 듣게 하고 싶어요** → `KAC_HOST=::1 npm start`처럼 지정하고 터미널에 나온 주소를 여세요. 루프백이 아닌 주소(`192.168.…`, `0.0.0.0`)를 쓰면 같은 네트워크의 다른 사람도 KAC에 닿고, 암호화되지 않은 HTTP로 토큰이 오갑니다.
-- **종료하려면?** → 터미널에서 `Ctrl+C`를 누르세요.
-
-</details>
+학생과 함께 하는 수업도 아직 해 보지 않았습니다. 무엇을 확인했는지는 [검증 범위](#-검증-범위)에, 남은 일은 [로드맵](PROJECT_STATUS.md#로드맵)에 있습니다.
 
 ---
 
-## 🔐 이미 쓰고 있다면: 업데이트
+<div align="center">
 
-- **0.9.0으로 업데이트하고, 화면을 다시 빌드한 뒤 새 접속 주소로 로그인하세요.** 0.8.0에서 온다면 정규 수업이 더해질 뿐이고 하던 진행은 그대로입니다. 0.7.1에서 온다면 0.8.0에서 고친 바꾸기의 약점 4개도 함께 받습니다. 0.7.0이나 그 전에서 온다면 0.7.1에서 고친 14개도 함께 받습니다. 접속 주소는 이제 **켤 때마다 바뀝니다.** 예전 주소를 즐겨찾기했거나 스크립트에 토큰을 적어 두었다면 고쳐야 합니다. [올린 뒤에 할 일](CHANGELOG.md#이-버전으로-올린-뒤에-할-일)
-- 0.1.0 때 `deploy/rbac/kac-readonly.yaml`을 클러스터에 적용했다면 **다시 적용하고 토큰을 새로 발급하세요.** 그 계정은 읽기 전용이 아니었습니다. [v0.2.0에서 할 일](CHANGELOG.md#업데이트-뒤에-할-일-2)
-- 무엇이 문제였고 어떻게 고쳤는지는 [보안 점검 기록](docs/SECURITY_LESSONS.md)에 있습니다.
+![HackNyang KAC와 고양이 Cube](docs/images/kac.svg)
 
----
+**“이 Service로 보낸 요청은 어느 Pod에 도착할까?”**
+
+![mode](https://img.shields.io/badge/mode-샘플%20데이터-7B45E6)
+![lessons](https://img.shields.io/badge/레슨-32개-6B35D6)
+![course](https://img.shields.io/badge/정규%20수업-7개-6B35D6)
+![repair](https://img.shields.io/badge/고장%20수리소-사건%2020개-6B35D6)
+![cka](https://img.shields.io/badge/CKA%20연습장-문제%2022개-6B35D6)
+![node](https://img.shields.io/badge/Node.js-%E2%89%A522.18-5FA04E)
+![practice](https://img.shields.io/badge/연습용%20클러스터-kind%20v1.38과%20대조-5FA04E)
+![cluster](https://img.shields.io/badge/관리%20화면%20실클러스터%20검증-예정-lightgrey)
+
+[지도](#️-클러스터-지도와-요청-따라가기) · [배움터](#-배움터) · [고장 수리소](#-고장-수리소) · [CKA 연습장](#-cka-연습장) · [실험실](#-세-가지-실험실) · [관리 화면](#-샘플-데이터로-보는-관리-화면) · [검증 범위](#-검증-범위) · [업데이트](#-이미-쓰고-있다면-업데이트)
+
+</div>
 
 ## 🗺️ 클러스터 지도와 요청 따라가기
+
+![노드, Pod, Service가 한눈에 보이는 첫 화면의 클러스터 지도](docs/screenshots/map.png)
+
+KAC를 켜면 처음 나오는 화면입니다. 오른쪽에는 진단이 찾은 문제가 나옵니다.
 
 ![샘플 db-0에서 web Service까지의 경로와 각 단계의 판정 근거](docs/screenshots/topology-trace.png)
 
@@ -152,8 +146,6 @@ npm run sample  # 샘플 모드 실행
 
 ## 🐱 배움터
 
-![장마다 레슨 카드가 놓인 배움터](docs/screenshots/learn-hub.png)
-
 ### Cube 정규 수업 · 처음 배우는 순서
 
 배움터 맨 위에 있는 수업 일곱 개입니다. 0.9.0에서 들어왔습니다. 모두 **브라우저 안의 연습용 클러스터**에서 돕니다.
@@ -162,7 +154,7 @@ npm run sample  # 샘플 모드 실행
 | --- | --- | --- |
 | 1 | Pod와 소유 관계 | 삭제한 Pod가 다시 생기는 이유는 무엇일까? |
 | 2 | Service 첫 진단 | Pod가 Running인데 왜 Service로 접속할 수 없을까? |
-| 3 | Service 경로와 재평가 | 같은 연결 거절이라도 막힌 곳이 다를까? |
+| 3 | Service 경로와 재평가 | 같은 연결 거절이라도 막힌 곳이 다를까요? |
 | 4 | 배포와 복구 | 요청은 성공하는데 새 배포가 왜 멈췄을까? |
 | 5 | 자원과 저장소 | Pod에 필요한 자원과 남겨야 할 데이터는 무엇일까? |
 | 6 | 운영과 권한 | 누가 어디까지 접근할 수 있어야 할까? |
@@ -270,13 +262,13 @@ KAC_KUBECONFIG="$HOME/.kube/kac-config" npm start
 
 | 구분 | 상태 |
 | --- | --- |
-| 단위·API 테스트 | ✅ **816개** 통과 (v0.9.0) |
+| 단위·API 테스트 | ✅ **816개** 통과, 1개 건너뜀 (v0.9.0) |
 | 샘플 모드 화면 검사 | ✅ **88개** 통과 (v0.9.0, Chromium, 디자인 네 가지) |
 | 모의 API 서버 동선 검사 | ✅ **78개** 통과 (v0.9.0, Chromium, 디자인 네 가지) |
 | 샘플 모드 로그인 검사 | ✅ **6개** 통과 (v0.9.0, Chromium) |
-| 정규 수업 화면 검사 | ✅ 일곱 수업, 기록과 초기화, 관찰지 인쇄 통과 (v0.9.0, Chromium). 학생과 하는 수업은 **NOT RUN** |
+| 정규 수업 화면 검사 | ✅ 일곱 수업, 기록과 초기화, 관찰지의 A4 인쇄 모양 통과 (v0.9.0, Chromium). 학생과 하는 수업, 종이에 인쇄하기는 **NOT RUN** |
 | 장애를 섞은 무작위 이야기 | ✅ **21,405개**에서 [규칙](docs/RULES.md)을 깬 것 0개 (v0.8.0) |
-| 연습용 클러스터와 kind v1.38.0 | ✅ 질문 **330개**. 상태가 다른 것 5개는 모두 화면에 적은 차이 |
+| 연습용 클러스터와 kind v1.38.0 | ✅ 질문 **330개**. 상태가 다른 것은 72개에서 **5개**(모두 화면에 적은 차이)로, 성공·실패가 다른 것은 20개에서 **0개**로 줄었음 (v0.8.0) |
 | 레슨·사건·CKA 풀이를 kind에서 | 🔶 레슨 20/20, 사건 20/20, CKA 21/21. 단추 레슨 12개와 업그레이드 문제는 **NOT RUN** |
 | 진단을 kind의 고장으로 채점 | ✅ 원인 66개 가운데 66개, 없는 고장을 말한 것 0개 |
 | 실제 API Server의 인증·인가 | ⏳ 실클러스터 검증 예정 |
@@ -286,7 +278,37 @@ KAC_KUBECONFIG="$HOME/.kube/kac-config" npm start
 
 표의 마지막 네 줄은 KAC의 **관리 화면**을 진짜 클러스터에 연결해야 볼 수 있는 것이라 아직입니다. 1.0에서 합니다. kind에서 견준 것의 자세한 표는 [진짜 쿠버네티스와 견주기](docs/REAL_CLUSTER.md)에 있습니다.
 
-자세한 내용은 [기능별 검증 기록](docs/VERIFICATION.md)과 [설계 결정 기록(ADR)](docs/adr/)을 참고하세요. 아직 확인하지 않은 것은 [직접 확인할 항목](docs/TO_VERIFY.md), 바뀐 점은 [CHANGELOG](CHANGELOG.md), 약점을 어떻게 찾고 고쳤는지는 [보안 점검 기록](docs/SECURITY_LESSONS.md), 무엇을 왜 만들었고 무엇이 잘못됐는지는 [개발 기록](docs/DEVELOPMENT_LOG.md), 지금 상태와 남은 일은 [PROJECT_STATUS](PROJECT_STATUS.md)에 있습니다.
+0.9.0의 화면·동선 검사는 라이브러리를 고친 판으로 올리기 전에 돌렸습니다. 올린 뒤에는 단위·API 테스트 전체, 기본 디자인의 동선, 로그인 검사를 다시 돌렸습니다. 0.8.0에서 화면이 뜨는 속도는 빨라졌다고 말할 만큼 달라지지 않았습니다. [기능별 검증 기록](docs/VERIFICATION.md)
+
+---
+
+## 🔐 이미 쓰고 있다면: 업데이트
+
+KAC를 끄고, 받은 폴더에서 아래를 실행한 뒤 다시 켭니다.
+
+```bash
+git fetch --tags && git checkout v0.9.0
+npm ci && npm run build
+```
+
+- **0.9.0으로 업데이트하고, 화면을 다시 빌드한 뒤 새 접속 주소로 로그인하세요.** 0.8.0에서 온다면 정규 수업이 더해지고 라이브러리 두 개가 고친 판으로 오릅니다. 하던 진행은 그대로입니다. 0.7.1에서 온다면 0.8.0에서 고친 바꾸기의 약점 4개도 함께 받습니다. 0.7.0이나 그 전에서 온다면 0.7.1에서 고친 14개도 함께 받습니다. 접속 주소는 이제 **켤 때마다 바뀝니다.** 예전 주소를 즐겨찾기했거나 스크립트에 토큰을 적어 두었다면 고쳐야 합니다. [올린 뒤에 할 일](CHANGELOG.md#이-버전으로-올린-뒤에-할-일)
+- 0.1.0 때 `deploy/rbac/kac-readonly.yaml`을 클러스터에 적용했다면 **다시 적용하고 토큰을 새로 발급하세요.** 그 계정은 읽기 전용이 아니었습니다. [v0.2.0에서 할 일](CHANGELOG.md#업데이트-뒤에-할-일-2)
+- 무엇이 문제였고 어떻게 고쳤는지는 [보안 점검 기록](docs/SECURITY_LESSONS.md)에 있습니다.
+
+---
+
+## 📚 더 읽을거리
+
+| 알고 싶은 것 | 문서 |
+| --- | --- |
+| 지금 상태와 앞으로 할 일 | [PROJECT_STATUS와 로드맵](PROJECT_STATUS.md#로드맵) |
+| 무엇을 왜 만들었고 무엇이 잘못됐나 | [개발 기록](docs/DEVELOPMENT_LOG.md) |
+| 버전마다 바뀐 점 | [CHANGELOG](CHANGELOG.md) |
+| 수업을 여는 법과 지도안 | [수업 시작 안내](docs/education/README.md) · [강사 지도안](docs/education/INSTRUCTOR_GUIDE.md) · [과정과 출처](docs/education/CURRICULUM.md) |
+| 무엇을 어떻게 시험했나 | [기능별 검증 기록](docs/VERIFICATION.md) · [진짜 쿠버네티스와 견주기](docs/REAL_CLUSTER.md) · [성능 기록](docs/PERFORMANCE.md) |
+| 아직 확인하지 않은 것 | [직접 확인할 항목](docs/TO_VERIFY.md) |
+| 약점을 어떻게 찾고 고쳤나 | [보안 점검 기록](docs/SECURITY_LESSONS.md) |
+| 왜 이렇게 설계했나 | [설계 결정 기록(ADR)](docs/adr/) |
 
 ---
 
@@ -298,7 +320,7 @@ KAC의 코드는 [Apache License 2.0](LICENSE)입니다. 함께 들어 있는 �
 
 <div align="center">
 
-<sub>스크린샷은 <code>npm run sample</code> 실행 화면(1440×900)을 촬영했습니다 · <a href="docs/screenshots/">docs/screenshots/</a></sub><br>
+<sub>스크린샷은 <code>npm run sample</code> 실행 화면(1440×900)입니다. 배움터 첫 화면은 v0.9.0, 나머지는 v0.7.1 때 찍었습니다 · <a href="docs/screenshots/">docs/screenshots/</a></sub><br>
 <sub>Kubernetes는 The Linux Foundation의 상표입니다.</sub>
 
 </div>
