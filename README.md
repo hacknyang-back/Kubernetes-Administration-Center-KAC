@@ -1,3 +1,42 @@
+# HackNyang KAC · Cube · 큐브
+
+**연습 클러스터에서 Kubernetes 장애를 진단하고 답을 검증합니다.**
+
+[다운로드 v0.8.0](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/tag/v0.8.0)　·　Node.js ≥22.18 · Web　·　[English](README.en.md)
+
+**빠른 시작**　압축을 풀고 npm ci, npm run build, npm run sample 순서로 시작합니다.
+
+샘플에서 Pod 상태와 서비스 경로를 따라가며 예상한 최종 상태와 채점 결과를 비교하세요.
+
+<p align="center"><img src="docs/screenshots/learn-hub.png" width="620" alt="HackNyang KAC · Cube · 큐브 — 연습 클러스터에서 Kubernetes 장애를 진단하고 답을 검증합니다."></p>
+
+<details>
+<summary><strong>설치 파일과 SHA-256</strong></summary>
+
+#### [v0.8.0](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/tag/v0.8.0) · 2026-12-27 UTC
+
+- [kac-v0.8.0-source.tar.gz](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/download/v0.8.0/kac-v0.8.0-source.tar.gz)  
+  SHA-256 `4aa366cf79d6a82afafff5947316e99ff2977708c5e1b87acd476bd0be770706`
+
+[kac-v0.8.0-files.sha256](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/download/v0.8.0/kac-v0.8.0-files.sha256) · [SHA256SUMS](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/download/v0.8.0/SHA256SUMS)
+
+실행 전 받은 파일의 SHA-256을 위 값과 대조하세요.
+
+</details>
+
+<details>
+<summary><strong>검증 결과와 한계 · 개발 기록</strong></summary>
+
+Kubernetes 1.38 대조에서 명령 성공 판정 차이는 20→0, 최종 상태 차이는 72→5였습니다. 화면 속도 개선은 확인되지 않았습니다.
+
+[설치·사용](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/blob/6cb8c175eddbce3bf2fbdc2ac0000035ecde9769/README.md) · [검증](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/blob/6cb8c175eddbce3bf2fbdc2ac0000035ecde9769/docs/VERIFICATION.md) · [개발 기록](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/blob/6cb8c175eddbce3bf2fbdc2ac0000035ecde9769/CHANGELOG.md) · [계획·남은 검증](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/blob/6cb8c175eddbce3bf2fbdc2ac0000035ecde9769/docs/TO_VERIFY.md)
+
+</details>
+
+---
+
+> **상세 사용법과 개발 기록**
+
 <div align="center">
 
 ![HackNyang KAC와 고양이 Cube](docs/images/kac.svg)
