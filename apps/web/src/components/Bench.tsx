@@ -29,7 +29,7 @@ export function Bench({ st, onAct, playing, onPlay, onTick, selected, onSelect, 
       {map && <label className="check"><input type="checkbox" checked={system} onChange={(e) => setSystem(e.target.checked)} />시스템 Pod 표시</label>}
     </div>
     {map && <><ClusterMap model={model} problems={problems} sel={selected} onSel={onSelect} label="연습용 클러스터 지도" wave={wave} /><MapLegend /></>}
-    <div className="bench-main"><Terminal st={st} onAct={onAct} chips={chips} />{st.edit ? <Editor key={st.edit.path} doc={st.edit} onAct={onAct} /> : <Side w={w} selected={selected} onAct={onAct} />}</div>
+    <div className="bench-main"><Terminal st={st} onAct={onAct} chips={chips} />{st.edit ? <Editor key={st.edit.path} doc={st.edit} onAct={onAct} /> : <Side map={map} w={w} selected={selected} onAct={onAct} />}</div>
   </div>;
 }
 
@@ -68,7 +68,7 @@ function Editor({ doc, onAct }: { doc: { path: string; text: string }; onAct: (a
 }
 
 const LOOKS: Record<'pod' | 'svc' | 'node', [string, string][]> = { pod: [['describe', '자세히'], ['logs', '로그'], ['yaml', 'YAML']], svc: [['describe', '자세히'], ['yaml', 'YAML']], node: [['describe', '자세히'], ['yaml', 'YAML']] };
-function Side({ w, selected, onAct }: { w: World; selected: string | null; onAct: (a: BenchAct) => void }) {
+function Side({ map, w, selected, onAct }: { map: boolean; w: World; selected: string | null; onAct: (a: BenchAct) => void }) {
   const [tab, setTab] = useState('describe'), kind = selected?.slice(0, selected.indexOf(':')) as keyof typeof LOOKS | undefined, [ns, name] = (() => { const id = selected?.slice(selected.indexOf(':') + 1) ?? ''; return id.includes('/') ? id.split('/') : ['', id]; })();
   const on = kind && LOOKS[kind].some(([t]) => t === tab) ? tab : 'describe', at = ns ? ` -n ${ns}` : '', cmd = !kind ? '' : on === 'logs' ? `kubectl logs ${name}${at} --all-containers --tail=60` : on === 'yaml' ? `kubectl get ${kind} ${name}${at} -o yaml` : `kubectl describe ${kind} ${name}${at}`;
   const said = useMemo(() => (cmd ? peek(w, cmd) : ''), [w, cmd]);
@@ -78,7 +78,7 @@ function Side({ w, selected, onAct }: { w: World; selected: string | null; onAct
     <div className="small muted">같은 내용을 보는 명령: <code>{cmd}</code></div><pre className="bench-out" tabIndex={0}>{said || '(출력 없음)'}</pre>
   </Card>;
   return <Card className="bench-side" title={<h3>파일과 살펴보기</h3>} actions={<button className="btn sm" onClick={() => { const n = window.prompt('새 파일 이름 (예: pod.yaml)')?.trim(); if (n) onAct({ type: 'open', path: `${HOME}/${n.replace(/^[~/]+/, '')}` }); }}><FilePlus2 />새 파일</button>}>
-    <p className="small">지도에서 Pod, Service, 노드를 누르면 여기에 자세한 내용이 나옵니다.</p>
+    {map && <p className="small">지도에서 Pod, Service, 노드를 누르면 여기에 자세한 내용이 나옵니다.</p>}
     {files.length > 0 ? <ul className="bench-files">{files.map((f) => <li key={f}><button className="btn sm" onClick={() => onAct({ type: 'open', path: f })}><FileText /><span className="mono">~/{f.slice(HOME.length + 1)}</span></button></li>)}</ul> : <p className="small muted">아직 파일이 없습니다. 새 파일을 만들어 YAML을 쓰고 <code>kubectl apply -f 이름</code>으로 적용할 수 있습니다.</p>}
   </Card>;
 }

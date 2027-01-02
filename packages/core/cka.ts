@@ -317,6 +317,14 @@ spec:
 // ── marking
 export const problemOf = (id: string) => PROBLEMS.find((p) => p.id === id);
 export type Mark = { share: number; rows: { text: string; ok: boolean; keep: boolean; seen: string }[] };
+/** Mark a copy after settling. The timed paper, practice room and course share this clock. */
+export const SETTLE = 20;
+export function judge(p: Problem, b: Bench): Mark {
+  const w = copy(b.w);
+  pass(w, SETTLE);
+  return mark(p, w);
+}
+
 /** What part of a problem is right. A thing that must stay whole earns nothing, but breaking it costs one step. */
 export function mark(p: Problem, w: World): Mark {
   const rows = p.checks.map((c) => { let ok = false; try { ok = !!c.ok(w); } catch { /* an object of an odd shape is not the wanted one */ } let seen = ''; if (!ok) try { seen = c.seen?.(w) ?? ''; } catch { /* nothing to say */ } return { text: c.text, ok, keep: !!c.keep, seen }; });

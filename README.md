@@ -2,7 +2,7 @@
 
 **연습 클러스터에서 Kubernetes 장애를 진단하고 답을 검증합니다.**
 
-[다운로드 v0.8.0](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/tag/v0.8.0)　·　Node.js ≥22.18 · Web　·　[English](README.en.md)
+[다운로드 v0.9.0](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/tag/v0.9.0)　·　Node.js ≥22.18 · Web　·　[English](README.en.md)
 
 **빠른 시작**　압축을 풀고 npm ci, npm run build, npm run sample 순서로 시작합니다.
 
@@ -13,12 +13,12 @@
 <details>
 <summary><strong>설치 파일과 SHA-256</strong></summary>
 
-#### [v0.8.0](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/tag/v0.8.0) · 2026-12-27 UTC
+#### [v0.9.0](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/tag/v0.9.0) · 2027-01-02 UTC
 
-- [kac-v0.8.0-source.tar.gz](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/download/v0.8.0/kac-v0.8.0-source.tar.gz)  
-  SHA-256 `4aa366cf79d6a82afafff5947316e99ff2977708c5e1b87acd476bd0be770706`
+- [kac-v0.9.0-source.tar.gz](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/download/v0.9.0/kac-v0.9.0-source.tar.gz)  
+  SHA-256: 아래 `SHA256SUMS` 파일에 있습니다.
 
-[kac-v0.8.0-files.sha256](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/download/v0.8.0/kac-v0.8.0-files.sha256) · [SHA256SUMS](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/download/v0.8.0/SHA256SUMS)
+[kac-v0.9.0-files.sha256](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/download/v0.9.0/kac-v0.9.0-files.sha256) · [SHA256SUMS](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/download/v0.9.0/SHA256SUMS)
 
 실행 전 받은 파일의 SHA-256을 위 값과 대조하세요.
 
@@ -49,6 +49,7 @@ Kubernetes 1.38 대조에서 명령 성공 판정 차이는 20→0, 최종 상�
 
 ![mode](https://img.shields.io/badge/mode-샘플%20데이터-7B45E6)
 ![lessons](https://img.shields.io/badge/레슨-32개-6B35D6)
+![course](https://img.shields.io/badge/정규%20수업-7개-6B35D6)
 ![repair](https://img.shields.io/badge/고장%20수리소-사건%2020개-6B35D6)
 ![cka](https://img.shields.io/badge/CKA%20연습장-문제%2022개-6B35D6)
 ![node](https://img.shields.io/badge/Node.js-%E2%89%A522.18-5FA04E)
@@ -76,12 +77,13 @@ Kubernetes 1.38 대조에서 명령 성공 판정 차이는 20→0, 최종 상�
 | | 무엇을 할 수 있나요? |
 | --- | --- |
 | 🗺️ **클러스터 지도** | 노드, Pod, Service를 실제 배치대로 보여 주는 첫 화면입니다. 바뀐 것은 그 자리에서 움직이고, 진단이 찾은 문제가 지도 위에 뜹니다. |
+| 🎒 **Cube 정규 수업** | **수업 7개.** Pod부터 종합 프로젝트까지 차례로 배웁니다. 짐작하고, 고치고, 다시 재고, 말로 설명합니다. |
 | 🐱 **배움터** | **레슨 32개.** Pod를 지우고, 노드를 고장 내고, 터미널에 `kubectl`을 직접 칩니다. 일곱 장을 차례로 따라가면 됩니다. |
 | 🔧 **고장 수리소** | **사건 20개.** 증상을 보고 원인을 찾아 고칩니다. 할 때마다 이름과 원인이 바뀝니다. |
 | 🎓 **CKA 연습장** | **문제 22개와 모의시험.** 클러스터의 상태로 채점하고 풀이와 약한 영역을 알려 줍니다. |
 | 🩺 **관리 화면** | 진단 센터, 네트워크, 관계도, 권한 조회, YAML 적용까지. 샘플 데이터로 바로 둘러볼 수 있습니다. |
 
-> 처음이라면 이 순서를 권합니다: 첫 화면의 **3분 길잡이** → 배움터 1장 → 고장 수리소의 쉬운 사건.
+> 처음이라면 이 순서를 권합니다: 첫 화면의 **3분 길잡이** → 정규 수업의 첫 수업(Pod와 소유 관계) → 배움터 1장 → 고장 수리소의 쉬운 사건.
 
 ---
 
@@ -125,7 +127,7 @@ npm run sample  # 샘플 모드 실행
 
 ## 🔐 이미 쓰고 있다면: 업데이트
 
-- **0.8.0으로 업데이트하고, 화면을 다시 빌드한 뒤 새 접속 주소로 로그인하세요.** 바꾸기의 약점 4개를 고쳤습니다. 0.7.0이나 그 전에서 온다면 0.7.1에서 고친 14개도 함께 받습니다. 접속 주소는 이제 **켤 때마다 바뀝니다.** 예전 주소를 즐겨찾기했거나 스크립트에 토큰을 적어 두었다면 고쳐야 합니다. [올린 뒤에 할 일](CHANGELOG.md#이-버전으로-올린-뒤에-할-일)
+- **0.9.0으로 업데이트하고, 화면을 다시 빌드한 뒤 새 접속 주소로 로그인하세요.** 0.8.0에서 온다면 정규 수업이 더해질 뿐이고 하던 진행은 그대로입니다. 0.7.1에서 온다면 0.8.0에서 고친 바꾸기의 약점 4개도 함께 받습니다. 0.7.0이나 그 전에서 온다면 0.7.1에서 고친 14개도 함께 받습니다. 접속 주소는 이제 **켤 때마다 바뀝니다.** 예전 주소를 즐겨찾기했거나 스크립트에 토큰을 적어 두었다면 고쳐야 합니다. [올린 뒤에 할 일](CHANGELOG.md#이-버전으로-올린-뒤에-할-일)
 - 0.1.0 때 `deploy/rbac/kac-readonly.yaml`을 클러스터에 적용했다면 **다시 적용하고 토큰을 새로 발급하세요.** 그 계정은 읽기 전용이 아니었습니다. [v0.2.0에서 할 일](CHANGELOG.md#업데이트-뒤에-할-일-2)
 - 무엇이 문제였고 어떻게 고쳤는지는 [보안 점검 기록](docs/SECURITY_LESSONS.md)에 있습니다.
 
@@ -151,6 +153,24 @@ npm run sample  # 샘플 모드 실행
 ## 🐱 배움터
 
 ![장마다 레슨 카드가 놓인 배움터](docs/screenshots/learn-hub.png)
+
+### Cube 정규 수업 · 처음 배우는 순서
+
+배움터 맨 위에 있는 수업 일곱 개입니다. 0.9.0에서 들어왔습니다. 모두 **브라우저 안의 연습용 클러스터**에서 돕니다.
+
+| | 수업 | 묻는 것 |
+| --- | --- | --- |
+| 1 | Pod와 소유 관계 | 삭제한 Pod가 다시 생기는 이유는 무엇일까? |
+| 2 | Service 첫 진단 | Pod가 Running인데 왜 Service로 접속할 수 없을까? |
+| 3 | Service 경로와 재평가 | 같은 연결 거절이라도 막힌 곳이 다를까? |
+| 4 | 배포와 복구 | 요청은 성공하는데 새 배포가 왜 멈췄을까? |
+| 5 | 자원과 저장소 | Pod에 필요한 자원과 남겨야 할 데이터는 무엇일까? |
+| 6 | 운영과 권한 | 누가 어디까지 접근할 수 있어야 할까? |
+| 7 | 종합 프로젝트 | 전시 카탈로그를 복구하고 기록을 지킬 수 있을까? |
+
+여럿이 쓰는 PC라면 수업이 끝난 뒤 배움터의 **모두 초기화**를 누르세요. 다음 학생이 처음부터 시작합니다. 강사는 [수업 시작 안내](docs/education/README.md)와 [지도안](docs/education/INSTRUCTOR_GUIDE.md)부터 보세요. 학생과 하는 수업은 아직 해 보지 않았습니다.
+
+### 레슨 32개
 
 레슨 32개가 일곱 장의 길로 이어집니다. 읽기만 하는 레슨은 없습니다. 정해진 명령을 쳤는지가 아니라 **클러스터가 그렇게 됐는지**를 보고 다음으로 넘어갑니다. 진행은 이 브라우저에만 저장되고 밖으로 나가지 않습니다.
 
@@ -250,10 +270,11 @@ KAC_KUBECONFIG="$HOME/.kube/kac-config" npm start
 
 | 구분 | 상태 |
 | --- | --- |
-| 단위·API 테스트 | ✅ **748개** 통과 (v0.8.0) |
-| 샘플 모드 화면 검사 | ✅ **88개** 통과 (v0.8.0, Chromium, 디자인 네 가지) |
-| 모의 API 서버 동선 검사 | ✅ **78개** 통과 (v0.8.0, Chromium, 디자인 네 가지) |
-| 샘플 모드 로그인 검사 | ✅ **6개** 통과 (v0.8.0, Chromium) |
+| 단위·API 테스트 | ✅ **816개** 통과 (v0.9.0) |
+| 샘플 모드 화면 검사 | ✅ **88개** 통과 (v0.9.0, Chromium, 디자인 네 가지) |
+| 모의 API 서버 동선 검사 | ✅ **78개** 통과 (v0.9.0, Chromium, 디자인 네 가지) |
+| 샘플 모드 로그인 검사 | ✅ **6개** 통과 (v0.9.0, Chromium) |
+| 정규 수업 화면 검사 | ✅ 일곱 수업, 기록과 초기화, 관찰지 인쇄 통과 (v0.9.0, Chromium). 학생과 하는 수업은 **NOT RUN** |
 | 장애를 섞은 무작위 이야기 | ✅ **21,405개**에서 [규칙](docs/RULES.md)을 깬 것 0개 (v0.8.0) |
 | 연습용 클러스터와 kind v1.38.0 | ✅ 질문 **330개**. 상태가 다른 것 5개는 모두 화면에 적은 차이 |
 | 레슨·사건·CKA 풀이를 kind에서 | 🔶 레슨 20/20, 사건 20/20, CKA 21/21. 단추 레슨 12개와 업그레이드 문제는 **NOT RUN** |

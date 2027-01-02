@@ -1,5 +1,8 @@
 // 학습 진행 저장 (이 브라우저의 localStorage). 서버나 클러스터로 보내지 않는다.
 // shortcut: per-browser only — move to the KAC server (data/) if several students share one KAC.
+import { forgetCourses } from './academy-record.ts';
+import { order, study, studyStatus } from './study.ts';
+
 const DONE = 'kac.learn.done';           // { [lessonId]: true } — 2차부터 쓰던 형식 유지
 const LOG = 'kac.learn.log';             // 학습 기록
 const SAVE = (id: string) => `kac.learn.save.v4.${id}`; // 레슨 상태 스냅샷 (엔진 상태 + 단계)
@@ -44,9 +47,12 @@ export const readSaved = <T,>(name: string, d: T): T => read<T>(`kac.learn.${nam
 export const writeSaved = (name: string, v: unknown) => write(`kac.learn.${name}`, v);
 /** Which exercises have a saved state. Reading the states themselves would parse megabytes. */
 export const savedIds = () => { try { return Object.keys(localStorage).filter((k) => k.startsWith(SAVE(''))).map((k) => k.slice(SAVE('').length)); } catch { return []; } };
+/** The regular course keeps only the best level of each lesson: no times and no quiz. */
+export const courses = () => order.map((id) => ({ id, title: study[id].label, status: studyStatus(id) }));
 export function exportAll() {
-  return { app: 'HackNyang KAC Cube 배움터', exportedAt: new Date().toISOString(), done: readDone(), best: readBest(), log: readLog(), inProgress: savedIds() };
+  return { app: 'HackNyang KAC Cube 배움터', exportedAt: new Date().toISOString(), done: readDone(), best: readBest(), courses: courses(), log: readLog(), inProgress: savedIds() };
 }
 export function resetAll() {
   for (const k of Object.keys(localStorage)) if (k.startsWith('kac.learn.')) localStorage.removeItem(k);
+  forgetCourses(); // the next student on this PC starts with a clean course as well
 }

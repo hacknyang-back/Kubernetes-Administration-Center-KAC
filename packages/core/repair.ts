@@ -139,7 +139,7 @@ export const CASES: Case[] = [
 ];
 
 // ── playing a case
-export type Repair = Bench & { id: string; seed: number; hints: number; guesses: string[]; /** seconds of the practice cluster since the student arrived */ from: number; healed: number | null; calm: number };
+export type Repair = Bench & { id: string; seed: number; hints: number; guesses: string[]; /** seconds of the practice cluster since the student arrived */ from: number; healed: number | null; checkedAt?: number; calm: number };
 export const caseOf = (id: string) => CASES.find((c) => c.id === id);
 export const namesOf = (seed: number) => PLACES[seed % PLACES.length];
 export const roundOf = (id: string, seed: number): Round => caseOf(id)!.round(namesOf(seed), roller(seed * 31 + id.length));
@@ -152,7 +152,13 @@ export function startRepair(id: string, seed: number): Repair { const w = worldO
 export const works = (w: World, id: string, seed: number): boolean => shopWorks(w, namesOf(seed)) && (roundOf(id, seed).also?.(w) ?? true);
 /** The shop has to stay up for a few seconds: a Pod that is Ready for one moment is no repair. */
 export const HOLD = 5;
-export function look(st: Repair, was: World): Repair { if (st.healed !== null || st.w === was) return st; const ok = works(st.w, st.id, st.seed), calm = ok ? st.calm + Math.max(1, st.w.t - was.t) : 0; return { ...st, calm, healed: calm >= HOLD ? st.w.t : null }; }
+export function look(st: Repair, was: World): Repair {
+  // Opening/closing the editor also copies the world. Only elapsed ticks count.
+  const elapsed = st.w.t - Math.max(st.checkedAt ?? st.from, was.t);
+  if (st.healed !== null || elapsed <= 0) return st;
+  const calm = works(st.w, st.id, st.seed) ? st.calm + elapsed : 0;
+  return { ...st, checkedAt: st.w.t, calm, healed: calm >= HOLD ? st.w.t : null };
+}
 /** What was changed that had nothing to do with it. Pods the student started to look around do not count. */
 export function spare(st: Repair): string[] {
   const { touch } = roundOf(st.id, st.seed), mine = new Set(st.w.did.filter((d) => d.kind === 'Pod' && ['create', 'run', 'apply'].includes(d.verb)).map((d) => d.name));
