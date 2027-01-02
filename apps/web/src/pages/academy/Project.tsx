@@ -1,7 +1,7 @@
 import { Example } from './Teaching.tsx';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { diagnosed, options, projectQueries, resolved, reviewProject, rubric, startIncident, startProject, type Outage } from '../../../../../packages/core/academy/project.ts';
+import { diagnosed, options, projectQueries, replaced, resolved, reviewProject, rubric, startIncident, startProject, type Outage } from '../../../../../packages/core/academy/project.ts';
 import { diskCommands } from '../../../../../packages/core/academy/resources.ts';
 import { VolumeMap } from './Resources.tsx';
 import { Study, Terminal, runAction, type Finish } from './Study.tsx';
@@ -58,6 +58,8 @@ function Lab({ finish }: { finish: Finish }) {
   const [policy, choose] = useState(-1);
   const now = reviewProject(b.w);
   const verify = () => {
+    const gone = replaced(project, now, outage, step === 2);
+    if (gone.length) return say(gone.join('와 ') + '가 처음 것이 아닙니다. 이 판에서는 이어서 확인할 수 없습니다. 위의 ‘처음부터’를 눌러 다시 시작하세요.');
     if (!outage) {
       const failed = startIncident(project, b);
       if (!failed) return say('catalog 복제 2개, Service, 두 요청과 같은 내용의 두 파일이 준비됐는지 확인하세요. 작업 공간은 expo입니다.');

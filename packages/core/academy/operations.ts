@@ -27,6 +27,16 @@ const ready = (w: World, ns: string, app: string) => list(w, 'pods', ns).find(p 
   p.metadata.labels?.app === app && !p.metadata.deletionTimestamp && cond(p, 'Ready')?.status === 'True');
 // Said in the table: a repair that looks right but is refused must name its reason.
 const scope = (extra: string[]): Row => ['변경 범위', extra.length ? `${extra.join(', ')} · 과제 밖의 변경입니다. 다른 주제를 열었다가 이 주제를 다시 시작하세요` : '허용 범위 안'];
+// What the student changed beside the task. A Pod made to look around is fine, and so is removing it; one that was there at the start is not.
+function beside(start: World, w: World, task: (d: World['did'][number]) => boolean): string[] {
+  const was = new Set(list(start, 'pods').map(p => p.metadata.namespace + '/' + p.metadata.name)), mine = new Set<string>(), extra = new Set<string>();
+  for (const d of w.did) {
+    const id = d.ns + '/' + d.name;
+    if (d.kind === 'Pod' && !was.has(id) && ['create', 'run', 'apply'].includes(d.verb)) mine.add(id);
+    if (!(d.kind === 'Pod' && mine.has(id)) && !task(d)) extra.add(d.kind + ' ' + d.name);
+  }
+  return [...extra];
+}
 const exactly = (arr: string[] | undefined, want: string[]) => arr?.length === want.length && want.every(v => arr.includes(v));
 
 export function exercise(id: Topic, seed: number): Exercise {
@@ -45,7 +55,7 @@ export function exercise(id: Topic, seed: number): Exercise {
   const inspect = (original: World): Snapshot => {
     const w = copy(original);
     const rows: Row[] = [];
-    let narrow = true;
+    let narrow = true, extra: string[];
     if (id === 'cordon') {
       for (const name of ['worker-1', 'worker-2']) {
         const n = get(w, 'nodes', null, name);
@@ -61,20 +71,21 @@ export function exercise(id: Topic, seed: number): Exercise {
       const watcher = get(w, 'deployments', ns, 'watcher');
       const originalWatcher = get(bench.w, 'deployments', ns, 'watcher');
       const sa = watcher?.spec.template.spec.serviceAccountName;
-      const allowed = watcher?.metadata.uid === originalWatcher.metadata.uid &&
-        watcher.metadata.generation === originalWatcher.metadata.generation &&
-        w.did.every(d => d.ns === ns && d.name === 'watcher' && (d.kind === 'Role' || d.kind === 'RoleBinding'));
+      // A watcher Pod that keeps failing may be deleted: its Deployment makes the next one.
+      extra = beside(bench.w, w, d => d.ns === ns && (d.name === 'watcher' && (d.kind === 'Role' || d.kind === 'RoleBinding') || d.kind === 'Pod' && d.name.startsWith('watcher-')));
+      const same = watcher?.metadata.uid === originalWatcher.metadata.uid && watcher.metadata.generation === originalWatcher.metadata.generation;
+      if (!same && !extra.length) extra.push('Deployment watcher');
       const subject = rb?.subjects?.[0], rule = role?.rules?.[0];
       rows.push(['Pod → ServiceAccount', sa ?? '없음'], ['RoleBinding → 주체', subject?.name ?? '없음'],
         ['Role → verbs', rule?.verbs?.join(' · ') ?? '없음'],
-        ['watcher 준비 / 목표', `${watcher?.status?.readyReplicas ?? 0} / ${watcher?.spec.replicas ?? '?'}`],
-        ['변경 범위', allowed ? '허용 범위 안' : '권한 외 변경 · 이 주제를 다시 시작하세요']);
+        ['Role → 대상', role?.rules?.map(r => (r.resources ?? []).map(x => r.apiGroups?.[0] ? x + '.' + r.apiGroups[0] : x).join(', ')).join(' / ') || '없음'],
+        ['watcher 준비 / 목표', `${watcher?.status?.readyReplicas ?? 0} / ${watcher?.spec.replicas ?? '?'}`]);
       for (const verb of ['get pods', 'list pods', 'watch pods', 'delete pods', 'get secrets']) {
         const line = enter(copy(w), check(verb)).out.trim();
         rows.push([verb, line]);
         narrow &&= line.startsWith(verb === 'delete pods' || verb === 'get secrets' ? 'no' : 'yes');
       }
-      narrow &&= allowed && watcher.status?.readyReplicas === 1 && sa === 'watcher' &&
+      narrow &&= same && watcher.status?.readyReplicas === 1 && sa === 'watcher' &&
         rb?.subjects?.length === 1 && subject?.name === sa && subject.kind === 'ServiceAccount' &&
         subject.namespace === ns && rb.roleRef?.kind === 'Role' && rb.roleRef.name === 'watcher' && role?.rules?.length === 1 &&
         exactly(rule?.verbs, ['get', 'list', 'watch']) && exactly(rule?.resources, ['pods']) && exactly(rule?.apiGroups, ['']);
@@ -93,7 +104,10 @@ export function exercise(id: Topic, seed: number): Exercise {
       const allow = policies.find(v => v !== deny)?.spec, rule = allow?.ingress?.[0];
       const only = (s: any, app: string) => s?.matchLabels?.app === app && Object.keys(s.matchLabels).length === 1 && !s.matchExpressions?.length;
       const target = get(w, 'services', ns, to)?.spec.ports?.[0];
-      rows.push(['대상 ' + to, '정책 ' + policies.map(p => p.metadata.name).join(', ')], ['입구 → Pod', [target?.port, target?.targetPort].join(' → ') + '/' + (target?.protocol ?? 'TCP')]);
+      rows.push(['대상 ' + to, '정책 ' + policies.map(p => p.metadata.name).join(', ')], ['입구 → Pod', [target?.port, target?.targetPort].join(' → ') + '/' + (target?.protocol ?? 'TCP')],
+        ['허용 규칙', policies.flatMap(p => (p.spec.ingress ?? []).map(r => `${p.metadata.name}: ` +
+          (r.from?.length ? r.from.map(f => Object.entries(f.podSelector?.matchLabels ?? {}).map(([k, v]) => k + '=' + v).join(',') || '넓은 출발지').join(', ') : '모든 출발지') +
+          ' → ' + (r.ports?.length ? r.ports.map(x => `${x.port ?? '모든 포트'}${x.endPort ? '-' + x.endPort : ''}/${x.protocol ?? 'TCP'}`).join(', ') : '모든 포트'))).join(' | ') || '없음']);
       for (const client of [from, worker]) {
         const p = ready(w, ns, client);
         const q = p && http(w, { pod: p }, 'http://' + to + '/');
@@ -105,8 +119,8 @@ export function exercise(id: Topic, seed: number): Exercise {
         !rule.from[0].namespaceSelector && rule.ports?.length === 1 && rule.ports[0].port === 8080 &&
         !rule.ports[0].endPort && (rule.ports[0].protocol ?? 'TCP') === 'TCP';
     }
-    const extra = spare({ ...bench, w });
-    if (id !== 'rbac') rows.unshift(scope(extra)); // rbac has a stricter row of its own
+    extra ??= spare({ ...bench, w });
+    rows.unshift(scope(extra));
     return { rows, valid: narrow && !extra.length && works(copy(w), id, seed) };
   };
   return { id, ns, seed, goal: round.goal, bench, read: [...round.find, ...additional[id]], fix: round.fix,
@@ -139,16 +153,16 @@ function edge(id: 'ingress' | 'gateway', seed: number): Exercise {
     const req = (name: string) => addr ? http(w, { outside: true }, 'http://' + addr + '/', { host: name }) : null;
     const otherHost = 'absent.kac.local';
     const q = req(host), other = req(otherHost);
-    const hosts: string[] = gw ? o?.spec.hostnames ?? [] : (o?.spec.rules ?? []).map(r => r.host || '*');
+    const hosts: string[] = gw ? o?.spec.hostnames ?? [] : [...(o?.spec.rules ?? []).map(r => r.host || '*'), ...(o?.spec.defaultBackend ? ['나머지 모두(defaultBackend)'] : [])];
     const rows: Row[] = [];
     let config = false;
     if (gw) {
-      const parent = o?.spec.parentRefs?.[0]?.name;
+      const parents: string[] = (o?.spec.parentRefs ?? []).map(p => p.name);
       const accepted = o?.status?.parents?.find(p => p.parentRef.name === 'entry')?.conditions?.some(c => c.type === 'Accepted' && c.status === 'True');
       const dest = o?.spec.rules?.[0]?.backendRefs?.[0];
-      rows.push(['Gateway entry', cond(g ?? {}, 'Programmed')?.status ?? '미확인'], ['HTTPRoute → parent', parent ?? '없음'],
+      rows.push(['Gateway entry', cond(g ?? {}, 'Programmed')?.status ?? '미확인'], ['HTTPRoute → parent', parents.join(', ') || '없음'],
         ['entry 연결 승인', accepted ? '승인' : '미확인'], ['backendRef', `${dest?.name}:${dest?.port}`]);
-      config = parent === 'entry' && !!accepted && dest?.name === 'gallery' && dest?.port === 80 && cond(g ?? {}, 'Programmed')?.status === 'True';
+      config = parents.includes('entry') && !!accepted && dest?.name === 'gallery' && dest?.port === 80 && cond(g ?? {}, 'Programmed')?.status === 'True';
     } else {
       const dest = o?.spec.rules?.[0]?.http?.paths?.[0]?.backend?.service;
       rows.push(['IngressClass', o?.spec.ingressClassName ?? '없음'], ['backend', `${dest?.name}:${dest?.port?.number}`]);
@@ -158,19 +172,12 @@ function edge(id: 'ingress' | 'gateway', seed: number): Exercise {
     rows.push(['호스트 조건', hosts.join(', ') || (gw && o ? '제한 없음' : '없음')], ['Service → Pod', `${svc?.port} → ${svc?.targetPort}`],
       [host + '/', answer(q)], [otherHost + '/', answer(other)]);
     const before = get(bench.w, resource, ns, 'art');
-    // A Pod that the student made to look around is fine, and so is removing it. Everything else but the route is not, and neither is
-    // a Pod of the student's that answers for the Service: that would be a way around the repair.
-    const was = new Set(list(bench.w, 'pods').map(p => p.metadata.namespace + '/' + p.metadata.name)), mine = new Set<string>(), extra = new Set<string>();
-    for (const d of w.did) {
-      const id = d.ns + '/' + d.name;
-      if (d.kind === 'Pod' && !was.has(id) && ['create', 'run', 'apply'].includes(d.verb)) mine.add(id);
-      if (!(d.kind === 'Pod' && mine.has(id)) && !(d.ns === ns && d.kind === before.kind && d.name === 'art')) extra.add(d.kind + ' ' + d.name);
-    }
-    for (const p of list(w, 'pods', ns)) if (p.metadata.labels?.app === 'gallery' && !owner(p)) extra.add('gallery Service에 들어간 Pod ' + p.metadata.name);
-    rows.unshift(scope([...extra]));
+    const extra = beside(bench.w, w, d => d.ns === ns && d.kind === before.kind && d.name === 'art');
+    // A Pod of the student's that answers for the Service would be a way around the repair.
+    for (const p of list(w, 'pods', ns)) if (p.metadata.labels?.app === 'gallery' && !owner(p)) extra.push('gallery Service에 들어간 Pod ' + p.metadata.name);
+    rows.unshift(scope(extra));
     const valid = config && hosts.length > 0 && hosts.every(h => h === host) &&
-      !!q?.ok && q.pod?.metadata.labels?.app === 'gallery' && other?.code === 404 &&
-      o?.metadata.uid === before.metadata.uid && !extra.size;
+      !!q?.ok && q.pod?.metadata.labels?.app === 'gallery' && other?.code === 404 && !extra.length; // deleting the route and making it again is a repair too
     return { rows, valid };
   };
   return { id, ns, seed, goal: `${kind} art만 고쳐 ${host}/ 요청을 gallery에 연결하세요. 다른 호스트는 열지 마세요.`,

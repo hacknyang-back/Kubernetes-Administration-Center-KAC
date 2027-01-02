@@ -70,6 +70,11 @@ export function deployed(project: Project, w: World) {
   return !!r.e?.response?.ok && !!r.guest?.ok && r.policies === 0 && r.ready && written(project.initial, r.disk) &&
     get(project.bench.w, 'pods', book.ns, 'guest')?.metadata.uid === r.guestId;
 }
+/** What was replaced so that this attempt can no longer pass. The scribe Pod may change only in the last check (`swap`). */
+export function replaced(project: Project, now: Review, o: Outage | undefined, swap: boolean): string[] {
+  const disk = (o?.first.disk ?? project.initial).uid, guest = get(project.bench.w, 'pods', book.ns, 'guest')?.metadata.uid;
+  return [...(!swap && now.disk.uid !== disk ? ['scribe Pod'] : []), ...(now.guestId !== guest ? ['guest Pod'] : [])];
+}
 const patch = (resource: string, path: string, value: number | string) =>
   `kubectl patch ${resource} --type=json -p '${JSON.stringify([{ op: 'replace', path, value }])}'`;
 export function startIncident(project: Project, b: Bench) {

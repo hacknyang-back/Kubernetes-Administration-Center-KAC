@@ -89,7 +89,7 @@ function Record({ onChange }: { onChange: () => void }) {
       <div className="card-b">
         {rows.length ? <table className="t compact"><thead><tr><th>레슨</th><th>상태</th><th>이해 확인</th><th>마지막 활동</th></tr></thead><tbody>
           {rows.map(({ l, s }) => <tr key={l.id}><td><a href={`#/learn/${l.id}`}>{l.title}</a></td><td>{s.done ? <Health h="ok">완료 {s.completedAt ? fmtTime(s.completedAt) : ''}</Health> : s.saved ? <Health h="info">{Math.min(s.saved.stepIdx + 1, l.steps.length)}/{l.steps.length}단계 진행 중</Health> : <Health h="idle">시작함</Health>}</td><td className="mono small">{s.quiz ?? '—'}</td><td className="small">{s.last ? fmtTime(s.last) : '—'}</td></tr>)}
-        </tbody></table> : <div className="small muted">{course ? '실습 레슨의 기록은 아직 없습니다. Cube 정규 수업의 기록은 맨 위 카드에 보입니다.' : '아직 기록이 없습니다.'} 레슨을 시작하면 진행 상태가 이 브라우저에 저장되어, 다음에 열 때 이어서 할 수 있습니다.</div>}
+        </tbody></table> : <div className="small muted">{course ? '실습 레슨의 기록은 아직 없습니다. Cube 정규 수업의 성취는 맨 위 카드에 보입니다. 풀이를 열어 본 표시만 있으면 카드는 비어 있습니다.' : '아직 기록이 없습니다.'} 레슨을 시작하면 진행 상태가 이 브라우저에 저장되어, 다음에 열 때 이어서 할 수 있습니다.</div>}
         <div className="small muted" style={{ marginTop: 6 }}>기록은 이 브라우저(localStorage)에만 저장되며 서버나 클러스터로 보내지 않습니다.</div>
       </div>
     </section>

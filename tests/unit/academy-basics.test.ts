@@ -50,3 +50,14 @@ it('B1 says to start again when both managed Pods were deleted together', () => 
   const one = inventory(settle(run(b, `kubectl delete pod ${prev.managed[0].name} -n studio`)).w);
   expect(inspectStep(first, prev, one, 1)).toBeNull();
 });
+it('B1 says to start again when a Pod changed by scaling down and up instead of a deletion', () => {
+  let b = startBasics();
+  const first = inventory(b.w);
+  b = settle(run(b, 'kubectl delete pod solo -n studio'));
+  const prev = inventory(b.w);
+  b = settle(run(settle(run(b, 'kubectl scale deploy site -n studio --replicas=1')), 'kubectl scale deploy site -n studio --replicas=2'));
+  const now = inventory(b.w);
+  expect(now.ready).toBe(2);
+  expect(inspectStep(first, prev, now, 1)).toMatch(/‘처음부터’/);
+  expect(inspectStep(first, prev, { ...prev, tick: prev.tick + 1 }, 1)).toMatch(/정확히 하나/);
+});

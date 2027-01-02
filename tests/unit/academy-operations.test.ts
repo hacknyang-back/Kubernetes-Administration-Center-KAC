@@ -117,3 +117,42 @@ it.each(['cordon', 'dns', 'netpol'] as const)('B5 %s names a change outside the 
   expect(scopeOf(lab, b)).toMatch(/ConfigMap extra/);
   expect(restored(lab, b.w)).toBe(false);
 });
+
+it('B5 accepts a route that was deleted and made again, and names a default backend', () => {
+  for (const seed of [1, 9]) {
+    const a = exercise('ingress', seed);
+    const made = wait(["kubectl delete ingress art", "kubectl create ingress art --class=traefik --rule='gallery.kac.local/*=gallery:80'"].reduce(cmd, a.bench));
+    expect(get(made.w, 'ingresses', a.ns, 'art').metadata.uid).not.toBe(get(a.bench.w, 'ingresses', a.ns, 'art').metadata.uid);
+    expect(restored(a, made.w)).toBe(true);
+    const wide = wait(cmd(fix(a), `kubectl patch ingress art --type=json -p '[{"op":"add","path":"/spec/defaultBackend","value":{"service":{"name":"gallery","port":{"number":80}}}}]'`));
+    expect(Object.fromEntries(a.inspect(wide.w).rows)['호스트 조건']).toMatch(/defaultBackend/);
+    expect(restored(a, wide.w)).toBe(false);
+    const g = exercise('gateway', seed), route = cmd(g.bench, 'kubectl get httproute art -o yaml > art.yaml');
+    const again = wait(['sed -i "s/name: other/name: entry/" art.yaml', 'kubectl replace --force -f art.yaml'].reduce(cmd, route));
+    expect(get(again.w, 'httproutes', g.ns, 'art').metadata.uid).not.toBe(get(g.bench.w, 'httproutes', g.ns, 'art').metadata.uid);
+    expect(restored(g, again.w)).toBe(true);
+  }
+});
+it('B5 rbac accepts a Pod to look around and a restarted watcher Pod, and names any other change', () => {
+  for (const seed of [1, 2]) {
+    const lab = exercise('rbac', seed), look = cmd(lab.bench, 'kubectl run t --image=busybox:1.37 --restart=Never -- sleep 3600');
+    expect(look.log.at(-1)?.text).toMatch(/created/);
+    expect(restored(lab, wait(lab.fix.reduce(cmd, look)).w)).toBe(true);
+    expect(restored(lab, wait(cmd(fix(lab), 'kubectl delete pod -l app=watcher')).w)).toBe(true);
+    for (const [line, why] of [['kubectl rollout restart deploy/watcher', /Deployment watcher/], ['kubectl create sa other', /ServiceAccount other/]] as const) {
+      const b = wait(cmd(fix(lab), line));
+      expect(scopeOf(lab, b), line).toMatch(why);
+      expect(restored(lab, b.w), line).toBe(false);
+    }
+  }
+});
+it('B5 a near miss differs from the right answer in the table too', () => {
+  const r = exercise('rbac', 1), rb = fix(r), before = Object.fromEntries(r.inspect(rb.w).rows);
+  get(rb.w, 'roles', r.ns, 'watcher').rules[0].resources.push('pods/log');
+  expect(restored(r, rb.w)).toBe(false);
+  expect([before['Role → 대상'], Object.fromEntries(r.inspect(rb.w).rows)['Role → 대상']]).toEqual(['pods', 'pods, pods/log']);
+  const n = exercise('netpol', 1), nb = fix(n), rule = () => Object.fromEntries(n.inspect(nb.w).rows)['허용 규칙'];
+  expect(rule()).toMatch(/→ 8080\/TCP$/);
+  delete list(nb.w, 'networkpolicies', n.ns).find(p => p.metadata.name !== 'default-deny').spec.ingress[0].ports;
+  expect(rule()).toMatch(/→ 모든 포트$/);
+});
