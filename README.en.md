@@ -1,23 +1,17 @@
-[한국어](README.md)　/　**HackNyang**　/　Stable release
-
-# KAC · Cube · Node.js ≥22.18 · Web
+# HackNyang KAC · Cube
 
 **Diagnose a Kubernetes fault in a practice cluster and check your fix.**
 
+[Download v0.8.0](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/tag/v0.8.0)　·　Node.js ≥22.18 · Web　·　[한국어](README.md)
+
+**Quick start**　Extract the source and run npm ci, npm run build and npm run sample in sequence.
+
 In sample mode, trace a Pod and its service path. Compare your predicted final state with the grader.
 
-[Setup & usage](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/blob/6cb8c175eddbce3bf2fbdc2ac0000035ecde9769/README.md) · [Tests](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/blob/6cb8c175eddbce3bf2fbdc2ac0000035ecde9769/docs/VERIFICATION.md) · [History](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/blob/6cb8c175eddbce3bf2fbdc2ac0000035ecde9769/CHANGELOG.md) · [Roadmap & gaps](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/blob/6cb8c175eddbce3bf2fbdc2ac0000035ecde9769/docs/TO_VERIFY.md)
+<p align="center"><img src="docs/screenshots/learn-hub.png" width="620" alt="HackNyang KAC · Cube — Diagnose a Kubernetes fault in a practice cluster and check your fix."></p>
 
-<details open>
-<summary>View screenshot · KAC · Cube · v0.8.0</summary>
-
-![KAC · Cube — Diagnose a Kubernetes fault in a practice cluster and check your fix.](docs/screenshots/learn-hub.png)
-
-</details>
-
-### Install & download
-
-Extract the source and run npm ci, npm run build and npm run sample in sequence.
+<details>
+<summary><strong>Files and SHA-256</strong></summary>
 
 #### [v0.8.0](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/tag/v0.8.0) · 2026-12-27 UTC
 
@@ -26,10 +20,15 @@ Extract the source and run npm ci, npm run build and npm run sample in sequence.
 
 [kac-v0.8.0-files.sha256](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/download/v0.8.0/kac-v0.8.0-files.sha256) · [SHA256SUMS](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/releases/download/v0.8.0/SHA256SUMS)
 
-Before opening a file, compare its SHA-256 with the GitHub release digest above.
+Before launch, compare your file’s SHA-256 with the matching value above.
 
-### Evidence & limits
+</details>
+
+<details>
+<summary><strong>Test results, limitations and development history</strong></summary>
 
 Against Kubernetes 1.38, command mismatches fell from 20 to zero. Five final-state differences remain, down from 72. Rendering speed showed no clear gain.
 
-The links above document the specified release. The default branch may also describe other versions.
+[Setup & usage](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/blob/6cb8c175eddbce3bf2fbdc2ac0000035ecde9769/README.md) · [Tests](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/blob/6cb8c175eddbce3bf2fbdc2ac0000035ecde9769/docs/VERIFICATION.md) · [History](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/blob/6cb8c175eddbce3bf2fbdc2ac0000035ecde9769/CHANGELOG.md) · [Roadmap & gaps](https://github.com/hacknyang-back/Kubernetes-Administration-Center-KAC/blob/6cb8c175eddbce3bf2fbdc2ac0000035ecde9769/docs/TO_VERIFY.md)
+
+</details>
